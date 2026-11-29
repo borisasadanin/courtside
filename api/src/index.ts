@@ -5,7 +5,9 @@ import rateLimit from "@fastify/rate-limit";
 
 import { config, validateConfig } from "./config.js";
 import { clubManifest, defaultHomeTeam, defaultAwayTeam } from "./club-config.js";
-import { initServices, streamMeta, collectors, teams, guestSpaces, sponsors, sponsorQueue, sponsorStats } from "./state.js";
+import { initServices, streamMeta, collectors, teams, guestSpaces, sponsors, sponsorQueue, sponsorStats, coupons } from "./state.js";
+import { sweepCoupons } from "./coupon-log.js";
+import { clubDate } from "./matches.js";
 import { startGuestCleanup } from "./guest-cleanup.js";
 import { restoreStreamMeta } from "./stream-meta-store.js";
 import { SegmentCollector } from "./segment-collector.js";
@@ -33,6 +35,7 @@ import shareRoutes from "./routes/share-routes.js";
 import { checkShareFilters } from "./share-image.js";
 import guestAdminRoutes from "./routes/guest-admin-routes.js";
 import guestRoutes from "./routes/guest-routes.js";
+import offerRoutes from "./routes/offer-routes.js";
 import sponsorRoutes from "./routes/sponsor-routes.js";
 import { Setup } from "./setup.js";
 import { Branding } from "./club-branding.js";
@@ -116,6 +119,7 @@ await app.register(matchRoutes);
 await app.register(guestAdminRoutes);
 await app.register(guestRoutes);
 await app.register(sponsorRoutes);
+await app.register(offerRoutes);
 
 const webRoot = webDistDir();
 await app.register(shareRoutes, { branding, webRoot });
@@ -208,6 +212,20 @@ try {
 // What viewers saw of the sponsors is saved every five minutes, when a stream
 // stops, and below when the platform stops this process (#139).
 sponsorStats.start();
+
+// A coupon is kept until 24 hours after its end time, then it becomes a row
+// in the coupon log (#221): now, then hourly.
+{
+  const sweep = () => sweepCoupons({
+    store: coupons,
+    storage: minio,
+    seasonStart: () => sponsors.snapshot().seasonStart,
+    toClubDate: clubDate,
+  }).then((n) => { if (n > 0) app.log.info(`Moved ${n} coupon(s) to the coupon log`); })
+    .catch((err) => app.log.warn(err, "Could not sweep the coupons"));
+  sweep();
+  setInterval(sweep, 60 * 60 * 1000).unref?.();
+}
 
 // A sponsor clip cut off by the last restart is marked failed; queued ones are
 // transcoded now (#92). In the background, like the rest of start-up's chores.

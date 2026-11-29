@@ -32,14 +32,35 @@ export function logoArgs(input: string, output: string): string[] {
 
 /** PNG, JPEG or WebP in, a PNG of at most 512 × 512 out. Throws when the file is not a picture ffmpeg can read. */
 export async function scaleLogo(bytes: Buffer): Promise<Buffer> {
+  return runFfmpeg(bytes, "out.png", logoArgs);
+}
+
+/** A sponsor page's picture (#224): never upscaled, at most 1 600 px, a JPEG. */
+export function pageImageArgs(input: string, output: string, maxPx = 1600): string[] {
+  return [
+    "-hide_banner", "-loglevel", "error", "-y",
+    "-i", input,
+    "-vf", `scale=w='min(${maxPx},iw)':h='min(${maxPx},ih)':force_original_aspect_ratio=decrease,format=yuvj420p`,
+    "-frames:v", "1",
+    "-c:v", "mjpeg", "-q:v", "4",
+    output,
+  ];
+}
+
+/** PNG, JPEG or WebP in, a JPEG of at most 1 600 px out (#224). */
+export async function scalePageImage(bytes: Buffer): Promise<Buffer> {
+  return runFfmpeg(bytes, "out.jpg", (i, o) => pageImageArgs(i, o));
+}
+
+async function runFfmpeg(bytes: Buffer, outName: string, args: (input: string, output: string) => string[]): Promise<Buffer> {
   const dir = join(tmpdir(), `sponsor-logo-${crypto.randomUUID().slice(0, 8)}`);
   await mkdir(dir, { recursive: true });
   try {
     const input = join(dir, "in");
-    const output = join(dir, "out.png");
+    const output = join(dir, outName);
     await writeFile(input, bytes);
     await new Promise<void>((resolve, reject) => {
-      const child = spawn(ffmpegPath, logoArgs(input, output), { stdio: ["ignore", "ignore", "pipe"] });
+      const child = spawn(ffmpegPath, args(input, output), { stdio: ["ignore", "ignore", "pipe"] });
       let stderr = "";
       child.stderr.on("data", (d: Buffer) => { stderr = (stderr + d.toString()).slice(-2000); });
       const timer = setTimeout(() => child.kill("SIGKILL"), TIMEOUT_MS);

@@ -2784,7 +2784,10 @@ footer a.sponsor-mark.is-name { color: var(--text); }
 .branding-field { display: flex; flex-direction: column; gap: 6px; font-size: 0.85rem; color: var(--text-muted); }
 .branding-field input[type="text"],
 .branding-field input[type="tel"],
-.branding-field input[type="password"] {
+.branding-field input[type="password"],
+.branding-field input[type="email"],
+.branding-field input[type="date"],
+.branding-field input[type="datetime-local"] {
   background: var(--bg); color: var(--text); border: 1px solid var(--line);
   border-radius: 12px; padding: 10px 14px; font-family: inherit; font-size: 1rem; min-height: 46px;
 }
@@ -4497,3 +4500,71 @@ footer a:hover { color: var(--accent-ink); }
   .sponsor-report-print tr, .sponsor-report-print .sponsor-report-key, .sponsor-report-print .sponsor-report-note { break-inside: avoid; }
   .sponsor-report-print .sponsor-report-note { font-size: 8.5pt; padding: 6px 8px; }
 }
+
+/* === Offers and the sponsor page in Hantera (#214, #215, #230) === */
+.sponsor-extra { display: grid; gap: 0; }
+.sponsor-extra .admin-branding { padding: 16px; border-top: 1px solid var(--line); background: var(--bg); }
+.sponsor-extra h3.sponsor-legend { font-size: 0.95rem; color: var(--text); font-weight: 700; margin-bottom: 8px; }
+.sponsor-extra textarea {
+  width: 100%; padding: 10px 12px; font: inherit; color: var(--text);
+  background: var(--surface); border: 1px solid var(--line); border-radius: 10px; resize: vertical;
+}
+.sponsor-addon { margin-bottom: 12px; padding: 12px; border-radius: 10px; background: var(--surface); }
+.sponsor-addon-row { display: flex; flex-wrap: wrap; gap: 12px; }
+.sponsor-addon-row .branding-field { flex: 1 1 160px; }
+.sponsor-offer-form .team-own span { display: inline; }
+.sponsor-page-images { margin-top: 14px; }
+.sponsor-page-thumbs { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 10px; margin: 8px 0; }
+.sponsor-page-thumb { margin: 0; display: grid; gap: 6px; }
+.sponsor-page-thumb img { width: 100%; aspect-ratio: 3 / 4; object-fit: cover; border-radius: 8px; background: var(--surface); }
+.sponsor-page-thumb figcaption { display: flex; align-items: center; gap: 6px; }
+
+/* === Offers in the player (#217, #218) === */
+.offer-card {
+  position: absolute; left: 12px; bottom: 56px; z-index: 30;
+  display: flex; align-items: center; gap: 12px;
+  max-width: min(520px, calc(100% - 24px));
+  padding: 10px 12px; border-radius: 14px;
+  background: rgba(10, 10, 12, 0.86); color: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.4);
+  font-size: 0.92rem; line-height: 1.35;
+}
+.offer-card.is-button { flex-direction: column; align-items: stretch; gap: 8px; max-width: min(360px, calc(100% - 24px)); }
+.offer-card-qr { flex: none; height: max(96px, 18%); aspect-ratio: 1; }
+/* In the player the code is about a sixth of its height, enough to scan from the sofa. */
+.video-wrapper .offer-card.is-qr { bottom: 52px; }
+.video-wrapper .offer-card-qr { height: clamp(96px, 17vh, 240px); }
+.offer-card-qr svg { width: 100%; height: 100%; display: block; border-radius: 6px; background: #fff; }
+.offer-card-body { display: grid; gap: 4px; min-width: 0; }
+.offer-card-lead { font-weight: 700; color: var(--accent-ink); }
+.offer-card-limit { color: rgba(255, 255, 255, 0.75); font-size: 0.85rem; }
+.offer-card-btn {
+  padding: 12px 14px; border: 0; border-radius: 10px; cursor: pointer;
+  background: var(--accent); color: var(--on-accent); font: inherit; font-weight: 700; font-size: 1rem;
+}
+/* On the waiting screen it sits in the page, not over a video. */
+.offer-card.is-waiting { position: static; margin: 16px auto 0; }
+.offer-sheet {
+  position: fixed; inset: 0; z-index: 1000;
+  display: flex; align-items: flex-end; justify-content: center;
+  background: rgba(0, 0, 0, 0.55);
+}
+.offer-sheet-panel {
+  width: min(560px, 100%); height: min(86vh, 760px);
+  display: flex; flex-direction: column;
+  background: var(--bg, #0a0a0a); border-radius: 18px 18px 0 0; overflow: hidden;
+  animation: offer-sheet-up 0.25s ease-out;
+}
+@keyframes offer-sheet-up { from { transform: translateY(40%); opacity: 0; } to { transform: none; opacity: 1; } }
+.offer-sheet-head { display: flex; align-items: center; justify-content: space-between; padding: 10px 14px; font-weight: 700; border-bottom: 1px solid var(--line); }
+.offer-sheet-close { width: 44px; height: 44px; border: 0; border-radius: 10px; background: none; color: var(--text); font-size: 1.2rem; cursor: pointer; }
+.offer-sheet-frame { flex: 1; width: 100%; border: 0; background: transparent; }
+
+/* === "Dina kuponger" (#212) === */
+.saved-coupons { margin: 24px auto 0; width: 100%; max-width: 560px; padding: 0 16px; }
+.saved-coupons-title { font-weight: 700; margin-bottom: 8px; }
+.saved-coupon { display: grid; gap: 2px; padding: 10px 12px; margin-bottom: 8px; border-radius: 10px; background: var(--surface); color: var(--text); text-decoration: none; border: 1px solid var(--line); }
+.saved-coupon-name { font-weight: 700; }
+.saved-coupon-text, .saved-coupon-end { color: var(--text-muted); font-size: 0.9rem; }
+.offer-main .saved-coupons { padding: 0; }

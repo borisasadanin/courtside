@@ -64,11 +64,28 @@ export interface ReportTotal {
   replay: ReportTotalRow;
 }
 
+/** An offer's coupons on one surface over the season, live and replay together (#222). */
+export interface ReportOfferSurface {
+  id: string;
+  label: string;
+  opened: number;
+  fetched: number;
+  redeemed: number;
+}
+
 export interface SponsorReport {
   sponsor: { id: string; name: string };
   season: { id: string; label: string; from: string; to: string };
   matches: ReportMatch[];
   surfaces: ReportTotal[];
+  /** Where the offer's coupons were opened, fetched and redeemed, most redeemed first. */
+  offers: ReportOfferSurface[];
+}
+
+/** A surface's name for the admin: the sponsor page is not a surface of a match. */
+export function surfaceLabel(id: string): string {
+  if (id === "sponsor-page") return "Sponsorsidan";
+  return surfaceDef(id)?.label ?? id;
 }
 
 function row(c: Counts): ReportRow {
@@ -85,7 +102,7 @@ function total({ viewers: _v, ...rest }: ReportRow, matches: number): ReportTota
 
 /** Shown at all in this mode. */
 function shown(c: Counts): boolean {
-  return c.starts > 0 || c.seen > 0;
+  return c.starts > 0 || c.seen > 0 || c.opened > 0;
 }
 
 /** The surfaces in the admin's order, then any no longer defined. */
@@ -124,7 +141,7 @@ export function buildReport(
       const modes = x.surfaces[id];
       const live = addCounts(emptyCounts(), modes.live);
       const replay = addCounts(emptyCounts(), modes.replay);
-      surfaces.push({ id, label: surfaceDef(id)?.label ?? id, live: row(live), replay: row(replay) });
+      surfaces.push({ id, label: surfaceLabel(id), live: row(live), replay: row(replay) });
       const t = totals.get(id) ?? { live: emptyCounts(), replay: emptyCounts(), liveMatches: 0, replayMatches: 0 };
       totals.set(id, {
         live: addCounts(t.live, live),
@@ -144,6 +161,17 @@ export function buildReport(
   }
   matches.sort((a, b) => a.date.localeCompare(b.date) || a.key.localeCompare(b.key));
 
+  const offers: ReportOfferSurface[] = [...totals.entries()]
+    .map(([id, t]) => ({
+      id,
+      label: surfaceLabel(id),
+      opened: t.live.opened + t.replay.opened,
+      fetched: t.live.fetched + t.replay.fetched,
+      redeemed: t.live.redeemed + t.replay.redeemed,
+    }))
+    .filter((o) => o.opened + o.fetched + o.redeemed > 0)
+    .sort((a, b) => b.redeemed - a.redeemed || b.fetched - a.fetched || b.opened - a.opened);
+
   return {
     sponsor,
     season: { id: season, label: seasonLabel(season), ...range },
@@ -152,11 +180,12 @@ export function buildReport(
       const t = totals.get(id)!;
       return {
         id,
-        label: surfaceDef(id)?.label ?? id,
+        label: surfaceLabel(id),
         live: total(row(t.live), t.liveMatches),
         replay: total(row(t.replay), t.replayMatches),
       };
     }),
+    offers,
   };
 }
 

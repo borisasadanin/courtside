@@ -13,6 +13,7 @@ import { mediaUrl } from "./utils.js";
 import { dom } from "./state.js";
 import { authHeaders } from "./auth.js";
 import { fetchSurfaces } from "./sponsors.js";
+import { showWaitingOffers } from "./offer-card.js";
 
 /** How long a fetched answer is used before it is asked for again. */
 const FRESH_MS = 60_000;
@@ -23,12 +24,14 @@ const FRESH_MS = 60_000;
  * name. A logo that will not load becomes the name too.
  */
 export function sponsorMark(sponsor, { linked = true, className = "sponsor-mark" } = {}) {
-  const el = document.createElement(linked && sponsor.url ? "a" : "span");
+  // #229: the sponsor page when it has something on it, else the sponsor's own site.
+  const href = sponsor.pageUrl || sponsor.url;
+  const el = document.createElement(linked && href ? "a" : "span");
   el.className = className;
   if (el.tagName === "A") {
-    el.href = sponsor.url;
+    el.href = sponsor.pageUrl ? mediaUrl(sponsor.pageUrl) : sponsor.url;
     el.target = "_blank";
-    el.rel = "noopener sponsored";
+    el.rel = sponsor.pageUrl ? "noopener" : "noopener sponsored";
   }
   const asName = () => {
     el.replaceChildren(sponsor.name);
@@ -80,10 +83,15 @@ function waitingSurfaces(matchId) {
  */
 export async function showWaitingSponsors(waiting, matchId) {
   const call = ++waitingCall;
-  if (!waiting) return drawWaiting([]);
-  const { surfaces } = await waitingSurfaces(matchId);
+  if (!waiting) {
+    showWaitingOffers([], null, null);
+    return drawWaiting([]);
+  }
+  const { surfaces, offers } = await waitingSurfaces(matchId);
   if (call !== waitingCall) return;
   drawWaiting(Array.isArray(surfaces.waiting) ? surfaces.waiting : []);
+  // #217, #218: the sponsors' offers, a button on a phone and a QR code on a big screen.
+  showWaitingOffers(offers, matchId, dom.emptyState?.querySelector(".empty-content"));
 }
 
 function drawWaiting(list) {

@@ -38,6 +38,9 @@
  *   GET    /api/sponsors/:id/:file          a clip's playlist, segments and thumbnail
  *   POST   /api/sponsors/events             a clip started, ended or played with sound (#138)
  *
+ * GET /api/sponsors also lists the offers that can be fetched in the match
+ * now (#216). Offers, coupons and sponsor pages: offer-routes.ts.
+ *
  * Public, like the teams' logos: GET /api/sponsor-logos/:id?v=…, and
  * GET /api/sponsors/club, the club's sponsors in the site's footer (#152).
  *
@@ -47,13 +50,16 @@
 import crypto from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { isValidAdminToken, requireAdminAuth, requireViewerAuth } from "../auth.js";
-import { matches, minio, sponsors, sponsorQueue, sponsorStats, streamMeta, teams } from "../state.js";
+import { coupons, matches, minio, sponsors, sponsorQueue, sponsorStats, streamMeta, teams } from "../state.js";
+import { couponDate, logRowOf, readCouponLog } from "../coupon-log.js";
 import { defaultHomeTeam } from "../club-config.js";
 import { rewriteSegmentUris } from "../playlist-rewrite.js";
 import { ownTeamOf, sponsorsForContext, type SponsorContext } from "../own-team.js";
 import { SURFACES, exclusiveConflicts, publicSponsorOf, sponsorLogoUrl, sponsorsFor, surfaceDef, type SponsorPick } from "../sponsor-surfaces.js";
 import { STAT_KINDS, STAT_MODES, isSeason, seasonOf, type MatchInfo, type StatKind, type StatMode } from "../sponsor-stats.js";
 import { buildReport, readSeasonFiles, seasonsWithData } from "../sponsor-report.js";
+import { offerAllowed } from "../offers.js";
+import { isPageClip, publicOffersFor } from "./offer-routes.js";
 import { isValidViewerId } from "../viewer-tracking.js";
 import { clubDate } from "../matches.js";
 import {
@@ -92,7 +98,13 @@ const logoUrl = sponsorLogoUrl;
 function presentSponsor(x: Sponsor, s: SponsorSettings) {
   const { logoType: _type, ...rest } = x;
   const url = logoUrl(x);
-  return { ...rest, ...(url && { logoUrl: url }), clipCount: s.clips.filter((c) => c.sponsorId === x.id).length };
+  return {
+    ...rest,
+    ...(url && { logoUrl: url }),
+    clipCount: s.clips.filter((c) => c.sponsorId === x.id).length,
+    // What offers it may give, and why not (#204).
+    offerRules: offerAllowed(s, x),
+  };
 }
 
 /**
@@ -404,7 +416,13 @@ export default async function sponsorRoutes(app: FastifyInstance): Promise<void>
     const name = settings.sponsors.find((x) => x.id === sponsorId)?.name ?? "Borttagen sponsor";
     const report = buildReport(files, { id: sponsorId, name }, season, seasonStart);
     const seasons = [...new Set([seasonOf(clubDate(), seasonStart), season, ...withData])].sort().reverse();
-    return reply.header("Cache-Control", "no-cache").send({ ...report, seasonStart, seasons });
+    // #221: how each coupon was used, from the log and the coupons not yet moved there.
+    const logged = await readCouponLog(minio, season, sponsorId);
+    const current = (await coupons.all().catch(() => []))
+      .filter((c) => c.sponsorId === sponsorId && seasonOf(couponDate(c, clubDate), seasonStart) === season)
+      .map(logRowOf);
+    const couponRows = [...logged, ...current].sort((a, b) => b.fetchedAt.localeCompare(a.fetchedAt));
+    return reply.header("Cache-Control", "no-cache").send({ ...report, coupons: couponRows, seasonStart, seasons });
   });
 
   // --- Admin: clips ---
@@ -524,7 +542,9 @@ export default async function sponsorRoutes(app: FastifyInstance): Promise<void>
       const picks = sponsorsFor(settings, teamId, def.id);
       if (picks.length > 0) surfaces[def.id] = picks.map((p) => publicSponsor(p, def.kind));
     }
-    return reply.header("Cache-Control", "no-cache").send({ teamName, surfaces });
+    // #216: the offers that can be fetched here now, for the player's button and QR code.
+    const offers = await publicOffersFor(ctx, settings, teamId);
+    return reply.header("Cache-Control", "no-cache").send({ teamName, surfaces, offers });
   });
 
   // #150: who has one exclusive surface for each of the club's own teams, so
@@ -628,9 +648,10 @@ export default async function sponsorRoutes(app: FastifyInstance): Promise<void>
   });
 
   app.get<{ Params: { id: string; file: string } }>("/api/sponsors/:id/:file", async (request, reply) => {
-    if (!viewerOrAdmin(request, reply)) return;
     const { id, file } = request.params;
     if (!ID.test(id)) return reply.code(400).send({ error: "invalid_id" });
+    // A clip on a sponsor page is public like the page (#227).
+    if (!(await isPageClip(id)) && !viewerOrAdmin(request, reply)) return;
 
     // Only a ready clip hands out files: not the original, not half a transcode.
     const clip = await sponsors.get(id);

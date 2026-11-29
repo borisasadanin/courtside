@@ -166,6 +166,8 @@ function sheet(r) {
     <h4 class="sponsor-report-h">Repriser</h4>
     ${replayShown ? surfaceTable(r.surfaces, "replay") : '<p class="sponsor-report-small">Sponsorn visades inte i några repriser den här säsongen.</p>'}
 
+    ${offerSection(r)}
+
     <h4 class="sponsor-report-h">Per match</h4>
     ${matchTable(r.matches)}
     `}
@@ -177,9 +179,49 @@ function sheet(r) {
       <p><em>Startade</em> är hur många gånger ett klipp började spela. <em>Sågs klart</em> och <em>med ljud</em> är hur stor
       del av dem som sågs till slutet och som spelades med ljudet på. <em>Logga sedd</em> är hur många som såg loggan
       i minst 10 sekunder i följd, räknat per match.</p>
+      ${(r.offers || []).length ? `<p><em>Öppnade</em> är hur många gånger någon skannade QR-koden eller tryckte på knappen. <em>Hämtade</em> är nya
+      kuponger, <em>inlösta</em> de som personalen löste in i butiken.</p>` : ""}
     </div>
     <p class="sponsor-report-foot">Hämtad ${escapeHtml(day(new Date().toISOString().slice(0, 10)))}. Bara antal räknas, aldrig vem som tittade.</p>`;
   return el;
+}
+
+/** The offer's coupons: per place, most redeemed first, and each coupon (#222). */
+function offerSection(r) {
+  const offers = r.offers || [];
+  const coupons = r.coupons || [];
+  if (offers.length === 0 && coupons.length === 0) return "";
+  const sum = offers.reduce((t, o) => ({ opened: t.opened + o.opened, fetched: t.fetched + o.fetched, redeemed: t.redeemed + o.redeemed }), { opened: 0, fetched: 0, redeemed: 0 });
+  const time = (iso) => new Date(iso).toLocaleString("sv-SE", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  const shown = coupons.slice(0, 200);
+  return `
+    <h4 class="sponsor-report-h">Erbjudandet</h4>
+    <div class="sponsor-report-keys">
+      ${key(number(sum.opened), "öppnade erbjudandet")}
+      ${key(number(sum.fetched), "hämtade en kupong")}
+      ${key(number(sum.redeemed), "löste in i butiken")}
+    </div>
+    <div class="sponsor-report-scroll"><table class="sponsor-report-table">
+      <thead><tr><th>Plats</th><th class="num">Öppnade</th><th class="num">Hämtade</th><th class="num">Inlösta</th></tr></thead>
+      <tbody>${offers.map((o) => `<tr>
+        <td class="nowrap">${escapeHtml(placeName(o))}</td>
+        <td class="num">${number(o.opened)}</td>
+        <td class="num">${number(o.fetched)}</td>
+        <td class="num">${number(o.redeemed)}</td>
+      </tr>`).join("")}</tbody>
+    </table></div>
+    ${shown.length ? `
+    <h4 class="sponsor-report-h">Kupongerna</h4>
+    <div class="sponsor-report-scroll"><table class="sponsor-report-table">
+      <thead><tr><th>Hämtad</th><th>Var</th><th>Erbjudande</th><th>Inlöst</th></tr></thead>
+      <tbody>${shown.map((c) => `<tr>
+        <td class="nowrap">${escapeHtml(time(c.fetchedAt))}</td>
+        <td>${escapeHtml([c.match?.name, placeName({ id: c.surface })].filter(Boolean).join(" · "))}${c.mode === "replay" ? " (repris)" : ""}</td>
+        <td>${escapeHtml(c.text)}</td>
+        <td class="nowrap">${c.redeemedAt ? escapeHtml(time(c.redeemedAt)) : "–"}</td>
+      </tr>`).join("")}</tbody>
+    </table></div>
+    ${coupons.length > shown.length ? `<p class="sponsor-report-small">Visar de ${shown.length} senaste av ${number(coupons.length)} kuponger.</p>` : ""}` : ""}`;
 }
 
 function key(value, label) {
@@ -214,7 +256,7 @@ function surfaceTable(surfaces, mode) {
 }
 
 /** "Klipp vid start" → "Start", as the columns in Sponsring name them. */
-const PLACES = { start: "Start", p1: "Paus 1", p2: "Paus 2", p3: "Paus 3", ot: "Övertid", end: "Avslut" };
+const PLACES = { start: "Start", p1: "Paus 1", p2: "Paus 2", p3: "Paus 3", ot: "Övertid", end: "Avslut", waiting: "Väntskärmen", "sponsor-page": "Sponsorsidan" };
 
 function placeName(s) {
   return PLACES[s.id] || s.label || s.id;

@@ -5,6 +5,7 @@ import { state, dom, initDom } from "./modules/state.js";
 import { loadClub } from "./modules/club.js";
 import { initPrivacy } from "./modules/privacy.js";
 import { initClubFooter } from "./modules/sponsor-logos.js";
+import { renderSavedCoupons } from "./modules/coupons.js";
 import { initAuth, checkAuthAndStart } from "./modules/auth.js";
 import {
   initPlayer,
@@ -158,6 +159,11 @@ async function init() {
   initPrivacy();
   // The club's sponsors in the footer, on the PIN page too (#152)
   initClubFooter();
+  // #212: the coupons this browser has fetched, drawn now and when one is added or the page is looked at again.
+  const drawCoupons = () => renderSavedCoupons(document.getElementById("savedCoupons"));
+  drawCoupons();
+  window.addEventListener("courtside:coupons", drawCoupons);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) drawCoupons(); });
 
   // 2. Initialise each module with cross-module callbacks
   // Asked once, at the same time as the viewer login is checked.

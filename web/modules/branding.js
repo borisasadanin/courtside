@@ -184,6 +184,27 @@ export async function resize(file) {
   return canvas.toDataURL("image/png");
 }
 
+/**
+ * A picture for a sponsor page (#224): at most `maxPx` on the longer side, a
+ * JPEG on a white background, so a phone photo of a flyer stays well under 2 MB.
+ */
+export async function resizePhoto(file, maxPx = 1600) {
+  const bitmap = await decode(file).catch(() => {
+    throw new Error("Bilden gick inte att läsa. Välj en PNG, JPG eller WebP.");
+  });
+  const w = bitmap.width || bitmap.naturalWidth;
+  const h = bitmap.height || bitmap.naturalHeight;
+  const scale = Math.min(1, maxPx / Math.max(w, h));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(w * scale);
+  canvas.height = Math.round(h * scale);
+  const g = canvas.getContext("2d");
+  g.fillStyle = "#ffffff";
+  g.fillRect(0, 0, canvas.width, canvas.height);
+  g.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL("image/jpeg", 0.85);
+}
+
 /** createImageBitmap where it works, an <img> otherwise (older Safari, HEIC). */
 async function decode(file) {
   if (typeof createImageBitmap === "function") {

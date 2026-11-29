@@ -28,6 +28,7 @@ import { mediaUrl } from "./utils.js";
 import { playWithSound } from "./sound.js";
 import { getViewerId } from "./viewer-id.js";
 import { skipShown } from "./replay-sponsor-rules.js";
+import { hideOffer, showOffer } from "./offer-card.js";
 
 /** A clip that has not started this long after loading is skipped. */
 const LOAD_TIMEOUT_MS = 15_000;
@@ -41,7 +42,7 @@ const FETCH_TIMEOUT_MS = 8_000;
 // ============================
 
 /** What a surface list is when there is none, or it could not be fetched: nothing to show. */
-const NO_SURFACES = Object.freeze({ teamName: "", surfaces: Object.freeze({}) });
+const NO_SURFACES = Object.freeze({ teamName: "", surfaces: Object.freeze({}), offers: Object.freeze([]) });
 
 /**
  * Who is shown on each surface of one match, stream or replay, as
@@ -59,7 +60,12 @@ export async function fetchSurfaces({ stream, vod, match } = {}) {
     if (!res.ok) return NO_SURFACES;
     const body = await res.json();
     if (!body || typeof body.surfaces !== "object" || body.surfaces === null) return NO_SURFACES;
-    return { teamName: typeof body.teamName === "string" ? body.teamName : "", surfaces: body.surfaces };
+    return {
+      teamName: typeof body.teamName === "string" ? body.teamName : "",
+      surfaces: body.surfaces,
+      // #216: the offers that can be fetched in this match now.
+      offers: Array.isArray(body.offers) ? body.offers : [],
+    };
   } catch {
     return NO_SURFACES;
   }
@@ -346,6 +352,7 @@ export function playSponsorReel(clips, teamName, context = {}) {
     sent = { start: false, sound: false };
     if (skip) skip.hidden = true;
     banner.setSponsor(clip.name);
+    showClipOffer(clip);
     banner.setRemaining(remaining());
 
     const started = () => {
@@ -394,12 +401,25 @@ export function playSponsorReel(clips, teamName, context = {}) {
     video.load();
     banner.el.remove();
     skip?.remove();
+    hideOffer();
     dom.wrapper.classList.remove("sponsor-reel");
     dom.liveBadge.textContent = saved.badgeText;
     dom.liveBadge.className = saved.badgeClass;
     dom.overlay.classList.toggle("hidden", saved.overlayHidden);
     active = null;
     resolve();
+  }
+
+  /** The clip's sponsor's offer, while its clip plays (#217, #218). */
+  function showClipOffer(clip) {
+    const surface = context.surface;
+    if (!["p1", "p2", "p3", "ot", "end"].includes(surface)) return hideOffer();
+    fetchSponsorSurfaces({ stream: context.streamId, vod: context.vodId }).then(({ offers }) => {
+      if (finished || clips[index] !== clip) return;
+      const offer = (offers || []).find((o) => o.sponsorId === clip.sponsorId);
+      if (!offer) return hideOffer();
+      showOffer(offer, { surface, streamId: context.streamId, vodId: context.vodId }, dom.wrapper);
+    });
   }
 
   next();

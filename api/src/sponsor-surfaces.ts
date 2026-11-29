@@ -13,6 +13,7 @@
  * the report all get the same answer.
  */
 import type { Sponsor, SponsorClip, SponsorSettings } from "./sponsors.js";
+import { pageHasContent } from "./sponsor-page.js";
 
 export type SurfaceKind = "clip" | "logo";
 
@@ -73,7 +74,7 @@ export interface SponsorPick {
 }
 
 /** Does this sponsor apply to the team? Null team: only the club's sponsors. */
-function appliesTo(sponsor: Sponsor, teamId: string | null): "team" | "club" | null {
+export function appliesTo(sponsor: Sponsor, teamId: string | null): "team" | "club" | null {
   if (sponsor.teamsGone) return null;
   if (sponsor.teamIds.length === 0) return "club";
   return teamId && sponsor.teamIds.includes(teamId) ? "team" : null;
@@ -135,6 +136,8 @@ export interface PublicSponsor {
   name: string;
   logoUrl?: string;
   url?: string;
+  /** Its sponsor page, when it has something on it (#229). */
+  pageUrl?: string;
 }
 
 export function publicSponsorOf(sponsor: Sponsor): PublicSponsor {
@@ -144,6 +147,7 @@ export function publicSponsorOf(sponsor: Sponsor): PublicSponsor {
     name: sponsor.name,
     ...(logoUrl && { logoUrl }),
     ...(sponsor.url && { url: sponsor.url }),
+    ...(pageHasContent(sponsor.page) && { pageUrl: `/sponsor/${sponsor.id}` }),
   };
 }
 

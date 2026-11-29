@@ -27,7 +27,7 @@ vi.mock("@osaas/client-core", () => ({
 const ICA = "a1b2c3d4e5f6";
 const BIL = "0f9e8d7c6b5a";
 
-const c = (viewers: number, starts: number, completes: number, sounds: number): Counts => ({ viewers, starts, completes, sounds, seen: 0 });
+const c = (viewers: number, starts: number, completes: number, sounds: number): Counts => ({ viewers, starts, completes, sounds, seen: 0, opened: 0, fetched: 0, redeemed: 0 });
 
 function file(key: string, date: string, sponsors: StatsFile["sponsors"]): StatsFile {
   return { version: 1, match: { key, date, homeTeam: "Älta P12", awayTeam: `Motstånd ${key}` }, updatedAt: "2026-11-01T00:00:00.000Z", sponsors };
@@ -78,8 +78,8 @@ describe("the report's numbers (#141)", () => {
 
     const [start, p2] = report.surfaces;
     expect(start).toMatchObject({ id: "start", label: "Klipp vid start" });
-    expect(start.live).toEqual({ matches: 2, starts: 50, completes: 45, sounds: 20, seen: 0, completeRate: 0.9, soundRate: 0.4 });
-    expect(start.replay).toEqual({ matches: 1, starts: 4, completes: 1, sounds: 4, seen: 0, completeRate: 0.25, soundRate: 1 });
+    expect(start.live).toEqual({ matches: 2, starts: 50, completes: 45, sounds: 20, seen: 0, opened: 0, fetched: 0, redeemed: 0, completeRate: 0.9, soundRate: 0.4 });
+    expect(start.replay).toEqual({ matches: 1, starts: 4, completes: 1, sounds: 4, seen: 0, opened: 0, fetched: 0, redeemed: 0, completeRate: 0.25, soundRate: 1 });
     expect(p2).toMatchObject({ id: "p2", live: { matches: 1 } });
     expect(p2.live.completeRate).toBeCloseTo(0.5);
     expect(p2.replay).toMatchObject({ matches: 0, starts: 0, completeRate: null, soundRate: null });
@@ -87,7 +87,7 @@ describe("the report's numbers (#141)", () => {
     expect(start.live).not.toHaveProperty("viewers");
 
     const aug = report.matches[0].surfaces.find((s) => s.id === "start")!;
-    expect(aug.live).toEqual({ viewers: 20, starts: 20, completes: 15, sounds: 5, seen: 0, completeRate: 0.75, soundRate: 0.25 });
+    expect(aug.live).toEqual({ viewers: 20, starts: 20, completes: 15, sounds: 5, seen: 0, opened: 0, fetched: 0, redeemed: 0, completeRate: 0.75, soundRate: 0.25 });
   });
 
   it("puts 31 July in the season before and 1 August in the new one", async () => {

@@ -56,7 +56,28 @@ hinns med, när plattformen stängs för en omstart eller uppdatering. Startas p
 matchen. Filerna ligger kvar när en sponsor tas bort, så att rapporten för säsongen går att ta fram.
 Rapporten finns under *Sponsring → Rapport*.
 
-Tas Courtside bort försvinner sponsorerna, loggorna, klippen och antalen.
+**Erbjudanden och kuponger.** En sponsors erbjudande (text, rabattkod, länk, när det kan hämtas, sluttid och
+om personalen löser in det) och ett eventuellt tillägg (en gång eller en månad) ligger på sponsorn i
+`config/sponsors.json`. När en tittare hämtar ett erbjudande skapas en kupong i `coupons/<id>.json`. Den
+innehåller en kopia av erbjudandet, sponsorn, matchen och platsen den hämtades på, när den hämtades och när
+den löstes in. Den innehåller inget om tittaren: inget namn, ingen mejladress, inget telefonnummer och inget
+tittar-id. Id:t är ett långt slumptal som bara finns i kupongens länk. Kupongen sparas i 24 timmar efter sin
+sluttid. Sedan raderas den och blir en rad i kupongloggen, `stats/coupons/<säsong>/<sponsor>.json`, utan id:
+erbjudandets text, match, plats, live eller repris, när den hämtades och när den löstes in. Loggen är en del
+av sponsorstatistiken och sparas som den. Antalet som öppnade, hämtade och löste in erbjudandet räknas per
+plats i samma filer som de andra antalen.
+
+I tittarens webbläsare sparas länkarna till de kuponger den har hämtat (`courtside-coupons` i webbläsarens
+lokala lagring): kupongens id, sponsorns namn, erbjudandet och sluttiden. En kupong som har gått ut tas bort
+därifrån nästa gång listan läses.
+
+**Sponsorsidan.** Det admin skriver om sponsorn (om företaget, adress, öppettider, telefon, mejl,
+webbplats och vilka klipp som visas) ligger på sponsorn i `config/sponsors.json`. Bilderna ligger i
+`config/sponsor-pages/<sponsor>/` som JPEG på högst 1 600 px. Sponsorsidan, kupongerna och sidans klipp kan
+ses utan tittarkod, så att den som skannar QR-koden på tv:n kan öppna dem. Tar ni bort sponsorn följer
+bilderna med.
+
+Tas Courtside bort försvinner sponsorerna, loggorna, klippen, kupongerna och antalen.
 
 ## Vad får videon att försvinna?
 

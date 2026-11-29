@@ -12,6 +12,7 @@ import { SponsorRegistry } from "./sponsors.js";
 import { SponsorTranscodeQueue } from "./sponsor-transcode.js";
 import { scaleLogo } from "./sponsor-logo.js";
 import { SponsorStats } from "./sponsor-stats.js";
+import { CouponStore } from "./coupons.js";
 import type { SegmentCollector } from "./segment-collector.js";
 import type { HighlightClip, RecordedPause } from "./types.js";
 
@@ -91,6 +92,8 @@ export let sponsors: SponsorRegistry;
 export let sponsorQueue: SponsorTranscodeQueue;
 /** What viewers saw of the sponsors, counted per match — see sponsor-stats.ts. */
 export let sponsorStats: SponsorStats;
+/** The offers' coupons — see coupons.ts (#207). */
+export let coupons: CouponStore;
 
 export function initServices(r: RestreamerClient, m: MinioClient, o: OscInstanceManager): void {
   restreamer = r;
@@ -110,4 +113,5 @@ export function initServices(r: RestreamerClient, m: MinioClient, o: OscInstance
     seasonStart: () => sponsors.snapshot().seasonStart,
     log: { warn: (obj, msg) => console.warn(msg, obj) },
   });
+  coupons = new CouponStore(m);
 }

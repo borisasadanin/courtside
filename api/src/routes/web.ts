@@ -61,4 +61,12 @@ export default async function webRoutes(
   for (const path of ["/gast", "/gast/"]) {
     app.get(path, async (_request, reply) => reply.sendFile("guest.html"));
   }
+
+  // Coupons and sponsor pages (#202): their own small page, outside the
+  // viewer PIN, so the phone that scans the QR code on the TV can open it.
+  if (existsSync(join(opts.root, "offer.html"))) {
+    for (const path of ["/e/:id", "/k/:id", "/sponsor/:id"]) {
+      app.get(path, async (_request, reply) => reply.header("Cache-Control", "no-cache").sendFile("offer.html"));
+    }
+  }
 }
