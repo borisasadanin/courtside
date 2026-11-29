@@ -2784,7 +2784,10 @@ footer a.sponsor-mark.is-name { color: var(--text); }
 .branding-field { display: flex; flex-direction: column; gap: 6px; font-size: 0.85rem; color: var(--text-muted); }
 .branding-field input[type="text"],
 .branding-field input[type="tel"],
-.branding-field input[type="password"] {
+.branding-field input[type="password"],
+.branding-field input[type="email"],
+.branding-field input[type="date"],
+.branding-field input[type="datetime-local"] {
   background: var(--bg); color: var(--text); border: 1px solid var(--line);
   border-radius: 12px; padding: 10px 14px; font-family: inherit; font-size: 1rem; min-height: 46px;
 }

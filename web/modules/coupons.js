@@ -11,6 +11,8 @@
 // Nothing about the viewer is stored: the coupon's id, the sponsor's name, the
 // offer's text and its end time.
 
+import { CONFIG } from "./config.js";
+
 const KEY = "courtside-coupons";
 /** More than anyone needs; keeps a broken loop from filling storage. */
 const MAX = 50;
@@ -92,6 +94,37 @@ export function formatLeft(ms) {
  */
 export function renderSavedCoupons(into, exceptId = null) {
   if (!into) return;
+  draw(into, exceptId);
+  // A coupon redeemed in the shop, or gone from the server, leaves the list.
+  checkWithServer().then((changed) => { if (changed) draw(into, exceptId); });
+}
+
+/** Ask the server about each saved coupon, at most once a minute; true when one was dropped. */
+let checkedAt = 0;
+async function checkWithServer() {
+  if (Date.now() - checkedAt < 60_000) return false;
+  checkedAt = Date.now();
+  let changed = false;
+  await Promise.all(savedCoupons().map(async (c) => {
+    try {
+      const res = await fetch(`${CONFIG.API_URL}/api/coupons/${encodeURIComponent(c.id)}`, { cache: "no-store" });
+      if (res.status === 404) {
+        forgetCoupon(c.id);
+        changed = true;
+        return;
+      }
+      if (!res.ok) return;
+      const body = await res.json();
+      if (body.coupon?.redeemedAt || body.coupon?.expired) {
+        forgetCoupon(c.id);
+        changed = true;
+      }
+    } catch { /* offline: keep it */ }
+  }));
+  return changed;
+}
+
+function draw(into, exceptId) {
   const list = savedCoupons().filter((c) => c.id !== exceptId);
   into.classList.toggle("hidden", list.length === 0);
   if (list.length === 0) {
