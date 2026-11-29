@@ -15,7 +15,7 @@ import { CONFIG } from "./modules/config.js";
 import { loadClub } from "./modules/club.js";
 import { escapeHtml } from "./modules/utils.js";
 import { getViewerId } from "./modules/viewer-id.js";
-import { couponFor, formatEnd, formatLeft, rememberCoupon, renderSavedCoupons } from "./modules/coupons.js";
+import { couponFor, forgetCoupon, formatEnd, formatLeft, rememberCoupon, renderSavedCoupons } from "./modules/coupons.js";
 
 const view = document.getElementById("offerView");
 const params = new URLSearchParams(location.search);
@@ -101,7 +101,10 @@ async function showCoupon(id) {
 function setCoupon(c) {
   coupon = c;
   if (c.now) skew = Date.parse(c.now) - Date.now();
-  if (!c.expired && !c.redeemedAt) rememberCoupon(c);
+  // A redeemed coupon has done its job: it leaves "Dina kuponger".
+  if (c.redeemedAt) forgetCoupon(c.id);
+  else if (!c.expired) rememberCoupon(c);
+  if (!sheet) renderSavedCoupons(document.getElementById("savedCoupons"), c.id);
   drawCoupon();
   clearInterval(ticker);
   ticker = setInterval(tick, 1000);
