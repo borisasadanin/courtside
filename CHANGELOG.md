@@ -18,6 +18,30 @@ from that. Recordings and settings stay in the club's storage and are not touche
 
 From the moment the tag is pushed, new platforms get it (within five minutes).
 
+## v0.13.0 — 2026-11-29
+
+Erbjudanden, kuponger och sponsorsidor (#202).
+
+- **Erbjudanden till tittarna.** En sponsor kan ge ett tidsbegränsat erbjudande, till exempel "10 % på hela notan".
+  Admin skriver text, rabattkod, länk, sluttid och när det kan hämtas: under matchen, matchdagen eller tills
+  vidare. Under *Sponsring* öppnar man sponsorns kort (#203–#206, #214).
+- **Kuponger.** Tittaren hämtar en kupong med QR-koden på en stor skärm eller med knappen i mobilen. Kupongen
+  räknar ner till sluttiden och visas i butiken. Personalen löser in den i två steg, och den kan bara lösas in
+  en gång. Ingen inloggning behövs, och kupongen innehåller inget om tittaren (#207–#211).
+- **Dina kuponger.** Webbläsaren minns giltiga kuponger, så att de hittas i butiken även om fliken stängts (#212, #213).
+- **I spelaren.** Erbjudandet visas medan sponsorns klipp spelas i pauserna och vid slutet, och på väntskärmen.
+  En pekskärm får en knapp, och kupongen öppnas ovanpå spelaren medan matchen fortsätter. En stor skärm får en
+  QR-kod. Knappen och QR-koden försvinner en halvtimme före sluttiden. Det fungerar också i repriser.
+  QR-koden syns inte på en tv som får sändningen via AirPlay eller Chromecast (#216–#219).
+- **Paket och tillägg.** Erbjudanden ingår i Platinum. Andra paket kan få ett tillägg: en gång (500 kr) eller
+  en månad (1 000 kr). Klubben fakturerar själv; Courtside tar inte betalt (#204, #215).
+- **Statistik per plats.** Rapporten visar hur många som öppnade, hämtade och löste in erbjudandet per plats,
+  och en lista över kupongerna. En kupong sparas 24 timmar efter sluttiden och blir sedan en rad i
+  sponsorstatistiken (#220–#222).
+- **Sponsorsidan.** Varje sponsor har en egen sida med text om företaget, adress, öppettider, kontakt, bilder,
+  klipp och erbjudandet. Admin fyller i den. Kupongen och sponsorernas loggor leder dit. Klippen på sidan räknas
+  som platsen Sponsorsidan (#223–#230).
+
 ## v0.12.0 — 2026-11-27
 
 - **Sponsorklipp i repriser.** Klippen som visas live visas nu också i reprisen, på samma platser:
