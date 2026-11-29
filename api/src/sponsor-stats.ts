@@ -29,6 +29,14 @@
 export const STAT_KINDS = ["start", "complete", "sound", "seen"] as const;
 export type StatKind = (typeof STAT_KINDS)[number];
 
+/**
+ * The offers' coupons (#220), counted by the server, never by the browser:
+ * the phone that scans a QR code has no viewer id. Opened is every scan or
+ * tap, fetched a new coupon, redeemed a coupon redeemed in the shop.
+ */
+export const COUPON_KINDS = ["opened", "fetched", "redeemed"] as const;
+export type CouponKind = (typeof COUPON_KINDS)[number];
+
 export const STAT_MODES = ["live", "replay"] as const;
 export type StatMode = (typeof STAT_MODES)[number];
 
@@ -95,10 +103,16 @@ export interface Counts {
   sounds: number;
   /** A logo seen (phase 1). Once per viewer. */
   seen: number;
+  /** An offer's QR code scanned or its button tapped (#220). */
+  opened: number;
+  /** A new coupon fetched. */
+  fetched: number;
+  /** A coupon redeemed in the shop. */
+  redeemed: number;
 }
 
 export function emptyCounts(): Counts {
-  return { viewers: 0, starts: 0, completes: 0, sounds: 0, seen: 0 };
+  return { viewers: 0, starts: 0, completes: 0, sounds: 0, seen: 0, opened: 0, fetched: 0, redeemed: 0 };
 }
 
 export function addCounts(a: Counts, b: Partial<Counts> | undefined): Counts {
@@ -108,6 +122,9 @@ export function addCounts(a: Counts, b: Partial<Counts> | undefined): Counts {
     completes: a.completes + num(b?.completes),
     sounds: a.sounds + num(b?.sounds),
     seen: a.seen + num(b?.seen),
+    opened: a.opened + num(b?.opened),
+    fetched: a.fetched + num(b?.fetched),
+    redeemed: a.redeemed + num(b?.redeemed),
   };
 }
 
@@ -385,6 +402,23 @@ export class SponsorStats {
       viewer.seen = true;
       bucket!.counts.seen++;
     }
+    return this.touched(m);
+  }
+
+  /**
+   * Count one coupon event (#220): no viewer, so nothing to hold but the
+   * count. The caller has checked the sponsor, the surface and the match.
+   */
+  countCoupon(info: MatchInfo, ev: { sponsorId: string; surface: string; mode: StatMode; kind: CouponKind }): RecordResult {
+    const m = this.tally(info);
+    if (!m) return "full";
+    const key = `${ev.sponsorId}|${ev.surface}|${ev.mode}`;
+    let bucket = m.buckets.get(key);
+    if (!bucket) {
+      bucket = { viewers: new Map(), counts: emptyCounts() };
+      m.buckets.set(key, bucket);
+    }
+    bucket.counts[ev.kind]++;
     return this.touched(m);
   }
 

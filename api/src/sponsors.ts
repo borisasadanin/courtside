@@ -30,6 +30,8 @@
  */
 import crypto from "node:crypto";
 import type { RecordedPause } from "./types.js";
+import { OfferError, checkAddon, checkOffer, offerAllowed, type OfferAddon, type OfferInput, type SponsorOffer } from "./offers.js";
+import { checkPage, type PageInput, type SponsorPage } from "./sponsor-page.js";
 import { decodeLogo } from "./club-branding.js";
 import {
   CLIP_SURFACES,
@@ -127,6 +129,12 @@ export interface Sponsor {
   active: boolean;
   /** Content type of the logo, or absent when there is none (#128). */
   logoType?: string;
+  /** Its offer to the viewers (#203). */
+  offer?: SponsorOffer;
+  /** Offers bought on top of a package without them (#204). */
+  offerAddon?: OfferAddon;
+  /** Its own page: about, address, opening hours, pictures, clips (#223). */
+  page?: SponsorPage;
   createdAt: string;
   updatedAt: string;
 }
@@ -137,6 +145,8 @@ export interface SponsorPackage {
   name: string;
   priority: number;
   surfaces: SurfaceId[];
+  /** Its sponsors may give offers (#204). Platinum's by default. */
+  offers?: boolean;
 }
 
 /** config/sponsors.json, version 2. */
@@ -162,7 +172,7 @@ export const GOLD = "gold";
 
 /** The packages every installation starts with (#121). Platinum gets every surface. */
 export const DEFAULT_PACKAGES: SponsorPackage[] = [
-  { id: "platinum", name: "Platinum", priority: 1, surfaces: SURFACES.map((s) => s.id) },
+  { id: "platinum", name: "Platinum", priority: 1, surfaces: SURFACES.map((s) => s.id), offers: true },
   { id: GOLD, name: "Guld", priority: 2, surfaces: [...CLIP_SURFACES, "waiting", "club-footer"] },
   { id: "silver", name: "Silver", priority: 3, surfaces: ["club-footer"] },
 ];
@@ -180,6 +190,15 @@ export function fallbackPackageId(packages: SponsorPackage[]): string {
 /** Every surface is off until the club switches it on, except the clips that were already playing in v0.8. */
 function defaultSurfaces(): Record<SurfaceId, boolean> {
   return Object.fromEntries(SURFACES.map((s) => [s.id, s.kind === "clip"])) as Record<SurfaceId, boolean>;
+}
+
+/** A sponsor page's pictures (#224): config/sponsor-pages/<sponsor>/<picture>. */
+export function sponsorPagePrefix(sponsorId: string): string {
+  return `config/sponsor-pages/${sponsorId}/`;
+}
+
+export function sponsorPageImageKey(sponsorId: string, imageId: string): string {
+  return `${sponsorPagePrefix(sponsorId)}${imageId}`;
 }
 
 export function sponsorLogoKey(id: string): string {
@@ -243,6 +262,8 @@ export class SponsorError extends Error {
 export interface PackageInput {
   name?: unknown;
   surfaces?: unknown;
+  /** Its sponsors may give offers (#204). */
+  offers?: unknown;
 }
 
 /** A conflict as a 409 lists it: the surface, the team (null: the club) and the sponsors that would share it. */
@@ -297,7 +318,7 @@ export function migrate(raw: RawSettings): SponsorSettings {
   // defaults. One with packages keeps them as they are: the admin may have
   // removed one of the defaults (#154).
   const packages = Array.isArray(raw.packages) && raw.packages.length > 0
-    ? raw.packages.map((p) => ({ ...p, surfaces: [...(p.surfaces ?? [])] }))
+    ? raw.packages.map((p) => ({ ...p, surfaces: [...(p.surfaces ?? [])], offers: p.offers ?? p.id === "platinum" }))
     : DEFAULT_PACKAGES.map((p) => ({ ...p, surfaces: [...p.surfaces] }));
   packages.sort((a, b) => a.priority - b.priority);
   const fallback = fallbackPackageId(packages);
@@ -504,7 +525,10 @@ export class SponsorRegistry {
   async remove(id: string): Promise<boolean> {
     const removed = await this.exclusive(async (s) => {
       if (!s.clips.some((c) => c.id === id)) return { settings: s, result: false };
-      return { settings: { ...s, clips: s.clips.filter((c) => c.id !== id) }, result: true };
+      const sponsors = s.sponsors.map((x) => (x.page?.clipIds.includes(id)
+        ? { ...x, page: { ...x.page, clipIds: x.page.clipIds.filter((c) => c !== id) } }
+        : x));
+      return { settings: { ...s, sponsors, clips: s.clips.filter((c) => c.id !== id) }, result: true };
     });
     if (removed) await this.storage.deletePrefix(sponsorPrefix(id));
     return removed;
@@ -609,6 +633,7 @@ export class SponsorRegistry {
       return { settings: { ...s, sponsors: s.sponsors.filter((x) => x.id !== id) }, result: sponsor };
     });
     if (removed.logoType) await this.storage.deleteObject(sponsorLogoKey(id)).catch(() => {});
+    if (removed.page?.images.length) await this.storage.deletePrefix(sponsorPagePrefix(id)).catch(() => 0);
   }
 
   /** New order of the sponsors. Must name every sponsor exactly once. Their clips follow. */
@@ -653,7 +678,11 @@ export class SponsorRegistry {
       if (clip.sponsorId === sponsor.id) return { settings: s, result: { ...clip } };
       const next = { ...clip, sponsorId: sponsor.id, updatedAt: new Date().toISOString() };
       const clips = [...s.clips.filter((c) => c.id !== clipId), next];
-      return { settings: { ...s, clips }, result: { ...next } };
+      // Its old sponsor's page no longer shows it (#225).
+      const sponsors = s.sponsors.map((x) => (x.page?.clipIds.includes(clipId)
+        ? { ...x, page: { ...x.page, clipIds: x.page.clipIds.filter((c) => c !== clipId) } }
+        : x));
+      return { settings: { ...s, sponsors, clips }, result: { ...next } };
     });
   }
 
@@ -678,7 +707,7 @@ export class SponsorRegistry {
       const name = checkPackageName(s, input.name, null);
       const surfaces = input.surfaces === undefined ? [] : checkSurfaces(input.surfaces);
       const priority = Math.max(0, ...s.packages.map((p) => p.priority)) + 1;
-      const pkg: SponsorPackage = { id, name, priority, surfaces };
+      const pkg: SponsorPackage = { id, name, priority, surfaces, offers: input.offers === undefined ? false : checkOffersFlag(input.offers) };
       return { settings: { ...s, packages: [...s.packages, pkg] }, result: structuredClone(pkg) };
     });
   }
@@ -691,11 +720,14 @@ export class SponsorRegistry {
   async patchPackage(id: string, input: PackageInput): Promise<SponsorPackage> {
     return this.exclusive(async (s) => {
       const current = findPackage(s, id);
-      if (input.name === undefined && input.surfaces === undefined) throw new SponsorError("Inget att ändra.", 400);
+      if (input.name === undefined && input.surfaces === undefined && input.offers === undefined) {
+        throw new SponsorError("Inget att ändra.", 400);
+      }
       const next: SponsorPackage = {
         ...current,
         ...(input.name !== undefined && { name: checkPackageName(s, input.name, id) }),
         ...(input.surfaces !== undefined && { surfaces: checkSurfaces(input.surfaces) }),
+        ...(input.offers !== undefined && { offers: checkOffersFlag(input.offers) }),
       };
       return { settings: { ...s, packages: s.packages.map((p) => (p.id === id ? next : p)) }, result: structuredClone(next) };
     }, { onConflict: (s, conflicts) => this.packageConflictError(s, id, conflicts) });
@@ -758,6 +790,118 @@ export class SponsorRegistry {
       409,
       { conflicts: details },
     );
+  }
+
+  // --- Offers (#203, #204, #206) ---
+
+  /**
+   * Create or change the sponsor's offer. A one-time add-on is spent on the
+   * first offer saved under it: its end time becomes the add-on's.
+   */
+  async setOffer(id: string, input: OfferInput, now = Date.now()): Promise<Sponsor> {
+    return this.exclusive(async (s) => {
+      const current = findSponsor(s, id);
+      const rules = offerAllowed(s, current, now);
+      const offer = wrapOffer(() => checkOffer(input, current.offer, rules, now));
+      const next: Sponsor = { ...current, offer, updatedAt: new Date(now).toISOString() };
+      if (offer.active && current.offerAddon?.kind === "once" && !current.offerAddon.until) {
+        next.offerAddon = { ...current.offerAddon, until: offer.endsAt };
+      }
+      return { settings: { ...s, sponsors: s.sponsors.map((x) => (x.id === id ? next : x)) }, result: structuredClone(next) };
+    });
+  }
+
+  /** Switch the offer off. Coupons already fetched stay valid until their own end time. */
+  async switchOfferOff(id: string): Promise<Sponsor> {
+    return this.exclusive(async (s) => {
+      const current = findSponsor(s, id);
+      if (!current.offer?.active) return { settings: s, result: structuredClone(current) };
+      const next: Sponsor = {
+        ...current,
+        offer: { ...current.offer, active: false, updatedAt: new Date().toISOString() },
+        updatedAt: new Date().toISOString(),
+      };
+      return { settings: { ...s, sponsors: s.sponsors.map((x) => (x.id === id ? next : x)) }, result: structuredClone(next) };
+    });
+  }
+
+  /** Give the sponsor an add-on, or take it away with null (#204). */
+  async setOfferAddon(id: string, input: { kind?: unknown; from?: unknown } | null): Promise<Sponsor> {
+    const addon = input === null ? null : wrapOffer(() => checkAddon(input));
+    return this.exclusive(async (s) => {
+      const current = findSponsor(s, id);
+      const { offerAddon: _old, ...rest } = current;
+      const next: Sponsor = { ...rest, ...(addon && { offerAddon: addon }), updatedAt: new Date().toISOString() };
+      return { settings: { ...s, sponsors: s.sponsors.map((x) => (x.id === id ? next : x)) }, result: structuredClone(next) };
+    });
+  }
+
+  // --- The sponsor page (#223–#225) ---
+
+  /** Change the page's text fields and its clips. Fields left out stay as they are. */
+  async setPage(id: string, input: PageInput): Promise<Sponsor> {
+    return this.exclusive(async (s) => {
+      const current = findSponsor(s, id);
+      const own = new Set(s.clips.filter((c) => c.sponsorId === id).map((c) => c.id));
+      const page = wrapOffer(() => checkPage(input, current.page, own));
+      const next: Sponsor = { ...current, page, updatedAt: new Date().toISOString() };
+      return { settings: { ...s, sponsors: s.sponsors.map((x) => (x.id === id ? next : x)) }, result: structuredClone(next) };
+    });
+  }
+
+  /** A new picture last on the page: already scaled by the caller. */
+  async addPageImage(id: string, bytes: Buffer, type: string, maxImages: number): Promise<Sponsor> {
+    const imageId = newId();
+    return this.exclusive(async (s) => {
+      const current = findSponsor(s, id);
+      const page = current.page ?? emptyPage();
+      if (page.images.length >= maxImages) throw new SponsorError(`Sidan kan ha högst ${maxImages} bilder.`, 409);
+      await this.storage.uploadBuffer(sponsorPageImageKey(id, imageId), bytes, type);
+      const now = new Date().toISOString();
+      const next: Sponsor = { ...current, page: { ...page, images: [...page.images, { id: imageId, type, updatedAt: now }] }, updatedAt: now };
+      return { settings: { ...s, sponsors: s.sponsors.map((x) => (x.id === id ? next : x)) }, result: structuredClone(next) };
+    });
+  }
+
+  async removePageImage(id: string, imageId: string): Promise<Sponsor> {
+    return this.exclusive(async (s) => {
+      const current = findSponsor(s, id);
+      const page = current.page ?? emptyPage();
+      if (!page.images.some((i) => i.id === imageId)) throw new SponsorError("Bilden finns inte.", 404);
+      await this.storage.deleteObject(sponsorPageImageKey(id, imageId)).catch(() => {});
+      const next: Sponsor = {
+        ...current,
+        page: { ...page, images: page.images.filter((i) => i.id !== imageId) },
+        updatedAt: new Date().toISOString(),
+      };
+      return { settings: { ...s, sponsors: s.sponsors.map((x) => (x.id === id ? next : x)) }, result: structuredClone(next) };
+    });
+  }
+
+  /** New order of the page's pictures. Must name every picture once. */
+  async reorderPageImages(id: string, ids: unknown): Promise<Sponsor> {
+    return this.exclusive(async (s) => {
+      const current = findSponsor(s, id);
+      const page = current.page ?? emptyPage();
+      const byId = new Map(page.images.map((i) => [i.id, i]));
+      if (!Array.isArray(ids) || ids.length !== byId.size || new Set(ids).size !== ids.length || ids.some((x) => !byId.has(x as string))) {
+        throw new SponsorError("Ordningen måste innehålla varje bild en gång.", 409);
+      }
+      const next: Sponsor = {
+        ...current,
+        page: { ...page, images: (ids as string[]).map((x) => byId.get(x)!) },
+        updatedAt: new Date().toISOString(),
+      };
+      return { settings: { ...s, sponsors: s.sponsors.map((x) => (x.id === id ? next : x)) }, result: structuredClone(next) };
+    });
+  }
+
+  /** A page picture's bytes, or null. */
+  async pageImage(id: string, imageId: string): Promise<{ bytes: Buffer; type: string } | null> {
+    const sponsor = (await this.load()).sponsors.find((x) => x.id === id);
+    const image = sponsor?.page?.images.find((i) => i.id === imageId);
+    if (!image) return null;
+    return { bytes: await this.storage.downloadBuffer(sponsorPageImageKey(id, imageId)), type: image.type };
   }
 
   // --- Teams (#127) ---
@@ -977,6 +1121,25 @@ export class SponsorRegistry {
 
 function newId(): string {
   return crypto.randomUUID().replace(/-/g, "").slice(0, 12);
+}
+
+function emptyPage(): SponsorPage {
+  return { images: [], clipIds: [] };
+}
+
+/** An offer or page refused by its own checks, as the routes send a refused sponsor change. */
+function wrapOffer<T>(fn: () => T): T {
+  try {
+    return fn();
+  } catch (err) {
+    if (err instanceof OfferError) throw new SponsorError(err.message, err.status);
+    throw err;
+  }
+}
+
+function checkOffersFlag(raw: unknown): boolean {
+  if (typeof raw !== "boolean") throw new SponsorError("Ange om paketet har erbjudanden.", 400);
+  return raw;
 }
 
 function newSponsor(id: string, name: string, packageId: string, now: string): Sponsor {

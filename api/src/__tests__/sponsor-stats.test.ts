@@ -60,8 +60,8 @@ describe("counting in memory (#138)", () => {
     stats.record(MATCH, ev("viewer-aaaa", "start", { surface: "p1" }));
 
     const c = stats.counts("m1")!.sponsors.a1b2c3d4e5f6;
-    expect(c.surfaces.start.live).toEqual({ viewers: 2, starts: 2, completes: 2, sounds: 1, seen: 0 });
-    expect(c.surfaces.p1.live).toEqual({ viewers: 1, starts: 1, completes: 0, sounds: 0, seen: 0 });
+    expect(c.surfaces.start.live).toEqual({ viewers: 2, starts: 2, completes: 2, sounds: 1, seen: 0, opened: 0, fetched: 0, redeemed: 0 });
+    expect(c.surfaces.p1.live).toEqual({ viewers: 1, starts: 1, completes: 0, sounds: 0, seen: 0, opened: 0, fetched: 0, redeemed: 0 });
     expect(c.viewers).toEqual({ live: 2 });
   });
 
@@ -158,7 +158,7 @@ describe("POST /api/sponsors/events (#138)", () => {
     expect((await send(event({ kind: "complete" }))).statusCode).toBe(204);
     expect((await send(event({ kind: "sound" }))).statusCode).toBe(204);
     expect((await send(event({ viewerId: "viewer-other-5678" }))).statusCode).toBe(204);
-    expect(sponsorStats.counts("s1")!.sponsors[ICA].surfaces.start.live).toEqual({ viewers: 2, starts: 2, completes: 1, sounds: 1, seen: 0 });
+    expect(sponsorStats.counts("s1")!.sponsors[ICA].surfaces.start.live).toEqual({ viewers: 2, starts: 2, completes: 1, sounds: 1, seen: 0, opened: 0, fetched: 0, redeemed: 0 });
   });
 
   it("counts under the match's key when the stream has one", async () => {
@@ -230,7 +230,7 @@ describe("POST /api/sponsors/events (#138)", () => {
     const file = JSON.parse(storage.files.get("stats/sponsors/2026/s1.json")!.body.toString());
     expect(file.match).toEqual({ key: "s1", date: "2026-11-20", homeTeam: "Älta P12", awayTeam: "AIK" });
     for (const clip of play.clips) {
-      expect(file.sponsors[clip.sponsorId].surfaces.start.live).toEqual({ viewers: 1, starts: 1, completes: 1, sounds: 1, seen: 0 });
+      expect(file.sponsors[clip.sponsorId].surfaces.start.live).toEqual({ viewers: 1, starts: 1, completes: 1, sounds: 1, seen: 0, opened: 0, fetched: 0, redeemed: 0 });
     }
     expect(storage.files.get("stats/sponsors/2026/s1.json")!.body.toString()).not.toContain("viewer-secret-1234");
   });
@@ -282,7 +282,7 @@ describe("saving the counts (#139)", () => {
 
     const file = saved(storage);
     expect(file.match).toEqual(MATCH);
-    expect(file.sponsors.a1b2c3d4e5f6.surfaces.start.live).toEqual({ viewers: 1, starts: 1, completes: 1, sounds: 0, seen: 0 });
+    expect(file.sponsors.a1b2c3d4e5f6.surfaces.start.live).toEqual({ viewers: 1, starts: 1, completes: 1, sounds: 0, seen: 0, opened: 0, fetched: 0, redeemed: 0 });
     expect(storage.files.get(KEY)!.body.toString()).not.toContain("viewer-secret-1234");
 
     // Nothing new: nothing written again.
@@ -323,8 +323,8 @@ describe("saving the counts (#139)", () => {
     await after.flush();
 
     const file = saved(storage);
-    expect(file.sponsors.a1b2c3d4e5f6.surfaces.start.live).toEqual({ viewers: 4, starts: 4, completes: 0, sounds: 1, seen: 0 });
-    expect(file.sponsors.a1b2c3d4e5f6.surfaces.start.replay).toEqual({ viewers: 1, starts: 1, completes: 0, sounds: 0, seen: 0 });
+    expect(file.sponsors.a1b2c3d4e5f6.surfaces.start.live).toEqual({ viewers: 4, starts: 4, completes: 0, sounds: 1, seen: 0, opened: 0, fetched: 0, redeemed: 0 });
+    expect(file.sponsors.a1b2c3d4e5f6.surfaces.start.replay).toEqual({ viewers: 1, starts: 1, completes: 0, sounds: 0, seen: 0, opened: 0, fetched: 0, redeemed: 0 });
     expect(file.sponsors.a1b2c3d4e5f6.viewers).toEqual({ live: 4, replay: 1 });
   });
 

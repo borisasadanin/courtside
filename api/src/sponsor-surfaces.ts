@@ -73,7 +73,7 @@ export interface SponsorPick {
 }
 
 /** Does this sponsor apply to the team? Null team: only the club's sponsors. */
-function appliesTo(sponsor: Sponsor, teamId: string | null): "team" | "club" | null {
+export function appliesTo(sponsor: Sponsor, teamId: string | null): "team" | "club" | null {
   if (sponsor.teamsGone) return null;
   if (sponsor.teamIds.length === 0) return "club";
   return teamId && sponsor.teamIds.includes(teamId) ? "team" : null;

@@ -360,7 +360,7 @@ describe("sponsorship routes", () => {
       const match = await matches.create({ date: "2026-12-01", ownTeamId: p12, opponentName: "AIK" });
       const res = await app.inject({ url: `/api/sponsors?match=${match.id}`, headers: viewer() });
       const body = res.json();
-      expect(Object.keys(body)).toEqual(["teamName", "surfaces"]);
+      expect(Object.keys(body)).toEqual(["teamName", "surfaces", "offers"]);
       expect(body.teamName).toBe("Älta P12");
       // Only surfaces that are on and have someone to show.
       expect(Object.keys(body.surfaces)).toEqual(["start"]);
