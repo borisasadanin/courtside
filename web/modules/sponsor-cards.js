@@ -20,6 +20,7 @@
 
 import { escapeHtml, mediaUrl } from "./utils.js";
 import { resize } from "./branding.js";
+import { offerAndPagePanels } from "./sponsor-offer-admin.js";
 
 /** The sponsor whose form is open, kept open across a redraw. */
 let openId = null;
@@ -144,9 +145,10 @@ function releasedSurfaces(data) {
 /** "Hörnlogga, Väntskärmen och 4 till", or "Inga ytor". */
 function surfacesText(data, pkg) {
   const labels = releasedSurfaces(data).filter((s) => pkg.surfaces.includes(s.id)).map((s) => s.label);
-  if (labels.length === 0) return "Inga ytor";
-  if (labels.length <= 3) return labels.join(", ");
-  return `${labels.slice(0, 2).join(", ")} och ${labels.length - 2} till`;
+  const offers = pkg.offers ? " · erbjudanden" : "";
+  if (labels.length === 0) return `Inga ytor${offers}`;
+  if (labels.length <= 3) return labels.join(", ") + offers;
+  return `${labels.slice(0, 2).join(", ")} och ${labels.length - 2} till${offers}`;
 }
 
 /** One row per package, in order, and "Nytt paket". */
@@ -245,6 +247,7 @@ function packageForm(pkg, ctx) {
           <span>${escapeHtml(s.label)}${s.exclusive ? ' <span class="package-exclusive">en per lag</span>' : ""}${s.on ? "" : ' <span class="sponsor-off-note">avstängd under Ytor</span>'}</span></label>`).join("")}
       </div>
     </fieldset>
+    <label class="team-own"><input type="checkbox" name="offers"${pkg?.offers ? " checked" : ""}> Erbjudanden: sponsorerna kan ge tittarna kuponger</label>
     <div class="branding-save-row">
       <button class="admin-pair-btn" type="submit">${pkg ? "Spara" : "Lägg till"}</button>
       ${pkg ? "" : '<button class="branding-link" type="button" data-action="cancel">Avbryt</button>'}
@@ -269,7 +272,7 @@ function packageForm(pkg, ctx) {
     const ticked = [...form.querySelectorAll('input[name="surface"]:checked')].map((b) => b.value);
     // Surfaces of later phases are not shown here, and stay as they were.
     const kept = (pkg?.surfaces ?? []).filter((id) => !shown.includes(id));
-    const body = { name: form.elements.name.value, surfaces: [...kept, ...ticked] };
+    const body = { name: form.elements.name.value, surfaces: [...kept, ...ticked], offers: form.elements.offers.checked };
     status("Sparar…");
     try {
       if (pkg) await ctx.send("PATCH", `/api/admin/sponsorship/packages/${encodeURIComponent(pkg.id)}`, body);
@@ -426,6 +429,10 @@ export function sponsorCard(sponsor, index, ctx) {
     sponsor.teamsGone ? '<span class="sponsor-warn-text">Inga lag</span>' : escapeHtml(teamsText(sponsor, ctx.teams)),
     sponsor.active ? "" : '<span class="sponsor-warn-text">Inaktiv</span>',
     sponsor.clipCount === 1 ? "1 klipp" : `${sponsor.clipCount} klipp`,
+    // #214: an offer that is on, so the admin sees it without opening the card.
+    sponsor.offer?.active && Date.parse(sponsor.offer.endsAt) > Date.now()
+      ? `Erbjudande till ${escapeHtml(new Date(sponsor.offer.endsAt).toLocaleString("sv-SE", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }))}`
+      : "",
   ].filter(Boolean);
   const last = index === data.sponsors.length - 1;
 
@@ -467,7 +474,7 @@ export function sponsorCard(sponsor, index, ctx) {
     onKey: (dir) => step(sponsor.id, dir, ctx),
   });
 
-  if (openId === sponsor.id) card.append(editForm(sponsor, ctx));
+  if (openId === sponsor.id) card.append(editForm(sponsor, ctx), offerAndPagePanels(sponsor, ctx));
 
   const clips = document.createElement("div");
   clips.className = "sponsor-card-clips";

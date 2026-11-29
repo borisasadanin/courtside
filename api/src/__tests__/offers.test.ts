@@ -252,7 +252,7 @@ describe("offers and coupons over HTTP (#206, #208, #209, #220)", () => {
       expect(ok.json().coupon.redeemedAt).toBeTruthy();
       const again = await app.inject({ method: "POST", url: `/api/coupons/${c.id}/redeem` });
       expect(again.statusCode).toBe(409);
-      expect(sponsorStats.counts("s1")!.sponsors[ICA].surfaces.p2.live.redeemed).toBe(1);
+      expect(sponsorStats.counts("s1")!.sponsors[ICA].surfaces.p2.live!.redeemed).toBe(1);
     });
 
     it("refuses to redeem an expired coupon and a show-only one", async () => {
