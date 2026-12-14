@@ -4625,6 +4625,19 @@ footer a:hover { color: var(--accent-ink); }
 .gap-sign svg { flex-shrink: 0; }
 .video-wrapper.sponsor-reel .gap-sign { opacity: 0; }
 
+/* Coming and waited-for matches that are not sent live (#301) */
+.mc-not-live,
+.empty-state .mc-not-live {
+  margin: 4px 0 0;
+  padding-left: 10px;
+  border-left: 3px solid var(--accent-ink);
+  font-size: 0.9rem;
+  font-weight: 400;
+  line-height: 1.4;
+  color: var(--text);
+}
+.match-group-heading .mc-not-live { margin-top: 10px; }
+
 /* A tick box with what it means under it: copies outside the app (#283), "Sänds inte live" (#301) */
 .copies-choice {
   display: flex;

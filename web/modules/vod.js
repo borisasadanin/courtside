@@ -11,11 +11,12 @@ import { openVodPlayer } from "./player.js";
 import { fetchAllClips, playClip } from "./highlights.js";
 import { copyClipLink, copyMatchLink, setClipHash } from "./deeplink.js";
 import { showImage } from "./images.js";
-import { loadMatches, findMatch } from "./matches.js";
+import { loadMatches, findMatch, getMatches } from "./matches.js";
+import { awaitingReplay } from "./not-live.js";
 import { loadTeams, teamBadge } from "./teams.js";
 import { loadCardSponsors, sponsorMark } from "./sponsor-logos.js";
 import { recordingIdsOf, filmsByRecording, clipTime, byClipTime } from "./replay-film.js";
-import { matchTeams, matchHead, spokenTeams, playedOn, teamFilter, focusedTeamFilter, focusTeamFilter, TEAM_FILTER_EVENT } from "./match-card.js";
+import { matchTeams, matchHead, spokenTeams, playedOn, notLiveLine, teamFilter, focusedTeamFilter, focusTeamFilter, TEAM_FILTER_EVENT } from "./match-card.js";
 
 // ============================
 // Fetch
@@ -213,6 +214,39 @@ function highlightsOpen(group, streamIds) {
 }
 
 // ============================
+// Not sent live: put up afterwards (#301)
+// ============================
+
+/**
+ * A place in the list for each match that was not sent live and has no replay
+ * yet, so whoever looks for it here sees that it is on its way. The replay
+ * takes the place over when it is ready.
+ */
+function withAwaited(groups) {
+  const there = new Set(groups.map((g) => g.matchId).filter(Boolean));
+  const awaited = getMatches()
+    .filter((m) => awaitingReplay(m) && !there.has(m.id))
+    .map((match) => ({
+      key: `match:${match.id}`,
+      matchId: match.id,
+      match,
+      matchTitle: `${match.ownTeam.name} vs ${match.opponent.name}`,
+      matchDate: match.date,
+      location: match.venue || "",
+      homeTeam: match.ownTeam.name,
+      awayTeam: match.opponent.name,
+      recordings: [],
+      clips: [],
+      awaited: true,
+      latestAt: new Date(`${match.date}T${match.time || "12:00"}:00`).toISOString(),
+    }));
+  if (awaited.length === 0) return groups;
+  // Newest first, with a match in progress still on top
+  const rank = (g) => (g.key === "__orphan__" ? 0 : 1);
+  return [...groups, ...awaited].sort((a, b) => rank(a) - rank(b) || b.latestAt.localeCompare(a.latestAt));
+}
+
+// ============================
 // Rendering
 // ============================
 
@@ -224,7 +258,7 @@ document.addEventListener(TEAM_FILTER_EVENT, () => {
 
 function renderVodList(vods, clips) {
   lastVodList = [vods, clips];
-  const groups = groupByMatch(vods, clips ?? []);
+  const groups = withAwaited(groupByMatch(vods, clips ?? []));
   // Polling rebuilds the list; a viewer on a highlights toggle or the team
   // filter keeps their place.
   const focused = document.activeElement?.dataset?.highlightsFor;
@@ -314,6 +348,8 @@ function createMatchGroup(group) {
       heading.appendChild(sub);
     }
   }
+
+  if (group.awaited) heading.appendChild(notLiveLine());
 
   if (group.matchId && teams) header.appendChild(createMatchShare(group, teams));
 

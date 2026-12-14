@@ -6,6 +6,8 @@
 
 import { CONFIG } from "./config.js";
 import { authHeaders } from "./auth.js";
+import { awaitingReplay } from "./not-live.js";
+import { localToday } from "./matches.js";
 
 /**
  * Check URL hash on page load and play the referenced clip.
@@ -61,7 +63,8 @@ function parseMatchPath() {
 
 /**
  * Open the tab a match is shown on: Repriser once it has been played, the
- * live page while it is on or still to come (the upcoming list is there).
+ * live page while it is on or still to come (the upcoming list is there). One
+ * that was not sent live waits for its replay under Repriser from the day after.
  * Then bring its card into view.
  */
 async function openMatch(matchId, switchTab) {
@@ -74,7 +77,8 @@ async function openMatch(matchId, switchTab) {
       return;
     }
     const match = await res.json();
-    switchTab(match.status === "ended" ? "vod" : "live");
+    const waiting = awaitingReplay(match) && match.date < localToday();
+    switchTab(match.status === "ended" || waiting ? "vod" : "live");
     scrollToMatchCard(matchId);
   } catch (err) {
     console.warn("[deeplink] Failed to load match:", err);
