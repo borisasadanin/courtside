@@ -27,10 +27,12 @@ export interface Device {
   deviceName?: string;
   /** The invite this camera was paired with, if any. */
   inviteId?: string;
+  /** Whether recordings may be copied out of the app (#283). Missing means no. */
+  allowCopies?: boolean;
 }
 
 /** A device as exposed over the API — never includes the hash. */
-export type DeviceSummary = Omit<Device, "tokenHash">;
+export type DeviceSummary = Omit<Device, "tokenHash"> & { allowCopies: boolean };
 
 /** How long a pairing code can be used before it expires. */
 export const PAIRING_CODE_TTL_MS = 10 * 60 * 1000;
@@ -51,12 +53,14 @@ export interface DeviceInvite {
   /** The camera the invite paired. */
   deviceId?: string;
   revokedAt?: string;
+  /** What the camera it pairs gets as `allowCopies`. */
+  allowCopies?: boolean;
 }
 
 export type InviteStatus = "pending" | "used" | "expired" | "revoked";
 
 /** An invite as exposed over the API — never includes the hash. */
-export type InviteSummary = Omit<DeviceInvite, "codeHash"> & { status: InviteStatus };
+export type InviteSummary = Omit<DeviceInvite, "codeHash"> & { status: InviteStatus; allowCopies: boolean };
 
 /** How long an invite can be redeemed. */
 export const INVITE_TTL_MS = 3 * 24 * 60 * 60 * 1000;
@@ -104,6 +108,7 @@ export function generatePairingCode(): string {
 interface PendingPairing {
   code: string;
   expiresAt: number;
+  allowCopies: boolean;
 }
 
 /**
@@ -148,11 +153,11 @@ export class DeviceRegistry {
   }
 
   /** Issue a pairing code for a camera to redeem. */
-  createPairingCode(): { code: string; expiresAt: string } {
+  createPairingCode(allowCopies = false): { code: string; expiresAt: string } {
     this.prunePending();
     const code = generatePairingCode();
     const expiresAt = Date.now() + PAIRING_CODE_TTL_MS;
-    this.pending.push({ code, expiresAt });
+    this.pending.push({ code, expiresAt, allowCopies });
     return { code, expiresAt: new Date(expiresAt).toISOString() };
   }
 
@@ -172,24 +177,25 @@ export class DeviceRegistry {
     const normalised = normaliseCode(code);
     const index = this.pending.findIndex((p) => p.code === normalised);
     if (index === -1) return this.redeemInvite(normalised, name);
-    this.pending.splice(index, 1);
+    const [{ allowCopies }] = this.pending.splice(index, 1);
 
     await this.load();
 
-    const { device, token } = this.newDevice(name.trim() || "Kamera");
+    const { device, token } = this.newDevice(name.trim() || "Kamera", allowCopies);
     this.devices.push(device);
     await this.minio.writeDeviceIndex(this.devices);
 
     return { device: toSummary(device), token };
   }
 
-  private newDevice(name: string): { device: Device; token: string } {
+  private newDevice(name: string, allowCopies = false): { device: Device; token: string } {
     const token = crypto.randomBytes(32).toString("hex");
     const device: Device = {
       id: crypto.randomBytes(6).toString("hex"),
       name,
       tokenHash: hashToken(token),
       createdAt: new Date().toISOString(),
+      ...(allowCopies && { allowCopies }),
     };
     return { device, token };
   }
@@ -210,7 +216,7 @@ export class DeviceRegistry {
     const invite = this.invites.find((i) => i.codeHash === hash);
     if (!invite || inviteStatus(invite) !== "pending") return null;
 
-    const { device, token } = this.newDevice(invite.name);
+    const { device, token } = this.newDevice(invite.name, invite.allowCopies);
     const ownName = phoneName.trim();
     if (ownName) device.deviceName = ownName.slice(0, DEVICE_NAME_MAX);
     device.inviteId = invite.id;
@@ -228,7 +234,7 @@ export class DeviceRegistry {
   }
 
   /** Create an invite for one camera. The code is returned once, here. */
-  async createInvite(name: string): Promise<{ invite: InviteSummary; code: string }> {
+  async createInvite(name: string, allowCopies = false): Promise<{ invite: InviteSummary; code: string }> {
     await this.loadInvites();
     this.pruneInvites();
 
@@ -240,6 +246,7 @@ export class DeviceRegistry {
       codeHash: hashToken(code),
       createdAt: new Date(now).toISOString(),
       expiresAt: new Date(now + INVITE_TTL_MS).toISOString(),
+      ...(allowCopies && { allowCopies }),
     };
 
     this.invites.push(invite);
@@ -275,11 +282,17 @@ export class DeviceRegistry {
   }
 
   /** Give a camera a new name. Returns null when the id is unknown or revoked. */
-  async rename(id: string, name: string): Promise<DeviceSummary | null> {
+  rename(id: string, name: string): Promise<DeviceSummary | null> {
+    return this.change(id, { name });
+  }
+
+  /** Change a camera's name, whether it may make copies, or both. Null when the id is unknown or revoked. */
+  async change(id: string, to: { name?: string; allowCopies?: boolean }): Promise<DeviceSummary | null> {
     await this.load();
     const device = this.devices.find((d) => d.id === id);
     if (!device || device.revokedAt) return null;
-    device.name = name;
+    if (to.name !== undefined) device.name = to.name;
+    if (to.allowCopies !== undefined) device.allowCopies = to.allowCopies;
     await this.minio.writeDeviceIndex(this.devices);
     return toSummary(device);
   }
@@ -342,12 +355,12 @@ export function normaliseAppVersion(value: unknown): string | undefined {
 
 function toSummary(device: Device): DeviceSummary {
   const { tokenHash: _ignored, ...summary } = device;
-  return summary;
+  return { ...summary, allowCopies: device.allowCopies === true };
 }
 
 function toInviteSummary(invite: DeviceInvite, now = Date.now()): InviteSummary {
   const { codeHash: _ignored, ...summary } = invite;
-  return { ...summary, status: inviteStatus(invite, now) };
+  return { ...summary, allowCopies: invite.allowCopies === true, status: inviteStatus(invite, now) };
 }
 
 /** Finished (used, revoked or expired) longer than the retention period ago. */
