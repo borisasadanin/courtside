@@ -11,6 +11,8 @@ struct StoredRecording: Codable, Identifiable, Equatable {
     var uploaded: Set<String> = []
     /// The match is over: nothing more is added.
     var isFinished = false
+    /// What the uploader remembers. Nil until it has begun.
+    var upload: UploadProgress?
 
     var id: String { manifest.recordingId }
     var uploadedBytes: Int { manifest.files.reduce(0) { $0 + (uploaded.contains($1.name) ? $1.bytes : 0) } }
@@ -81,8 +83,25 @@ final class RecordingStore: ObservableObject {
         recordings.removeAll { $0.id == id }
     }
 
+    /// Delete the picture and sound but keep the entry, for a recording the
+    /// platform no longer needs (#293).
+    func deleteFiles(_ id: String) {
+        guard self[id]?.hasFiles == true else { return }
+        let folders = (try? FileManager.default.contentsOfDirectory(at: folder(id), includingPropertiesForKeys: nil)) ?? []
+        for url in folders where url.lastPathComponent != "recording.json" {
+            try? FileManager.default.removeItem(at: url)
+        }
+        update(id) { $0.note { $0.filesDeletedAt = Date() } }
+    }
+
+    /// Read the folder again if it could not be read when the app started: an
+    /// upload can wake it before the phone has been unlocked after a restart.
+    func reloadIfEmpty() {
+        if recordings.isEmpty { load() }
+    }
+
     /// What the recordings take on the phone.
-    var totalBytes: Int { recordings.reduce(0) { $0 + $1.manifest.totalBytes } }
+    var totalBytes: Int { recordings.reduce(0) { $0 + $1.bytesOnPhone } }
 
     private func save(_ recording: StoredRecording) throws {
         let data = try RecordingManifest.encoder.encode(recording)

@@ -1,6 +1,6 @@
 import Foundation
 
-struct StreamInfo: Decodable {
+struct StreamInfo: Decodable, Equatable {
     let id: String
     let name: String
     let rtmpUrl: String
@@ -11,6 +11,10 @@ struct StreamInfo: Decodable {
     let awayTeam: String?
     /// The scheduled match this recording belongs to. Missing before ABL-048.
     let matchId: String?
+    /// True when a returning camera got its old stream back (#261). Missing
+    /// before "match-resume".
+    var resumed: Bool?
+    var partNumber: Int?
 }
 
 struct StreamStatus: Decodable {

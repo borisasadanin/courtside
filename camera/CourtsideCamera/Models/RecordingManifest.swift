@@ -77,11 +77,15 @@ struct RecordingManifest: Codable, Equatable {
     var totalBytes: Int { files.reduce(0) { $0 + $1.bytes } }
     var duration: Double { parts.reduce(0) { $0 + $1.duration } }
 
+    /// ISO 8601 with milliseconds, rounded. The formatter cuts them off instead, so
+    /// a time read back from disk would lose a millisecond every time it is saved.
+    static func timestamp(_ date: Date) -> String { date.addingTimeInterval(0.0005).formatted(iso) }
+
     static let encoder: JSONEncoder = {
         let e = JSONEncoder()
         e.dateEncodingStrategy = .custom { date, encoder in
             var c = encoder.singleValueContainer()
-            try c.encode(date.formatted(iso))
+            try c.encode(timestamp(date))
         }
         return e
     }()

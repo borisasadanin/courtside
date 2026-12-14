@@ -4,8 +4,8 @@ import Foundation
 ///
 /// Decoded leniently: only what the start screen shows is required, and a
 /// newer platform may send fields this build does not know about.
-struct ScheduledMatch: Decodable, Identifiable, Equatable {
-    struct Team: Decodable, Equatable {
+struct ScheduledMatch: Codable, Identifiable, Equatable {
+    struct Team: Codable, Equatable {
         let name: String
         let shortName: String?
     }

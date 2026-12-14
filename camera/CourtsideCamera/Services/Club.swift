@@ -46,11 +46,29 @@ final class Club: ObservableObject {
 
     /// What the platform last listed under `features` in its health check.
     /// Platforms from before guest spaces list nothing.
-    @Published var platformFeatures: Set<String> = []
+    ///
+    /// Kept on the phone: a match filmed without a network, and an upload that
+    /// wakes the app in the background, go by what the platform could last time.
+    @Published var platformFeatures: Set<String> = [] {
+        didSet { UserDefaults.standard.set(platformFeatures.sorted(), forKey: featuresKey) }
+    }
+
+    /// Whether the admin lets this camera save recordings outside the app (#283).
+    @Published private(set) var allowsCopies = false
 
     /// Whether a highlight can go to the opponent's guest space (#53). An older
     /// platform does not know about it, and the camera then saves every clip as before.
     var supportsGuestSpaces: Bool { platformFeatures.contains("guest-spaces") }
+
+    /// Whether the platform takes what was pressed long after it happened (#267).
+    var supportsLateClips: Bool { platformFeatures.contains("late-clips") }
+
+    /// Whether a camera can come back to its own match after a crash (#261).
+    var supportsMatchResume: Bool { platformFeatures.contains("match-resume") }
+
+    /// Whether recordings can be uploaded. Without it none are made: they
+    /// would only fill the phone.
+    var supportsRecordings: Bool { platformFeatures.contains("recordings") }
 
     /// Whether to ask for the result after a match. An older platform has nowhere to keep it.
     var supportsMatchResult: Bool {
@@ -58,11 +76,15 @@ final class Club: ObservableObject {
     }
 
     private let cacheKey = "courtside_club_manifest"
+    private let featuresKey = "courtside_platform_features"
+    private let copiesKey = "courtside_allow_copies"
 
     private init() {
         if let data = UserDefaults.standard.data(forKey: cacheKey) {
             manifest = try? JSONDecoder().decode(ClubManifest.self, from: data)
         }
+        platformFeatures = Set(UserDefaults.standard.stringArray(forKey: featuresKey) ?? [])
+        allowsCopies = UserDefaults.standard.bool(forKey: copiesKey)
     }
 
     var name: String {
@@ -95,7 +117,15 @@ final class Club: ObservableObject {
         URL(string: nonEmpty(manifest?.siteUrl) ?? Pairing.shared.credentials?.apiUrl ?? "")
     }
 
+    func setAllowsCopies(_ allowed: Bool) {
+        allowsCopies = allowed
+        UserDefaults.standard.set(allowed, forKey: copiesKey)
+    }
+
     func refresh() async {
+        if let device = await APIService.shared.fetchOwnDevice() {
+            setAllowsCopies(device.allowCopies)
+        }
         guard let fresh = await APIService.shared.fetchClub() else { return }
         manifest = fresh
         if let data = try? JSONEncoder().encode(fresh) {
@@ -108,6 +138,9 @@ final class Club: ObservableObject {
 
     func forget() {
         manifest = nil
+        platformFeatures = []
+        setAllowsCopies(false)
+        ScheduleCache.clear()
         UserDefaults.standard.removeObject(forKey: cacheKey)
     }
 
