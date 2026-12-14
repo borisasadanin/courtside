@@ -18,7 +18,7 @@ import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
 import { appendFile, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { raiseOffsets } from "./recording-mp4.js";
+import { impossibleSizes, raiseOffsets } from "./recording-mp4.js";
 import { evenCounters, measure, type SegmentMeasure } from "./recording-ts.js";
 import { giveWay, hasRoom, saysServerTrouble } from "./server-trouble.js";
 
@@ -61,6 +61,8 @@ export async function repackPiece(initPath: string, piecePath: string, dir: stri
   // Both the copy read from and what comes out of it, which is about as large.
   const room = 3 * (init.length + piece.length);
   if (!(await hasRoom(dir, room))) throw new Error("för lite plats på servern för att packa om en bit");
+  const unreadable = impossibleSizes(piece, "counts");
+  if (unreadable) throw new BadPiece(unreadable);
   let raised: number;
   try {
     raised = raiseOffsets(init, piece);
@@ -69,6 +71,11 @@ export async function repackPiece(initPath: string, piecePath: string, dir: stri
   }
   await writeFile(input, init);
   await appendFile(input, piece);
+  // Asking for more memory than there is may be the piece's doing.
+  const trouble = (what: string): Error => {
+    const impossible = impossibleSizes(piece);
+    return impossible ? new BadPiece(impossible) : new Error(what);
+  };
   const { code, stderr } = await run([
     "-hide_banner", "-nostdin", "-y", "-v", "error",
     "-copyts",
@@ -84,10 +91,11 @@ export async function repackPiece(initPath: string, piecePath: string, dir: stri
     "-f", "hls", "-hls_time", "1", "-hls_list_size", "0",
     "-hls_segment_filename", join(dir, "%03d.ts"),
     join(dir, "index.m3u8"),
-  ]);
+  ]).catch((err: Error) => { throw trouble(err.message); });
   // ffmpeg may end well although not everything could be written, and end badly
   // for reasons that have nothing to do with the piece.
-  if (saysServerTrouble(stderr) || !(await hasRoom(dir, room - piece.length))) throw new Error(`servern hade inte plats eller minne: ${lastLines(stderr)}`);
+  if (!(await hasRoom(dir, room - piece.length))) throw new Error("för lite plats på servern för att packa om en bit");
+  if (saysServerTrouble(stderr)) throw trouble(`servern hade inte plats eller minne: ${lastLines(stderr)}`);
   if (code !== 0) throw new BadPiece(lastLines(stderr) || `ffmpeg avslutades med ${code}`);
   await rm(input, { force: true });
 

@@ -46,6 +46,40 @@ function inside(b: Buffer, box: Box | undefined, ...path: string[]): Box | undef
   return found;
 }
 
+/**
+ * What is impossible in a piece's description of its samples, or null. A damaged
+ * count or size makes ffmpeg ask for gigabytes and say that memory is out, which
+ * is also what it says when the server's is (server-trouble.ts). With `counts` only
+ * a list that cannot fit is looked for: a single wrong size often costs no more
+ * than that picture, so it is ffmpeg's to judge first.
+ */
+export function impossibleSizes(piece: Buffer, look: "counts" | "all" = "all"): string | null {
+  for (const moof of boxes(piece, 0, piece.length).filter((x) => x.type === "moof")) {
+    for (const traf of boxes(piece, moof.at, moof.end).filter((x) => x.type === "traf")) {
+      const tfhd = inside(piece, traf, "tfhd");
+      if (look === "all" && tfhd && tfhd.end - tfhd.at >= 8) {
+        const flags = piece.readUInt32BE(tfhd.at) & 0xffffff;
+        // The default size comes after the offset (8 bytes), the description and the duration (4 each).
+        const at = tfhd.at + 8 + (flags & 1 ? 8 : 0) + (flags & 2 ? 4 : 0) + (flags & 8 ? 4 : 0);
+        if (flags & 0x10 && at + 4 <= tfhd.end && piece.readUInt32BE(at) > piece.length) return "en bild eller ett ljud är större än filen";
+      }
+      for (const trun of boxes(piece, traf.at, traf.end).filter((x) => x.type === "trun")) {
+        if (trun.end - trun.at < 8) return "listan över bilder är avkortad";
+        const flags = piece.readUInt32BE(trun.at) & 0xffffff;
+        const count = piece.readUInt32BE(trun.at + 4);
+        const each = [0x100, 0x200, 0x400, 0x800].filter((f) => flags & f).length * 4;
+        const first = trun.at + 8 + (flags & 1 ? 4 : 0) + (flags & 4 ? 4 : 0);
+        // Without a line each, every one of them is still at least a byte of the file.
+        if (each > 0 ? first + count * each > trun.end : count > piece.length) return `${count} bilder får inte plats`;
+        if (look === "counts" || !(flags & 0x200)) continue;
+        const size = first + (flags & 0x100 ? 4 : 0);
+        for (let i = 0; i < count; i++) if (piece.readUInt32BE(size + i * each) > piece.length) return "en bild eller ett ljud är större än filen";
+      }
+    }
+  }
+  return null;
+}
+
 /** Ticks per second of each track, by its id. */
 export function timescales(init: Buffer): Map<number, number> {
   const out = new Map<number, number>();

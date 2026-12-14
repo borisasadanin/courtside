@@ -91,6 +91,30 @@ describe("repackPiece", () => {
   }, 30_000);
 });
 
+describe("a piece whose header is damaged", () => {
+  it("is a bad piece, though ffmpeg says that memory is out", async () => {
+    const { init, pieces: [{ data }] } = await filmPart({ from: 0, seconds: 10 });
+    writeFileSync(join(dir, "init"), init);
+    const outcome = async (change: (b: Buffer, trun: number) => void) => {
+      const b = Buffer.from(data);
+      change(b, b.indexOf("trun") + 4);
+      writeFileSync(join(dir, "piece"), b);
+      const result = await repackPiece(join(dir, "init"), join(dir, "piece"), join(dir, "damaged")).then((s) => s.length, (e: Error) => e);
+      rmSync(join(dir, "damaged"), { recursive: true, force: true });
+      return result;
+    };
+    expect(await outcome(() => {})).toBe(5);
+    // As many pictures as fit in 32 bits
+    expect(await outcome((b, trun) => b.writeUInt32BE(0x7ffffff0, trun + 4))).toBeInstanceOf(BadPiece);
+    // The first picture's size, with and without a time of its own before it
+    expect(await outcome((b, trun) => {
+      const flags = b.readUInt32BE(trun) & 0xffffff;
+      expect(flags & 0x200).toBeTruthy();
+      b.writeUInt32BE(0x7ffffff0, trun + 8 + (flags & 1 ? 4 : 0) + (flags & 4 ? 4 : 0) + (flags & 0x100 ? 4 : 0));
+    })).toBeInstanceOf(BadPiece);
+  }, 30_000);
+});
+
 describe("evenCounters", () => {
   it("ends every stream on a whole turn without changing what is in it", async () => {
     const [segments] = await repackAll(await filmPart({ from: 0, seconds: 4 }));
