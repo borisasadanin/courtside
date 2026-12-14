@@ -24,6 +24,16 @@ Rättas något i en version som inte nått någon telefon än, räcker det att k
 Ändra versionen så här: 1.1.0 → 1.1.1 för rättningar, 1.1.0 → 1.2.0 för nya
 funktioner.
 
+## 1.7.0 — 2026-12-14
+
+- **Bildstabilisering** som dämpar skakningar när du filmar för hand. Den är på från början. Stäng av den om
+  du använder gimbal eller stativ: på startsidan under Sändningskvalitet, eller mitt i sändningen med den nya
+  knappen Bildinställningar i övre raden. Valet sparas i telefonen
+- Kvaliteterna 1080p och 1080p HQ filmas nu i 1080p. Förut filmade kameran i 720p och bilden förstorades
+- Ljud och bild börjar på samma ögonblick i varje sändning, även när stabiliseringen fördröjer bilden
+- Bara i byggen från Xcode: Bildinställningar visar också ett testval mellan Apples lägen, och vad kameran
+  faktiskt levererar. Det är till för matchtestet (#241) och finns inte i TestFlight eller App Store
+
 ## 1.6.0 — 2026-11-11
 
 - Öppnar du en kamerainbjudan fylls klubbens adress i av sig själv, och du skriver bara in koden från

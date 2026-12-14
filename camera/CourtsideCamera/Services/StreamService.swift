@@ -2,6 +2,7 @@ import AVFoundation
 import HaishinKit
 import RTMPHaishinKit
 import Network
+import OSLog
 import UIKit
 
 @MainActor
@@ -17,11 +18,18 @@ final class StreamService: ObservableObject {
     @Published var pauseType: PauseType?
     @Published var currentZoom: CGFloat = 1.0
     @Published var maxZoom: CGFloat = 1.0
+    @Published private(set) var isStabilizationOn = StabilizationSetting.isOn
+    /// What the camera delivers, checked a moment after every change to it.
+    @Published private(set) var capture: CaptureReport?
 
     let mixer = MediaMixer()
     private var connection: RTMPConnection?
     private var stream: RTMPStream?
+    /// What the mixer feeds in place of `stream`, to start it in sync.
+    private var syncedOutput: SyncedStreamOutput?
     private var currentPosition: AVCaptureDevice.Position = .back
+    /// In the background, where iOS lets no app use the camera.
+    private var isCameraReleased = false
     private var isMixerReady = false
     private var pendingView: MTHKView?
 
@@ -43,6 +51,9 @@ final class StreamService: ObservableObject {
 
     // Bitrate monitoring
     private var bitrateMonitorTask: Task<Void, Never>?
+
+    private var captureReportTask: Task<Void, Never>?
+    private static let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "CourtsideCamera", category: "camera")
 
     // Audio interruption observer (phone calls, alarms, etc.)
     private var interruptionObserver: NSObjectProtocol?
@@ -88,14 +99,15 @@ final class StreamService: ObservableObject {
         try? session.setCategory(.playAndRecord, options: [.defaultToSpeaker, .allowBluetoothA2DP])
         try? session.setActive(true)
 
-        let camera = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back)
-        try? await mixer.attachVideo(camera, track: 0)
+        selectedQuality = StreamQuality.saved
+        let camera = await attachCamera()
         try? await mixer.attachAudio(AVCaptureDevice.default(for: .audio))
 
         // Always use landscape orientation (locked in StreamView)
         Task { await mixer.setVideoOrientation(.landscapeRight) }
 
         await mixer.startRunning()
+        reportCapture()
 
         // Capture zoom limits for the initial camera
         if let camera {
@@ -210,8 +222,8 @@ final class StreamService: ObservableObject {
         // reports "closed", which is not a drop.
         statusTask?.cancel()
         statusTask = nil
+        await detachStreamFromMixer()
         if let stream {
-            await mixer.removeOutput(stream)
             _ = try? await stream.close()
         }
         try? await connection?.close()
@@ -232,11 +244,15 @@ final class StreamService: ObservableObject {
         let abr = StreamVideoAdaptiveBitRateStrategy(mamimumVideoBitrate: selectedQuality.videoBitRate)
         await str.setBitRateStrategy(abr)
 
-        await mixer.addOutput(str)
+        let output = SyncedStreamOutput(stream: str)
+        syncedOutput = output
+        await mixer.addOutput(output)
 
         do {
             _ = try await conn.connect(connectUrl)
+            await output.prime()
             _ = try await str.publish(publishName)
+            output.publishingStarted()
             isConnected = true
             wasConnected = true
             error = nil
@@ -361,9 +377,7 @@ final class StreamService: ObservableObject {
         isConnected = false
 
         // Detach stream from mixer first
-        if let stream {
-            await mixer.removeOutput(stream)
-        }
+        await detachStreamFromMixer()
 
         // Close RTMP with a 3-second timeout to prevent hanging
         let streamToClose = stream
@@ -389,6 +403,13 @@ final class StreamService: ObservableObject {
         stream = nil
     }
 
+    private func detachStreamFromMixer() async {
+        guard let output = syncedOutput else { return }
+        syncedOutput = nil
+        await mixer.removeOutput(output)
+        output.finish()
+    }
+
     /// Pause the RTMP stream while keeping the camera mixer alive.
     /// The camera preview stays active so the user can see what the camera sees.
     func pauseStream(type: PauseType) async {
@@ -406,9 +427,7 @@ final class StreamService: ObservableObject {
         pauseType = type
 
         // Detach stream from mixer
-        if let stream {
-            await mixer.removeOutput(stream)
-        }
+        await detachStreamFromMixer()
 
         // Close RTMP with a 3-second timeout
         let streamToClose = stream
@@ -473,13 +492,100 @@ final class StreamService: ObservableObject {
     func switchCamera() async {
         let newPosition: AVCaptureDevice.Position = currentPosition == .back ? .front : .back
         currentPosition = newPosition
-        let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: newPosition)
-        try? await mixer.attachVideo(device, track: 0)
+        let device = await attachCamera()
         // Reset zoom for new camera
         if let device {
             maxZoom = min(device.activeFormat.videoMaxZoomFactor, 10.0)
             currentZoom = 1.0
         }
+    }
+
+    // MARK: - Camera
+
+    /// Connects the camera in use to the mixer, with the resolution of the
+    /// chosen quality and the stabilization setting. Connecting it any other
+    /// way loses both: they belong to the connection, not to the camera.
+    @discardableResult
+    private func attachCamera() async -> AVCaptureDevice? {
+        guard !isCameraReleased,
+              let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: currentPosition) else {
+            try? await mixer.attachVideo(nil, track: 0)
+            return nil
+        }
+        do {
+            try await mixer.useCamera(device, preset: selectedQuality.capturePreset(for: device), stabilization: wantedStabilization)
+        } catch {
+            Self.log.error("Could not attach the camera: \(error.localizedDescription, privacy: .public)")
+        }
+        reportCapture()
+        return device
+    }
+
+    /// Turns stabilization on or off, also in the middle of a broadcast. The
+    /// picture may freeze for a moment; the connection and the timestamps are
+    /// not affected.
+    func setStabilization(_ on: Bool) async {
+        StabilizationSetting.isOn = on
+        isStabilizationOn = on
+        await applyStabilization()
+    }
+
+    #if DEBUG
+    func setStabilizationTestMode(_ mode: StabilizationMode) async {
+        StabilizationSetting.mode = mode
+        await applyStabilization()
+    }
+    #endif
+
+    private var wantedStabilization: StabilizationMode? {
+        isStabilizationOn ? StabilizationSetting.mode : nil
+    }
+
+    private func applyStabilization() async {
+        await mixer.stabilize(wantedStabilization)
+        reportCapture()
+    }
+
+    /// What the camera was asked for and what it does.
+    struct CaptureReport {
+        var size: CMVideoDimensions?
+        let requested: AVCaptureVideoStabilizationMode
+        let active: AVCaptureVideoStabilizationMode
+
+        var sizeName: String { size.map { "\($0.width)x\($0.height)" } ?? "no picture yet" }
+    }
+
+    /// Reads back what the camera does once it has settled, for the log and
+    /// the panel.
+    private func reportCapture() {
+        captureReportTask?.cancel()
+        capture = nil // says nothing about the new setting
+        captureReportTask = Task {
+            try? await Task.sleep(for: .seconds(1.5))
+            guard !Task.isCancelled else { return }
+            let report = await readCapture()
+            guard !Task.isCancelled else { return }
+            capture = report
+            guard let report else { return }
+            let camera = currentPosition == .back ? "back" : "front"
+            let quality = selectedQuality.rawValue
+            Self.log.notice("\(camera, privacy: .public) camera, quality \(quality, privacy: .public): \(report.sizeName, privacy: .public), stabilization \(report.active.name, privacy: .public), asked for \(report.requested.name, privacy: .public)")
+        }
+    }
+
+    private func readCapture() async -> CaptureReport? {
+        let result = OSAllocatedUnfairLock<CaptureReport?>(initialState: nil)
+        try? await mixer.configuration(video: 0) { unit in
+            guard let connection = unit.output?.connections.first else { return }
+            let report = CaptureReport(
+                requested: unit.preferredVideoStabilizationMode,
+                active: connection.activeVideoStabilizationMode
+            )
+            result.withLock { $0 = report }
+        }
+        var report = result.withLock { $0 }
+        report?.size = await mixer.videoInputFormats[0].map(CMVideoFormatDescriptionGetDimensions)
+        return report
     }
 
     // MARK: - Zoom
@@ -506,12 +612,13 @@ final class StreamService: ObservableObject {
     }
 
     func pauseVideo() async {
+        isCameraReleased = true
         try? await mixer.attachVideo(nil, track: 0)
     }
 
     func resumeVideo() async {
-        let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: currentPosition)
-        try? await mixer.attachVideo(device, track: 0)
+        isCameraReleased = false
+        await attachCamera()
         // Re-apply zoom — attaching resets the device to 1.0x
         if currentZoom > 1.0 {
             setZoom(currentZoom)
@@ -537,7 +644,41 @@ final class StreamService: ObservableObject {
             NotificationCenter.default.removeObserver(observer)
             interruptionObserver = nil
         }
+        captureReportTask?.cancel()
         await stop()
         await mixer.stopRunning()
+    }
+}
+
+private extension MediaMixer {
+    /// Connects a camera with its resolution and stabilization. One call to the
+    /// mixer, so that two camera changes in quick succession cannot mix.
+    func useCamera(
+        _ device: AVCaptureDevice,
+        preset: AVCaptureSession.Preset,
+        stabilization: StabilizationMode?
+    ) async throws {
+        if sessionPreset != preset {
+            // The session refuses a resolution that the connected camera
+            // lacks, and a camera that lacks the session's resolution.
+            try await attachVideo(nil, track: 0)
+            setSessionPreset(preset)
+        }
+        try await attachVideo(device, track: 0)
+        stabilize(stabilization)
+    }
+
+    /// Does nothing without a camera, as in the background: it is then applied
+    /// when the camera comes back.
+    func stabilize(_ wanted: StabilizationMode?) {
+        try? configuration(video: 0) { unit in
+            // What is supported depends on the resolution, so this has to come
+            // after the camera has been connected.
+            let format = unit.device?.activeFormat
+            let mode = wanted?.best { format?.isVideoStabilizationModeSupported($0) == true } ?? .off
+            if unit.preferredVideoStabilizationMode != mode {
+                unit.preferredVideoStabilizationMode = mode
+            }
+        }
     }
 }

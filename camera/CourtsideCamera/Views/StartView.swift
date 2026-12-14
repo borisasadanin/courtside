@@ -16,6 +16,7 @@ struct StartView: View {
     @State private var team = UserDefaults.standard.string(forKey: "courtside_last_team")
         ?? Club.shared.homeTeam
     @State private var selectedQuality: StreamQuality = StreamQuality.saved
+    @State private var isStabilizationOn = StabilizationSetting.isOn
     @State private var supports1080p = StreamQuality.deviceSupports1080p
     @State private var isLoading = false
     @State private var errorMessage: String?
@@ -307,6 +308,27 @@ struct StartView: View {
                 }
                 .padding(.horizontal, horizontalPad)
 
+                // Stabilization. Also changeable during the broadcast, so it
+                // is read again when this screen comes back.
+                Toggle(isOn: $isStabilizationOn) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Bildstabilisering")
+                            .font(.subheadline)
+                            .foregroundColor(.white)
+                        Text("Stäng av om du använder gimbal eller stativ.")
+                            .font(.caption)
+                            .foregroundColor(.white.opacity(0.6))
+                    }
+                }
+                .tint(club.accent)
+                .padding(14)
+                .background(Color(white: 0.12))
+                .cornerRadius(8)
+                .padding(.horizontal, horizontalPad)
+                .onChange(of: isStabilizationOn) { on in
+                    StabilizationSetting.isOn = on
+                }
+
                 // Notify viewers button
                 if canNotify {
                     Button {
@@ -403,6 +425,7 @@ struct StartView: View {
         }
         .onAppear {
             OrientationManager.shared.lockPortrait()
+            isStabilizationOn = StabilizationSetting.isOn
             runHealthChecks()
             startPolling()
             loadMatches()

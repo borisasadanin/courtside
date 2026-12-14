@@ -59,6 +59,12 @@ enum StreamQuality: String, CaseIterable, Identifiable {
         self != .low
     }
 
+    /// The resolution to film in: the one that is sent, or 720p from a camera
+    /// that has no 1080p, such as the front camera of an older phone.
+    func capturePreset(for camera: AVCaptureDevice) -> AVCaptureSession.Preset {
+        requires1080p && camera.supportsSessionPreset(.hd1920x1080) ? .hd1920x1080 : .hd1280x720
+    }
+
     var videoCodecSettings: VideoCodecSettings {
         VideoCodecSettings(
             videoSize: videoSize,

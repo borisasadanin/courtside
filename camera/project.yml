@@ -36,8 +36,35 @@ targets:
         SWIFT_EMIT_LOC_STRINGS: true
         GENERATE_INFOPLIST_FILE: true
         INFOPLIST_FILE: CourtsideCamera/Info.plist
-        CURRENT_PROJECT_VERSION: 9
-        MARKETING_VERSION: 1.6.0
+        CURRENT_PROJECT_VERSION: 10
+        MARKETING_VERSION: 1.7.0
         PRODUCT_BUNDLE_IDENTIFIER: $(COURTSIDE_BUNDLE_ID)
         INFOPLIST_KEY_UISupportedInterfaceOrientations: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
         DEVELOPMENT_TEAM: ""
+
+  # Xcode: Cmd-U, in a simulator. See the header of SyncedStartTests.swift for
+  # the test that needs an RTMP server.
+  CourtsideCameraTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - CourtsideCameraTests
+    dependencies:
+      - target: CourtsideCamera
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: true
+        PRODUCT_BUNDLE_IDENTIFIER: se.eyevinn.sportscam.tests
+
+schemes:
+  CourtsideCamera:
+    build:
+      targets:
+        CourtsideCamera: all
+        CourtsideCameraTests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - CourtsideCameraTests
