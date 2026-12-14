@@ -24,6 +24,7 @@
  *   - each recording is swapped by writing one file. In between two of them the
  *     film is the new first part and the old second part: whole, and in order.
  */
+import { RESUME_ALLOWANCE_MS } from "./gaps.js";
 import { feedOf } from "./playlist-rewrite.js";
 import type { RecordedPause, RecordingGap } from "./types.js";
 
@@ -193,10 +194,17 @@ function broadcastDelay(runs: { streamId: string; base: number }[], live: { stre
 /** From when each recording of the film has it, in order. The first has everything before too. */
 export type Layout = { recording: string; from: number }[];
 
-export function layoutOf(recordings: { id: string; createdAt: number }[], placed: Map<string, PlacedSegment[]>): Layout {
+/**
+ * `known` is how the film was divided before, when some of the work was done. A
+ * recording in it keeps its place; one filmed since gets its own (a match can
+ * be stopped, its highlights made, and then filmed on).
+ */
+export function layoutOf(recordings: { id: string; createdAt: number }[], placed: Map<string, PlacedSegment[]>, known: Layout = []): Layout {
   let previous = -Infinity;
   return recordings.map((r, i) => {
-    const from = i === 0 ? 0 : Math.max(previous + 1, placed.get(r.id)?.[0]?.start ?? r.createdAt);
+    const before = known.find((l) => l.recording === r.id)?.from;
+    const begins = before || (placed.get(r.id)?.[0]?.start ?? r.createdAt);
+    const from = i === 0 ? 0 : Math.max(previous + 1, begins);
     previous = from;
     return { recording: r.id, from };
   });
@@ -222,6 +230,8 @@ export interface PhoneSegment {
 
 export interface PhonePause {
   type: "period" | "timeout";
+  /** The moment as the phone wrote it, which is also what it told the platform. */
+  said?: number;
   at: number;
   resumedAt?: number;
 }
@@ -297,29 +307,50 @@ export function assembleFilm(
       marked.add(n);
       const before = segments[index - 1];
       const after = segments[index];
-      const at = before ? before.start + before.duration * 1000 : after?.start;
+      const recorded = r.pauses.find((p) => p.n === n);
+      // When the buttons were pressed, not where the broadcast's picture ends and
+      // begins: it may have been gone for minutes on either side (#263). Only
+      // recordings from before that was noted have nothing but the picture to go
+      // by. Never inside the picture on either side: the order is certain.
+      const ended = before && before.start + before.duration * 1000;
+      const at = Math.min(Math.max(moment(recorded?.at) ?? ended ?? after?.start ?? NaN, ended ?? -Infinity), after?.start ?? Infinity);
+      const resumedAt = Math.min(Math.max(moment(recorded?.resumedAt) ?? after?.start ?? NaN, at), after?.start ?? Infinity);
       known.push({
-        recording: r.id, n, index, recorded: r.pauses.find((p) => p.n === n),
-        ...(at !== undefined && { at }),
-        ...(after && { resumedAt: Math.max(after.start, at ?? 0) }),
+        recording: r.id, n, index, recorded,
+        ...(Number.isFinite(at) && { at }),
+        ...(Number.isFinite(resumedAt) && { resumedAt }),
       });
     }
     for (const p of r.pauses) {
       if (marked.has(p.n)) continue;
-      const at = p.at ? Date.parse(p.at) : NaN;
-      const resumedAt = p.resumedAt ? Date.parse(p.resumedAt) : NaN;
+      const at = moment(p.at);
+      const resumedAt = moment(p.resumedAt);
       known.push({ recording: r.id, n: p.n, index: segments.length, recorded: p, ...(at && { at }), ...(resumedAt && { resumedAt }) });
     }
   }
 
-  const unmatched: PhonePause[] = [];
-  for (const p of phonePauses) {
-    const near = known
-      .filter((k) => !k.phone && k.at !== undefined && Math.abs(k.at - p.at) <= SAME_PAUSE_MS)
-      .sort((a, b) => Math.abs(a.at! - p.at) - Math.abs(b.at! - p.at))[0];
-    if (near) near.phone = p;
-    else unmatched.push(p);
+  // The same press, seen from both sides. The phone told the platform the moment
+  // it wrote down itself, so that is compared too: it holds whatever the clocks
+  // say, and however much picture was gone around the pause. The nearest pair first.
+  const apart = (k: Known, p: PhonePause): number => {
+    const told = moment(k.recorded?.at);
+    return Math.min(...[
+      k.at !== undefined ? k.at - p.at : NaN,
+      told !== undefined ? told - p.at : NaN,
+      told !== undefined && p.said !== undefined ? told - p.said : NaN,
+    ].filter((d) => !Number.isNaN(d)).map(Math.abs));
+  };
+  const pairs = phonePauses
+    .flatMap((p) => known.map((k) => ({ k, p, apart: apart(k, p) })))
+    .filter((x) => x.apart <= SAME_PAUSE_MS)
+    .sort((a, b) => a.apart - b.apart);
+  const matched = new Set<PhonePause>();
+  for (const { k, p } of pairs) {
+    if (k.phone || matched.has(p)) continue;
+    k.phone = p;
+    matched.add(p);
   }
+  const unmatched = phonePauses.filter((p) => !matched.has(p));
 
   interface Marker { recording: string; n: number; type: "period" | "timeout"; at: number; resumedAt?: number; isNew: boolean; index?: number }
   const settle = (p: PhonePause): { at: number; resumedAt?: number } => {
@@ -426,6 +457,11 @@ function broadcastPart(file: string): number {
 /** The phone's parts are numbered from here in file names, far above any broadcast's. */
 export const PHONE_PART = 1_000;
 
+/** Whether a segment is from a phone's recording, by its name. */
+export function isPhoneSegment(file: string): boolean {
+  return Number(file.match(/^p(\d+)_/)?.[1] ?? 0) >= PHONE_PART;
+}
+
 function coverage(sorted: PhoneSegment[]): { start: number; end: number }[] {
   const out: { start: number; end: number }[] = [];
   for (const s of sorted) {
@@ -439,19 +475,36 @@ function coverage(sorted: PhoneSegment[]): { start: number; end: number }[] {
 
 const iso = (ms: number) => new Date(ms).toISOString();
 
+function moment(written: string | undefined): number | undefined {
+  const ms = Date.parse(written ?? "");
+  return Number.isNaN(ms) ? undefined : ms;
+}
+
+/**
+ * What a broadcast is normally without at a pause: the last moment before it was
+ * pressed, which was never saved, and the first after, while the camera connects
+ * (gaps.ts).
+ */
+const BEFORE_PAUSE_MS = MAX_DELAY_MS;
+const AFTER_PAUSE_MS = RESUME_ALLOWANCE_MS;
+
 /** Where the film has no picture from either source, by recording. Pauses are not missing picture. */
 export function gapsOf(film: Film): Map<string, RecordingGap[]> {
   const out = new Map<string, RecordingGap[]>();
   const resumed = new Map(film.pauses.map((p) => [`${p.recording}/${pauseFile(p.n)}`, p.resumedAt ? Date.parse(p.resumedAt) : undefined]));
   let until: number | undefined;
+  let before: FilmItem | undefined;
   for (const item of film.items) {
-    if (until !== undefined && item.start - until >= MIN_GAP_MS) {
+    const normal = item.from === "pause" ? (before?.from === "broadcast" ? BEFORE_PAUSE_MS : 0)
+      : before?.from === "pause" && item.from === "broadcast" ? AFTER_PAUSE_MS : 0;
+    if (until !== undefined && item.start - until - normal >= MIN_GAP_MS) {
       const gaps = out.get(item.recording) ?? [];
       gaps.push({ before: item.file, seconds: Math.round((item.start - until) / 1000), startedAt: iso(until) });
       out.set(item.recording, gaps);
     }
     if (item.from === "pause") until = resumed.get(`${item.recording}/${item.file}`);
     else until = Math.max(until ?? -Infinity, item.start + item.duration * 1000);
+    before = item;
   }
   return out;
 }
@@ -518,6 +571,24 @@ export function clipWindow(items: FilmItem[], at: number): FilmItem[] | null {
 
 // --- Checking ---
 
+/** An edge where the sources meet can be off by half a broadcast segment each way. */
+const EDGE_SECONDS = 2.5;
+
+/**
+ * Seconds of these stretches that the film has no picture of, from either
+ * source. For pieces that could not be used: the phone has the only copy of what
+ * is counted here.
+ */
+export function uncoveredSeconds(film: Film, stretches: { start: number; duration: number }[]): number {
+  const content = film.items.filter((i) => i.from !== "pause");
+  return stretches.reduce((sum, s) => {
+    const end = s.start + s.duration * 1000;
+    const seen = content.reduce((ms, i) => ms + Math.max(0, Math.min(end, i.start + i.duration * 1000) - Math.max(s.start, i.start)), 0) / 1000;
+    const lost = s.duration - seen;
+    return lost > Math.min(EDGE_SECONDS, s.duration / 2) ? sum + lost : sum;
+  }, 0);
+}
+
 /**
  * Why the new film must not replace the old one, in words for the admin, or
  * null when it may (#292).
@@ -534,7 +605,8 @@ export function problemWith(film: Film, facts: {
   const content = film.items.filter((i) => i.from !== "pause");
   if (content.length === 0) return "Inspelningen innehåller ingen film.";
   const seconds = secondsOf(content);
-  if (facts.usable < facts.promised * 0.9 - 2) {
+  // With much of it unusable the old one is kept, unless the new one shows more of the match.
+  if (facts.usable < facts.promised * 0.9 - 2 && seconds < facts.oldSeconds + MIN_GAP_MS / 1000) {
     return `Bara ${clock(facts.usable)} av ${clock(facts.promised)} i inspelningen gick att använda.`;
   }
   const phone = secondsOf(content.filter((i) => i.from === "phone"));
@@ -550,7 +622,7 @@ export function problemWith(film: Film, facts: {
   return null;
 }
 
-function clock(seconds: number): string {
+export function clock(seconds: number): string {
   const s = Math.round(seconds);
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }

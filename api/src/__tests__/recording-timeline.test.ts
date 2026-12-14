@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import {
   assembleFilm, clipWindow, gapsOf, layoutOf, placeBroadcast, playlistOf, problemWith, readPlaylist, secondsOf,
-  type PhonePause, type PhoneSegment, type StoredRecording,
+  uncoveredSeconds, type PhonePause, type PhoneSegment, type StoredRecording,
 } from "../recording-timeline.js";
 import { feedOf, markFeedRestarts } from "../playlist-rewrite.js";
 
@@ -133,6 +133,94 @@ describe("the film", () => {
   it("does not begin or end with a pause", () => {
     const { film } = make([recording("a", [[4, 60], "pause"])], [[0, 60]], [["a", 4]], [{ type: "period", at: at(60) }]);
     expect(told(film)).toEqual(["phone 0-60"]);
+  });
+});
+
+describe("a pause with the network gone around it", () => {
+  /** Pauses pressed at these moments, which the platform was told, whatever picture it had. */
+  function match(broadcast: [number, number][], presses: [number, number][], phoneSkew = 0) {
+    const r = recording("a", broadcast.flatMap((b, i) => (i === 0 ? [b] : ["pause" as const, b])));
+    r.pauses = presses.map(([from, to], i) => ({
+      n: i + 1, type: "period", at: new Date(at(from + phoneSkew)).toISOString(), resumedAt: new Date(at(to + phoneSkew)).toISOString(),
+    }));
+    const pauses = presses.map(([from, to]): PhonePause => ({ type: "period", at: at(from), said: at(from + phoneSkew), resumedAt: at(to) }));
+    return { r, pauses };
+  }
+  const markers = ({ items }: ReturnType<typeof make>["film"]) => items.filter((i) => i.from === "pause").map((i) => [i.file, s(i.start)]);
+
+  describe.each([["10 s", 10], ["60 s", 60], ["5 min", 300]])("for %s", (_long, gone) => {
+    it.each([
+      ["before it", [[0, 600 - gone], [900, 1200]]],
+      ["after it", [[0, 600], [900 + gone, 1500]]],
+      ["on both sides", [[0, 600 - gone], [900 + gone, 1500]]],
+    ] as [string, [number, number][]][])("%s, has it once, where it was pressed", (_where, parts) => {
+      const { r, pauses } = match(parts, [[600, 900]]);
+      const { film } = make([r], [[0, 600], [900, 1500]], [["a", 0]], pauses);
+      expect(told(film)).toEqual(["phone 0-600", "pause", "phone 900-1500"]);
+      expect(markers(film)).toEqual([["pause1_seg_00000.ts", 600]]);
+      expect(film.pauses).toMatchObject([{ n: 1, isNew: false, at: new Date(at(600)).toISOString(), resumedAt: new Date(at(900)).toISOString() }]);
+      expect(gapsOf(film).size).toBe(0);
+      // A star pressed while the network was gone is of the phone's picture
+      expect(clipWindow(film.items, at(595))!.every((i) => i.from === "phone")).toBe(true);
+    });
+  });
+
+  it("has every one of several pauses once, with their own numbers", () => {
+    const { r, pauses } = match([[0, 240], [700, 900], [1300, 1400]], [[300, 400], [960, 1080]]);
+    const { film } = make([r], [[0, 300], [400, 960], [1080, 1400]], [["a", 0]], pauses);
+    expect(told(film)).toEqual(["phone 0-300", "pause", "phone 400-960", "pause", "phone 1080-1400"]);
+    expect(markers(film)).toEqual([["pause1_seg_00000.ts", 300], ["pause2_seg_00000.ts", 960]]);
+  });
+
+  it("has both pauses when the network was gone from before the first until after the second", () => {
+    const { r, pauses } = match([[0, 240], [500, 500], [1300, 1400]], [[300, 400], [960, 1080]]);
+    const { film } = make([r], [[0, 300], [400, 960], [1080, 1400]], [["a", 0]], pauses);
+    expect(told(film)).toEqual(["phone 0-300", "pause", "phone 400-960", "pause", "phone 1080-1400"]);
+    expect(markers(film)).toEqual([["pause1_seg_00000.ts", 300], ["pause2_seg_00000.ts", 960]]);
+  });
+
+  it("is still the same one when the phone's clock is two minutes off", () => {
+    const { r, pauses } = match([[0, 540], [900, 1200]], [[600, 900]], -120);
+    expect(told(make([r], [[0, 600], [900, 1200]], [["a", 0]], pauses).film)).toEqual(["phone 0-600", "pause", "phone 900-1200"]);
+  });
+
+  it("goes by the picture in a recording from before the moment was noted", () => {
+    const r = recording("a", [[0, 600], "pause", [900, 1200]]);
+    const { film } = make([r], [[0, 600], [900, 1200]], [["a", 0]], [{ type: "period", at: at(600), resumedAt: at(900) }]);
+    expect(markers(film)).toHaveLength(1);
+  });
+
+  it("is told as missing picture where the phone has none either", () => {
+    const { r, pauses } = match([[0, 540], [904, 1200]], [[600, 900]]);
+    const { film } = make([r], [[0, 100]], [["a", 0]], pauses);
+    expect(told(film)).toEqual(["phone 0-100", "broadcast 100-540", "pause", "broadcast 904-1200"]);
+    // Before the pause was pressed, but not the moment the camera needed to come back
+    expect(gapsOf(film).get("a")).toMatchObject([{ before: "pause1_seg_00000.ts", seconds: 60 }]);
+  });
+});
+
+describe("a film that grew after some of the work was done", () => {
+  const a = recording("a", [[0, 100]]);
+  const b = recording("b", [[200, 300], "pause", [400, 500], "pause", [600, 700]]);
+  it("keeps the place of what was there and gives the new recording its own", () => {
+    const before = layoutOf([a], placeBroadcast([a], []));
+    const placed = placeBroadcast([a, b], [{ streamId: "a", at: at(0) }, { streamId: "b", at: at(200) }]);
+    const layout = layoutOf([a, b], placed, before);
+    expect(layout).toEqual([{ recording: "a", from: 0 }, { recording: "b", from: at(200) }]);
+    const film = assembleFilm([a, b], placed, layout, phone([[0, 100]]), []);
+    expect(told(film)).toEqual(["phone 0-100", "broadcast 200-300", "pause", "broadcast 400-500", "pause", "broadcast 600-700"]);
+    // Asked again when the picture has been exchanged: nothing moves
+    expect(layoutOf([a, b], new Map([["b", [{ ...placed.get("b")![0], start: at(201) }]]]), layout)).toEqual(layout);
+  });
+});
+
+describe("what nobody has picture of", () => {
+  it("is counted when a whole piece lacks it, not when its edges do", () => {
+    const { film } = make([recording("a", [[0, 100]])], [[0, 50], [60, 100], [110, 150], [160, 200]], [["a", 0]]);
+    const piece = (from: number) => ({ start: at(from), duration: 10 });
+    expect(uncoveredSeconds(film, [piece(50)])).toBe(0);
+    expect(uncoveredSeconds(film, [piece(50), piece(150)])).toBe(10);
+    expect(uncoveredSeconds(film, [{ start: at(151), duration: 0.4 }])).toBeCloseTo(0.4);
   });
 });
 
