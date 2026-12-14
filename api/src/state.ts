@@ -13,6 +13,8 @@ import { SponsorTranscodeQueue } from "./sponsor-transcode.js";
 import { scaleLogo } from "./sponsor-logo.js";
 import { SponsorStats } from "./sponsor-stats.js";
 import { CouponStore } from "./coupons.js";
+import { PendingClips } from "./pending-clips.js";
+import { DeletedMarks } from "./deleted-marks.js";
 import type { SegmentCollector } from "./segment-collector.js";
 import type { HighlightClip, RecordedPause } from "./types.js";
 
@@ -95,6 +97,11 @@ export let sponsorStats: SponsorStats;
 /** The offers' coupons — see coupons.ts (#207). */
 export let coupons: CouponStore;
 
+/** Highlights waiting for their picture — see pending-clips.ts (#267). */
+export let pendingClips: PendingClips;
+/** Matches and clips deleted on purpose — see deleted-marks.ts. */
+export let deletedMarks: DeletedMarks;
+
 export function initServices(r: RestreamerClient, m: MinioClient, o: OscInstanceManager): void {
   restreamer = r;
   minio = m;
@@ -114,4 +121,6 @@ export function initServices(r: RestreamerClient, m: MinioClient, o: OscInstance
     log: { warn: (obj, msg) => console.warn(msg, obj) },
   });
   coupons = new CouponStore(m);
+  pendingClips = new PendingClips(m);
+  deletedMarks = new DeletedMarks(m);
 }
