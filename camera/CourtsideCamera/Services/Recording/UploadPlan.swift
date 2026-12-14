@@ -5,6 +5,18 @@ import Foundation
 struct UploadProgress: Codable, Equatable {
     /// The manifest the platform has, so it is sent again only when it has changed.
     var sentManifest: String?
+    /// The parts and pieces of the manifest the platform has. What it says is
+    /// done is done for these files, and only these may be deleted.
+    var sentFiles: String?
+    /// A change the platform could not take in when it got it (`manifestAccepted`),
+    /// how many times it has been tried and when it is worth trying again.
+    var refusedManifest: String?
+    var refusals: Int?
+    var announceAgainAt: Date?
+    /// How many times the platform has missed files that its storage had taken,
+    /// and when they may be sent again.
+    var resends: Int?
+    var resendAt: Date?
     /// The highlights' pieces are up and the platform knows.
     var clipsCompleted: Bool?
     /// Everything is up and the platform has accepted it.
@@ -18,6 +30,12 @@ struct UploadProgress: Codable, Equatable {
     /// When the files were deleted, after the platform said they are no longer
     /// needed. The entry stays in the list a while, to say that it went well.
     var filesDeletedAt: Date?
+    /// What was still on the phone after that: pieces the platform was never told
+    /// about. They are not deleted until the photographer says so.
+    var leftBytes: Int?
+    /// The viewers have been told that the rest of a broadcast match comes
+    /// afterwards (#301), which has to be taken back if it is deleted.
+    var promisedRest: Bool?
     /// The photographer has been asked which match this is (#299).
     var askedForMatch: Bool?
 }
@@ -76,18 +94,61 @@ enum UploadPlan {
     static func fingerprint(_ manifest: RecordingManifest) -> String {
         var m = manifest
         m.sentAt = nil
+        return hash(m)
+    }
+
+    /// The same for the same files.
+    static func filesFingerprint(_ manifest: RecordingManifest) -> String {
+        hash(manifest.files.map { "\($0.name) \($0.bytes)" })
+    }
+
+    private static func hash(_ value: some Encodable) -> String {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = RecordingManifest.encoder.dateEncodingStrategy
         encoder.outputFormatting = .sortedKeys
-        let data = (try? encoder.encode(m)) ?? Data()
+        let data = (try? encoder.encode(value)) ?? Data()
         return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// How long to wait before a change the platform did not take in is sent
+    /// again. Nil when there is no point: only a manifest that was overtaken by an
+    /// older one, or by a clock that was set back, is accepted later. A match that
+    /// has been removed stays removed.
+    static func waitAfterRefusal(_ times: Int) -> TimeInterval? { [1: 60, 2: 900][times] }
+
+    /// How long to wait before files that have been taken and are missing all the
+    /// same are sent again. At once the first time: files do get lost. After that
+    /// something is wrong, and a whole match an hour is a lot of mobile data.
+    static func waitBeforeResending(_ times: Int, _ backoff: [TimeInterval]) -> TimeInterval {
+        guard times > 1 else { return 0 }
+        guard times - 2 >= backoff.count else { return backoff[times - 2] }
+        return min(6 * 3600, (backoff.last ?? 300) * pow(2, Double(times - 1 - backoff.count)))
     }
 }
 
 extension StoredRecording {
     /// What the recording takes on the phone now.
-    var bytesOnPhone: Int { upload?.filesDeletedAt == nil ? manifest.totalBytes : 0 }
+    var bytesOnPhone: Int { upload?.filesDeletedAt == nil ? manifest.totalBytes : upload?.leftBytes ?? 0 }
+    /// Whether it can be uploaded or copied.
     var hasFiles: Bool { upload?.filesDeletedAt == nil }
+
+    /// Something was changed here that the platform does not know: which match it
+    /// was, or how it ended.
+    var hasNews: Bool {
+        guard status != nil, let sent = upload?.sentManifest else { return false }
+        let now = UploadPlan.fingerprint(manifest)
+        return now != sent && !(hasGivenUpNews && upload?.refusedManifest == now)
+    }
+
+    /// The platform has said no to the change, and will not say anything else.
+    var hasGivenUpNews: Bool { upload?.refusals != nil && upload?.announceAgainAt == nil }
+
+    /// Whether the platform has been told of exactly these files.
+    var isKnownToPlatform: Bool {
+        guard let upload else { return false }
+        guard let sent = upload.sentFiles else { return upload.sentManifest != nil }
+        return sent == UploadPlan.filesFingerprint(manifest)
+    }
 
     /// The club should have it and has not got any use of it yet: not uploaded,
     /// or the platform failed with it and it has to be sent again. Not when the

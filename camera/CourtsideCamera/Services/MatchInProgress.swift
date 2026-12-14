@@ -37,7 +37,20 @@ final class MatchInProgress: ObservableObject {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        reload()
+    }
+
+    /// Look again: nothing can be read before the phone has been unlocked after a
+    /// restart, and iOS may start the app then, for an upload.
+    func reload() {
+        guard match == nil else { return }
         match = defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(Match.self, from: $0) }
+    }
+
+    /// The match that may still be gone on with, whichever club it is for. Every
+    /// other recording that was left open is of a match that is over.
+    func mayGoOn(now: Date = Date()) -> Match? {
+        match.flatMap { now.timeIntervalSince($0.startedAt) < Self.maxAge ? $0 : nil }
     }
 
     /// The match to ask about, or nil when there is none, it is too old, or it

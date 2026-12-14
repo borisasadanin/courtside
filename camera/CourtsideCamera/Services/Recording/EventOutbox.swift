@@ -264,7 +264,7 @@ final class EventOutbox: ObservableObject {
             }
             return .sent(clipTeamName: (try? JSONDecoder().decode(Clip.self, from: data))?.teamName)
         } catch {
-            return .refused(message: error.localizedDescription)
+            return .refused(message: error is URLError ? "Når inte klubben." : error.localizedDescription)
         }
     }
 
@@ -312,20 +312,22 @@ final class EventOutbox: ObservableObject {
         }
         guard let data = try? Data(contentsOf: file) else { return }
         isLoaded = true
-        guard let saved = try? JSONDecoder().decode([Item].self, from: data) else {
-            try? FileManager.default.moveItem(at: file, to: file.appendingPathExtension("damaged"))
-            return
+        let saved = try? JSONDecoder().decode([Lossy<Item>].self, from: data).map(\.value)
+        if saved?.contains(where: { $0 == nil }) ?? true {
+            // One that cannot be understood does not take the others with it. The
+            // file is put aside rather than written over.
+            let aside = file.appendingPathExtension("damaged")
+            try? FileManager.default.removeItem(at: aside)
+            try? FileManager.default.moveItem(at: file, to: aside)
         }
-        items = saved + items
+        items = (saved ?? []).compactMap { $0 } + items
     }
 
     private func save() {
         guard isLoaded else { return }
         do {
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try JSONEncoder().encode(items).write(
-                to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
-            )
+            try SafeFile.write(JSONEncoder().encode(items), to: file)
         } catch {
             NSLog("Outbox: could not be saved: \(error)")
         }

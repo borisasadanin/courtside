@@ -211,9 +211,6 @@ final class PartWriter: NSObject, AVAssetWriterDelegate, @unchecked Sendable {
     }
 
     private func write(_ data: Data, as name: String) throws {
-        try data.write(
-            to: folder.appendingPathComponent(name),
-            options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
-        )
+        try SafeFile.write(data, to: folder.appendingPathComponent(name))
     }
 }

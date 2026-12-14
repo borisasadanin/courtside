@@ -13,10 +13,21 @@ final class MatchRecording: ObservableObject {
     @Published private(set) var choice: RecordingChoice
     /// Whether what the camera sees is being saved on the phone.
     @Published private(set) var isRecording = false
-    /// Stopped because the phone is full.
-    @Published private(set) var isFull = false
+    /// Stopped because the phone is full. The only place that says so: whether the
+    /// phone told us there was little left or a file did not fit, the screen and
+    /// the warnings read it here. It goes on by itself when there is room.
+    var isFull: Bool { phoneIsFull || hasRunOut }
+    /// What `FilmingConditions` says about the free space.
+    @Published private var phoneIsFull = false
+    /// A file did not fit, also when the phone says that there is room. Until the
+    /// next one that does.
+    @Published private(set) var hasRunOut = false
     /// Writing failed. It is tried again every few seconds.
     @Published private(set) var hasFailed = false
+    /// Why nothing is saved on the phone although it should be.
+    @Published private(set) var trouble: Trouble?
+
+    enum Trouble: Equatable { case full, failed, noPicture }
 
     let id: String
     @Published private(set) var session: MatchSession
@@ -37,14 +48,28 @@ final class MatchRecording: ObservableObject {
     /// Kept here until there is something to keep it with: a match filmed with
     /// "Ingen lokal inspelning" leaves nothing on the phone.
     private var draft: RecordingManifest?
+    private var hasStoppedBroadcasting = false
     private var isPaused = false
     private var isAway = false
     private var isFinished = false
+    /// After a file that did not fit, until it is time to try again.
+    private var isHeldForSpace = false
+    private var retry: Task<Void, Never>?
+    private let retryWhenFull: Duration
+    private let freeSpace: () -> Int64?
+    private var patience: Task<Void, Never>?
+    /// How long the camera may take to give a picture before something is said.
+    private static let patienceSeconds: Double = 8
     /// Stars pressed while recording was on its way, before the first, late
     /// picture. Not those from a pause, which have no place in any part.
     private var starsWaiting: Set<String> = []
     /// The newest part that is open.
-    private var openPart: Int? { didSet { isRecording = openPart != nil } }
+    private var openPart: Int? {
+        didSet {
+            isRecording = openPart != nil
+            lookForTrouble()
+        }
+    }
     private static let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "CourtsideCamera", category: "recording")
 
     init(
@@ -54,10 +79,19 @@ final class MatchRecording: ObservableObject {
         liveQuality: StreamQuality = .saved,
         store: RecordingStore? = nil,
         apiUrl: String = PairingStore.shared.credentials?.apiUrl ?? "",
-        allowsCopies: Bool? = nil
+        allowsCopies: Bool? = nil,
+        retryWhenFull: Duration = .seconds(20),
+        freeSpace: @escaping () -> Int64? = RecordingSpace.free
     ) {
         self.session = session
-        let id = session.continuesRecordingId ?? UUID().uuidString.lowercased()
+        self.retryWhenFull = retryWhenFull
+        self.freeSpace = freeSpace
+        let store = store ?? .shared
+        // The one to go on with may not have been readable when the app started.
+        store.reload()
+        // If it still is not, this is a recording of its own. Writing a new
+        // manifest over the first half of the match would lose that half.
+        let id = session.continuesRecordingId.flatMap { store.isTaken($0) ? nil : $0 } ?? UUID().uuidString.lowercased()
         self.id = id
         streamId = session.stream?.id
         // Filming without a broadcast is nothing but the recording.
@@ -65,7 +99,6 @@ final class MatchRecording: ObservableObject {
         let saved = RecordingSettings.quality
         recordingQuality = quality ?? (saved.requires1080p && !StreamQuality.deviceSupports1080p ? .low : saved)
         self.liveQuality = session.isRecordingOnly ? nil : liveQuality
-        let store = store ?? .shared
         self.store = store
         self.apiUrl = apiUrl
         self.allowsCopies = allowsCopies ?? Club.shared.allowsCopies
@@ -82,21 +115,21 @@ final class MatchRecording: ObservableObject {
         pausedAs = manifest.openPause
         isPaused = pausedAs != nil
 
-        // Not the manifest's number alone: a part that gave nothing is not in it.
-        let folder = store.folder(id)
-        let used = ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [])
-            .compactMap { $0.hasPrefix("p") ? Int($0.dropFirst()) : nil }
+        // Not the manifest's number alone: there may be pieces it does not know of.
+        let used = store.partsOnDisk(id).filter { !store.piecesOnDisk(id, part: $0).isEmpty }
         let last = max(used.max() ?? 0, manifest.parts.map(\.n).max() ?? 0)
         let relay = Relay()
-        recorder = LocalRecorder(folder: folder, nextPart: last + 1) { event in
+        recorder = LocalRecorder(folder: store.folder(id), nextPart: last + 1) { event in
             // In order: the main queue, not a task each.
             DispatchQueue.main.async { MainActor.assumeIsolated { relay.target?.received(event) } }
         }
         relay.target = self
         if previous != nil {
-            store.update(id) {
+            store.update(id, flushed: true) {
                 $0.manifest = manifest
                 $0.isFinished = false
+                // A match that was broadcast goes on without being so.
+                if session.isRecordingOnly, manifest.mode == .live { $0.note { $0.promisedRest = true } }
             }
         }
     }
@@ -108,17 +141,18 @@ final class MatchRecording: ObservableObject {
 
     /// The quality that is wanted now. Nil for "Ingen lokal inspelning".
     var quality: StreamQuality? {
-        switch choice {
-        case .better: return recordingQuality
-        case .sameAsLive: return liveQuality ?? recordingQuality
-        case .off: return nil
-        }
+        RecordingSettings.recordedQuality(choice: choice, live: liveQuality, own: recordingQuality)
+    }
+
+    /// Whether the replay gets better than the broadcast.
+    var isBetterThanLive: Bool {
+        guard let quality, let liveQuality else { return false }
+        return quality.videoBitRate > liveQuality.videoBitRate
     }
 
     /// Whether changing to "Samma som sändningen" would spare the phone anything.
     var canBeLighter: Bool {
-        guard choice == .better, let liveQuality else { return false }
-        return liveQuality.videoBitRate < recordingQuality.videoBitRate
+        choice == .better && isBetterThanLive
     }
 
     // MARK: What the photographer does
@@ -134,6 +168,8 @@ final class MatchRecording: ObservableObject {
         guard new != choice, !session.isRecordingOnly || new != .off else { return }
         choice = new
         if new == .off { recorder.close(.off) }
+        // A new choice is also the way to say "try again".
+        hasFailed = false
         record()
     }
 
@@ -182,6 +218,8 @@ final class MatchRecording: ObservableObject {
         session.stream = nil
         session.continuesRecordingId = id
         choice = .better
+        hasStoppedBroadcasting = true
+        store.update(id) { $0.note { $0.promisedRest = true } }
         record()
     }
 
@@ -206,34 +244,99 @@ final class MatchRecording: ObservableObject {
         record()
     }
 
+    /// What the phone says about its space. It stops before the phone is quite full.
     func setFull(_ full: Bool) {
-        guard full != isFull else { return }
-        isFull = full
+        guard full != phoneIsFull else { return }
+        phoneIsFull = full
         if full { recorder.close(.space) }
         record()
     }
+
+    /// A file did not fit. Tried again now and then: something may have been
+    /// deleted, and what the phone says is free is not always the truth.
+    private func ranOut() {
+        hasRunOut = true
+        isHeldForSpace = true
+        recorder.close(.space)
+        lookForTrouble()
+        retry?.cancel()
+        retry = Task { [weak self, retryWhenFull] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: retryWhenFull)
+                guard !Task.isCancelled, let self, !self.isFinished else { return }
+                if let free = self.freeSpace(), free <= RecordingSpace.reserve { continue }
+                self.isHeldForSpace = false
+                self.record()
+                return
+            }
+        }
+    }
+
+    #if DEBUG
+    /// As when a file does not fit, which a test cannot bring about.
+    func ranOutForTest() { ranOut() }
+    #endif
 
     /// The match is over. Returns once everything is on disk.
     func finish() async {
         guard !isFinished else { return }
         isFinished = true
+        retry?.cancel()
+        lookForTrouble()
         recorder.close(.stop)
         await recorder.settle()
         // What the recorder reported is on its way over the main queue.
         await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+        keep()
+        if let manifest = draft, store.hasPieces(id) {
+            // Still not possible to write down. The pieces are there all the same.
+            store.addUnsaved(stored(manifest))
+            draft = nil
+        }
         store.finish(id)
     }
 
     // MARK: -
 
     /// What should be recorded at this moment. Nil when nothing should.
-    private var wanted: StreamQuality? { isPaused || isAway || isFull || isFinished ? nil : quality }
+    private var wanted: StreamQuality? {
+        isPaused || isAway || phoneIsFull || isHeldForSpace || isFinished ? nil : quality
+    }
 
     private func record() {
         if let wanted { recorder.record(wanted) }
+        lookForTrouble()
+    }
+
+    private func lookForTrouble() {
+        let found: Trouble?
+        let isExpected = !isPaused && !isAway && !isFinished && quality != nil
+        if !isExpected || (isRecording && !isFull && !hasFailed) {
+            found = nil
+        } else if isFull {
+            found = .full
+        } else if hasFailed {
+            found = .failed
+        } else {
+            // Nothing is wrong yet: the camera takes a moment to start.
+            if trouble != .noPicture, trouble != nil { trouble = nil }
+            if patience == nil {
+                patience = Task { [weak self] in
+                    try? await Task.sleep(for: .seconds(Self.patienceSeconds))
+                    guard !Task.isCancelled else { return }
+                    self?.trouble = .noPicture
+                }
+            }
+            return
+        }
+        patience?.cancel()
+        patience = nil
+        if found != trouble { trouble = found }
     }
 
     private func received(_ event: LocalRecorder.Event) {
+        // If it could not be written down at first: once more with every piece.
+        if draft?.parts.isEmpty == false { keep() }
         switch event {
         case .opened(let n, let startedAt, let quality):
             openPart = n
@@ -255,11 +358,13 @@ final class MatchRecording: ObservableObject {
             changePart(n) { $0.initBytes = bytes }
         case .piece(let n, let piece):
             hasFailed = false
+            hasRunOut = isHeldForSpace
+            lookForTrouble()
             changePart(n) { $0.pieces.append(piece) }
         case .closed(let n, let end):
             if openPart == n { openPart = nil }
-            changePart(n) { $0.ended = end }
-            change { manifest in
+            change(flushed: true) { manifest in
+                if let i = manifest.parts.firstIndex(where: { $0.n == n }) { manifest.parts[i].ended = end }
                 // The picture from the very last moment may never have come.
                 if let part = manifest.parts.first(where: { $0.n == n }) {
                     for i in manifest.events.indices where manifest.events[i].part == n {
@@ -268,10 +373,10 @@ final class MatchRecording: ObservableObject {
                 }
                 manifest.dropEmptyParts()
             }
-            if end == .space { setFull(true) }
         case .failed(let n, let error):
             Self.log.error("Recording part \(n) failed: \(error.localizedDescription, privacy: .public)")
-            hasFailed = true
+            if LocalRecorder.end(for: error) == .space { ranOut() } else { hasFailed = true }
+            lookForTrouble()
         }
     }
 
@@ -284,16 +389,23 @@ final class MatchRecording: ObservableObject {
         change { $0.events.append(event) }
     }
 
-    /// Puts the recording on the phone, now that there is something in it.
+    /// Puts the recording on the phone, now that there is something in it. Until
+    /// that has worked the draft is what there is, and nothing is lost of it.
     private func keep() {
         guard let manifest = draft else { return }
         do {
-            try store.add(StoredRecording(manifest: manifest, apiUrl: apiUrl, allowsCopies: allowsCopies))
+            try store.add(stored(manifest))
             draft = nil
             onKept?()
         } catch {
             Self.log.error("Could not save the recording: \(error.localizedDescription, privacy: .public)")
         }
+    }
+
+    private func stored(_ manifest: RecordingManifest) -> StoredRecording {
+        var recording = StoredRecording(manifest: manifest, apiUrl: apiUrl, allowsCopies: allowsCopies)
+        if hasStoppedBroadcasting { recording.note { $0.promisedRest = true } }
+        return recording
     }
 
     private func changePart(_ n: Int, _ change: (inout RecordingManifest.Part) -> Void) {
@@ -303,8 +415,8 @@ final class MatchRecording: ObservableObject {
         }
     }
 
-    private func change(_ change: (inout RecordingManifest) -> Void) {
-        if draft != nil { change(&draft!) } else { store.update(id) { change(&$0.manifest) } }
+    private func change(flushed: Bool = false, _ change: (inout RecordingManifest) -> Void) {
+        if draft != nil { change(&draft!) } else { store.update(id, flushed: flushed) { change(&$0.manifest) } }
     }
 }
 

@@ -78,12 +78,13 @@ struct StreamView: View {
     @State private var pausing: PauseType?
     @State private var isResuming = false
     @State private var showStopConfirmation = false
-    @State private var isClipping = false
     /// What the confirmation toast says while it shows.
     @State private var clipConfirmation: String?
     /// A star press waiting for the team to be chosen (#53).
     @State private var pendingClip: PendingClip?
-    @State private var clipCooldown = false
+    @StateObject private var star = StarCooldown()
+    /// What the platform has refused, for a few seconds.
+    @State private var refusal: String?
     @State private var showPicturePanel = false
     @State private var elapsedTime: TimeInterval = 0
     @State private var timerTask: Task<Void, Never>?
@@ -133,7 +134,7 @@ struct StreamView: View {
                 // Top bar: LIVE badge + viewers + camera switch
                 HStack {
                     // LIVE badge
-                    Text(service.isPaused ? (service.pauseType?.label(in: club.sport).uppercased() ?? "PAUS") : (isLive ? "LIVE" : "SPELAR IN"))
+                    Text(badge)
                         .font(.caption.bold())
                         .tracking(1)
                         .padding(.horizontal, 10)
@@ -202,14 +203,14 @@ struct StreamView: View {
                         Button {
                             createHighlight()
                         } label: {
-                            Image(systemName: isClipping ? "hourglass" : "star.fill")
+                            Image(systemName: "star.fill")
                                 .font(.title2)
-                                .foregroundColor(clipCooldown ? .gray : club.accent)
+                                .foregroundColor(star.isReady ? club.accent : .gray)
                                 .padding(10)
                                 .background(.ultraThinMaterial)
                                 .clipShape(Circle())
                         }
-                        .disabled(isClipping || clipCooldown)
+                        .disabled(!star.isReady)
                     }
 
                     // Picture settings
@@ -328,10 +329,11 @@ struct StreamView: View {
                 }
 
                 // Error/reconnect message
-                if let error = service.error {
-                    Text(error)
+                ForEach(problems, id: \.self) { problem in
+                    Text(problem)
                         .font(.caption)
                         .foregroundColor(.white)
+                        .fixedSize(horizontal: false, vertical: true)
                         .padding(10)
                         .background(Color.red.opacity(0.8))
                         .cornerRadius(8)
@@ -475,20 +477,37 @@ struct StreamView: View {
         }
     }
 
+    private var badge: String {
+        if service.isPaused { return service.pauseType?.label(in: club.sport).uppercased() ?? "PAUS" }
+        return isLive ? "LIVE" : RecordingWords.badge(isRecording: recording.isRecording, trouble: recording.trouble)
+    }
+
+    /// Everything that is wrong now, in words.
+    private var problems: [String] {
+        var all = [service.cameraError, service.error, refusal].compactMap { $0 }
+        // With a broadcast the match goes on without it, and the badge says enough.
+        // Without one there is nothing else.
+        if !isLive, let trouble = recording.trouble, trouble != .noPicture || service.cameraError == nil {
+            all.append(RecordingWords.trouble(trouble))
+        }
+        return all
+    }
+
     private var isOnAir: Bool { isLive ? service.isConnected : recording.isRecording }
 
     private var filmingLoad: FilmingLoad {
         FilmingLoad(
             isLive: isLive,
             recordingBytesPerSecond: recording.quality.map { Double($0.videoBitRate + $0.audioBitRate) / 8 },
-            canBeLighter: recording.canBeLighter
+            canBeLighter: recording.canBeLighter,
+            hasRunOut: recording.hasRunOut
         )
     }
 
     /// A small sign that the phone is saving the match too, or that it cannot.
     @ViewBuilder
     private var recordingBadge: some View {
-        let isInTrouble = recording.quality != nil && (recording.isFull || recording.hasFailed)
+        let isInTrouble = recording.trouble != nil
         if recording.isRecording || isInTrouble {
             Image(systemName: isInTrouble ? "exclamationmark.triangle.fill" : "record.circle")
                 .font(.caption)
@@ -536,14 +555,14 @@ struct StreamView: View {
     /// The app is going to the background. iOS takes the camera and gives a few
     /// seconds, which is enough to write down the last of the recording.
     private func leave() {
-        let task = UIApplication.shared.beginBackgroundTask()
+        let time = BackgroundTime("recording")
         recording.wentAway()
         let isMissing = !service.isPaused && !isStopping
         Task {
             await service.pauseVideo()
             if isMissing { await AwayNotice.show() }
             _ = await firstResult(within: 15) { await recording.recorder.settle() }
-            UIApplication.shared.endBackgroundTask(task)
+            time.end()
         }
     }
 
@@ -596,8 +615,7 @@ struct StreamView: View {
     /// The star press. The clip's moment is now; on a platform with guest spaces
     /// the team is chosen afterwards, and our team is assumed if nobody chooses.
     private func createHighlight() {
-        isClipping = true
-        clipCooldown = true
+        star.pressed()
         let generator = UIImpactFeedbackGenerator(style: .medium)
         generator.impactOccurred()
 
@@ -625,15 +643,14 @@ struct StreamView: View {
         Task { await sendClip(pending, team: team) }
     }
 
-    /// Sends the clip, shows where it went, and holds the star for the
-    /// cooldown (the platform takes one clip per five seconds).
+    /// Sends the clip and shows where it went. The star does not wait for it.
     private func sendClip(_ clip: PendingClip, team: APIService.ClipTeam?) async {
         if let team { recording.setTeam(team.rawValue, ofClip: clip.id) }
         let outcome = await send(.clip(team: team, label: nil), id: clip.id, at: clip.pressedAt, within: 8)
         var clipTeamName: String?
         switch outcome {
         case .refused(let message):
-            service.error = "Klipp misslyckades: \(message)"
+            refuse("Höjdpunkten kunde inte sparas hos klubben: \(message)")
         case .queued:
             confirm("⭐ \(Self.savedForLater)")
         case .sent(let name):
@@ -646,12 +663,6 @@ struct StreamView: View {
             case .opponent: confirm("⭐ Sparat för \(Self.nonEmpty(clipTeamName) ?? opponentTeamName)")
             }
         }
-        isClipping = false
-        // Cooldown: prevent spam. Not awaited, so stopping need not wait for it.
-        Task {
-            try? await Task.sleep(for: .seconds(5))
-            clipCooldown = false
-        }
     }
 
     private static let savedForLater = "Sparad, skickas när nätet är tillbaka"
@@ -663,6 +674,14 @@ struct StreamView: View {
             if clipConfirmation == message {
                 withAnimation { clipConfirmation = nil }
             }
+        }
+    }
+
+    private func refuse(_ message: String) {
+        refusal = message
+        Task {
+            try? await Task.sleep(for: .seconds(6))
+            if refusal == message { refusal = nil }
         }
     }
 
@@ -747,10 +766,7 @@ struct StreamView: View {
     /// match goes on being recorded (#301).
     private func stopBroadcasting() {
         Task {
-            await Self.stopBroadcasting(recording, outbox: .shared, onChange: onChange) {
-                await service.stop()
-                service.error = nil
-            }
+            await Self.stopBroadcasting(recording, outbox: .shared, onChange: onChange) { await service.stop() }
         }
     }
 
@@ -855,7 +871,7 @@ struct StreamView: View {
     private func show(_ outcome: EventOutbox.Outcome, refused: String) {
         switch outcome {
         case .queued: confirm(Self.savedForLater)
-        case .refused(let message): service.error = "\(refused): \(message)"
+        case .refused(let message): refuse("\(refused): \(message)")
         case .sent, .pending: break
         }
     }

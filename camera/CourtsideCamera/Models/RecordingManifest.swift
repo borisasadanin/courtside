@@ -104,6 +104,30 @@ struct RecordingManifest: Codable, Equatable {
     private static let iso = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
 }
 
+extension RecordingManifest {
+    /// Written before a field existed, or by another version of the app: what can
+    /// be told without it must not hide the whole match.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        version = try c.decodeIfPresent(Int.self, forKey: .version) ?? 1
+        recordingId = try c.decode(String.self, forKey: .recordingId)
+        sentAt = try c.decodeIfPresent(Date.self, forKey: .sentAt)
+        final = try c.decodeIfPresent(Bool.self, forKey: .final) ?? false
+        streamIds = try c.decodeIfPresent([String].self, forKey: .streamIds) ?? []
+        mode = try c.decodeIfPresent(Mode.self, forKey: .mode) ?? (streamIds.isEmpty ? .local : .live)
+        matchId = try c.decodeIfPresent(String.self, forKey: .matchId)
+        cameraName = try c.decodeIfPresent(String.self, forKey: .cameraName) ?? "Kamera"
+        team = try c.decodeIfPresent(String.self, forKey: .team) ?? ""
+        opponent = try c.decodeIfPresent(String.self, forKey: .opponent) ?? ""
+        startedAt = try c.decode(Date.self, forKey: .startedAt)
+        matchDate = try c.decodeIfPresent(String.self, forKey: .matchDate) ?? ScheduledMatch.day(startedAt)
+        endedAt = try c.decodeIfPresent(Date.self, forKey: .endedAt)
+        parts = try c.decode([Part].self, forKey: .parts)
+        events = try c.decodeIfPresent([Event].self, forKey: .events) ?? []
+        liveQuality = try c.decodeIfPresent(String.self, forKey: .liveQuality)
+    }
+}
+
 /// What the platform says about a recording.
 struct RecordingStatus: Codable, Equatable {
     enum State: String, Codable { case waiting, processing, done, notNeeded = "not_needed", failed, deleted }
@@ -117,4 +141,7 @@ struct RecordingStatus: Codable, Equatable {
     let receivedBytes: Int
     let totalBytes: Int
     let error: String?
+    /// Whether the manifest just sent in is what the platform now has. False when
+    /// it could not be taken in at that moment. An older platform does not say.
+    var manifestAccepted: Bool?
 }

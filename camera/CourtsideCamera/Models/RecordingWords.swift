@@ -23,7 +23,38 @@ struct RecordingWords: Equatable {
         var sentBytes: Int64 = 0
     }
 
+    /// In the corner of the match screen when nothing is broadcast. It says that
+    /// the match is being recorded only when it is.
+    static func badge(isRecording: Bool, trouble: MatchRecording.Trouble?) -> String {
+        if trouble != nil { return "SPELAR INTE IN" }
+        return isRecording ? "SPELAR IN" : "STARTAR"
+    }
+
+    /// Nothing is saved although the photographer believes so, and what to do.
+    static func trouble(_ trouble: MatchRecording.Trouble) -> String {
+        switch trouble {
+        case .full:
+            return "Matchen spelas inte in. Telefonen är full. Radera något, till exempel filmer i Bilder, så börjar inspelningen igen av sig själv."
+        case .failed:
+            return "Matchen spelas inte in. Filen gick inte att skriva. Appen försöker igen. Hjälper det inte: tryck Stopp och starta om telefonen."
+        case .noPicture:
+            return "Matchen spelas inte in. Kameran ger ingen bild. Stäng andra appar som använder kameran. Hjälper det inte: tryck Stopp och börja om."
+        }
+    }
+
     static func of(_ recording: StoredRecording, _ around: Surroundings) -> RecordingWords {
+        if let left = recording.upload?.leftBytes, left > 0 {
+            return .init(
+                text: "\(RecordingSpace.size(Int64(left))) av inspelningen ligger kvar på telefonen. Klubben har inte fått de delarna, och de går inte att ladda upp.",
+                tone: .warning
+            )
+        }
+        if recording.hasGivenUpNews, recording.isSafeToDelete, !recording.hasNews {
+            return .init(
+                text: "Klar, men klubben kunde inte spara matchen eller resultatet du valde. Be klubbens admin ändra det.",
+                tone: .warning
+            )
+        }
         switch recording.status?.state {
         case .done:
             // Nothing was replaced when nothing had been broadcast.
@@ -82,6 +113,7 @@ struct RecordingWords: Equatable {
 
     /// What is lost if it is deleted now.
     static func loss(_ recording: StoredRecording) -> String {
+        if (recording.upload?.leftBytes ?? 0) > 0 { return "Delarna finns bara på den här telefonen." }
         if recording.upload?.completed == true, recording.status?.state != .failed {
             return "Reprisen är inte klar än. Raderar du filen nu går det inte att ladda upp den igen om något går fel."
         }

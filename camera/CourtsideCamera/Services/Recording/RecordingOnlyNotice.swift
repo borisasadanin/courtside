@@ -71,11 +71,12 @@ enum MatchQuestion {
         ) == .orderedSame
     }
 
-    /// The newest recording to ask about.
+    /// The newest recording to ask about, also when it was uploaded before there
+    /// was time to ask: the platform takes the answer afterwards.
     @MainActor
     static func candidate(_ recordings: [StoredRecording], apiUrl: String?) -> StoredRecording? {
         recordings.first {
-            $0.apiUrl == apiUrl && $0.isFinished && $0.hasFiles && $0.manifest.mode == .local
+            $0.apiUrl == apiUrl && $0.isFinished && ($0.hasFiles || $0.status?.state == .done) && $0.manifest.mode == .local
                 && $0.manifest.matchId == nil && $0.upload?.askedForMatch != true
                 && $0.status?.state != .deleted
         }

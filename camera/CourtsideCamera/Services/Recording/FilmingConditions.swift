@@ -30,16 +30,19 @@ struct FilmingLoad: Equatable {
     /// Nil when nothing is recorded on the phone.
     var recordingBytesPerSecond: Double?
     var canBeLighter = false
+    /// The recording has stopped for lack of space, whatever the phone says is free.
+    var hasRunOut = false
 }
 
 /// Decides which warning to show. Pure logic: one call per reading.
 struct PhoneWarnings {
     /// The recording stops here, with room left for the phone itself.
-    static let reservedBytes: Int64 = 1_000_000_000
+    static let reservedBytes = RecordingSpace.reserve
     /// It starts again by itself when this much is free, as after an upload.
     static let enoughBytes: Int64 = 2_000_000_000
 
     private(set) var isFull = false
+    private var wasOut = false
     /// The worst level closed so far of each kind.
     private var closed: [PhoneWarning.Kind: Int] = [:]
 
@@ -52,13 +55,17 @@ struct PhoneWarnings {
         if let free = phone.freeBytes {
             if free <= Self.reservedBytes { isFull = true } else if free >= Self.enoughBytes { isFull = false }
         }
+        // Full once more after there was room again is news.
+        let isOut = isFull || load.hasRunOut
+        if wasOut, !isOut, closed[.space] == 3 { closed[.space] = 2 }
+        wasOut = isOut
         return [space(phone, load), heat(phone, load), battery(phone, load)]
             .compactMap { $0 }
             .first { $0.level > closed[$0.kind] ?? 0 }
     }
 
     private func space(_ phone: PhoneReading, _ load: FilmingLoad) -> PhoneWarning? {
-        if isFull {
+        if isFull || load.hasRunOut {
             let rest = load.isLive ? "Det som redan är inspelat finns kvar, och sändningen fortsätter." : "Det som redan är inspelat finns kvar."
             return PhoneWarning(kind: .space, level: 3, text: "Telefonen är full. Inspelningen på telefonen har stoppats. \(rest)")
         }
@@ -115,6 +122,7 @@ struct PhoneWarnings {
 final class FilmingConditions: ObservableObject {
     @Published private(set) var warning: PhoneWarning?
     /// The phone has no room for more: the local recording stops.
+    /// `MatchRecording` is told, and is the one that knows whether it has stopped.
     @Published private(set) var isFull = false
     /// So hot that the broadcast should do with less.
     @Published private(set) var isHot = false

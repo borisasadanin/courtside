@@ -33,9 +33,18 @@ class AppDelegate: NSObject, UIApplicationDelegate {
 
     /// The phone was unlocked for the first time since it was restarted.
     func applicationProtectedDataDidBecomeAvailable(_ application: UIApplication) {
+        Self.readAgain()
+        Task { await EventOutbox.shared.flush() }
+    }
+}
+
+extension AppDelegate {
+    /// Everything that is read once when the app starts, and was empty if iOS
+    /// started it before the phone had been unlocked.
+    static func readAgain() {
         Pairing.shared.reload()
-        RecordingStore.shared.reloadIfEmpty()
-        RecordingUploader.shared.kick()
+        Club.shared.reload()
+        RecordingUploader.shared.protectedDataAvailable()
     }
 }
 
@@ -57,6 +66,7 @@ enum BackgroundUploadCheck {
                 }
                 task.expirationHandler = { finish(false) }
                 Task {
+                    AppDelegate.readAgain()
                     await EventOutbox.shared.flush()
                     RecordingUploader.shared.kick()
                     await RecordingUploader.shared.settle()
@@ -96,9 +106,9 @@ struct CourtsideCameraApp: App {
                 .onChange(of: scenePhase) { phase in
                     switch phase {
                     case .active:
-                        Pairing.shared.reload()
+                        // The notice that the phone has been unlocked can be missed.
+                        AppDelegate.readAgain()
                         Task { await EventOutbox.shared.flush() }
-                        RecordingUploader.shared.kick()
                     case .background:
                         BackgroundUploadCheck.schedule()
                     default:

@@ -70,6 +70,10 @@ final class LocalRecorder: MediaMixerOutput, @unchecked Sendable {
     private var idle: [CheckedContinuation<Void, Never>] = []
     private var sound = SoundTrack()
     private var nextPart: Int
+    /// The parts that have given a piece. The number of one that has not is used
+    /// again: the platform takes at most 500 parts, and a writer that fails every
+    /// five seconds would use them up in less than an hour.
+    private var partsWithPieces: Set<Int> = []
     private var lastFrame: Double = -.infinity
     private var waitingForSoundSince: Double?
     private var failedAt: Double?
@@ -192,6 +196,7 @@ final class LocalRecorder: MediaMixerOutput, @unchecked Sendable {
         }
         if let current {
             if !current.isWriting {
+                report(.failed(part: current.n, current.error ?? CocoaError(.fileWriteUnknown)))
                 fail(current)
             } else if time - previous > Self.maxStandstill {
                 closeCurrent(.camera, at: previous + 1 / 30)
@@ -221,7 +226,6 @@ final class LocalRecorder: MediaMixerOutput, @unchecked Sendable {
         waitingForSoundSince = nil
 
         let n = nextPart
-        nextPart += 1
         let size = CGSize(width: CVPixelBufferGetWidth(pixels), height: CVPixelBufferGetHeight(pixels))
         do {
             current = try PartWriter(
@@ -236,6 +240,7 @@ final class LocalRecorder: MediaMixerOutput, @unchecked Sendable {
             report(.closed(part: n, Self.end(for: error)))
             return
         }
+        nextPart += 1
         failedAt = nil
         lock.withLock { spans.append((n, time, nil)) }
         report(.opened(part: n, startedAt: Date(timeIntervalSinceNow: time - PartWriter.leadIn - Self.now), quality: wanted))
@@ -283,12 +288,22 @@ final class LocalRecorder: MediaMixerOutput, @unchecked Sendable {
                 queue.async { [self] in
                     // After the pieces, which were handed over before this.
                     finishing -= 1
+                    if !partsWithPieces.contains(writer.n) { takeBack(writer.n) }
                     report(.closed(part: writer.n, writer.error.map(Self.end) ?? reason))
                     resumeIfIdle()
                 }
             }
         }
         resumeIfIdle()
+    }
+
+    /// A part that gave nothing has not been.
+    private func takeBack(_ n: Int) {
+        lock.withLock { spans.removeAll { $0.part == n } }
+        // Not if another part has begun since.
+        guard nextPart == n + 1 else { return }
+        nextPart = n
+        try? FileManager.default.removeItem(at: folder.appendingPathComponent("p\(n)", isDirectory: true))
     }
 
     private func resumeIfIdle() {
@@ -300,7 +315,9 @@ final class LocalRecorder: MediaMixerOutput, @unchecked Sendable {
     private func received(_ output: PartWriter.Output, part: Int) {
         switch output {
         case .initialized(let bytes): report(.initialized(part: part, bytes: bytes))
-        case .piece(let piece): report(.piece(part: part, piece))
+        case .piece(let piece):
+            partsWithPieces.insert(part)
+            report(.piece(part: part, piece))
         case .failed(let error):
             report(.failed(part: part, error))
             if let current, current.n == part { fail(current, error) }
@@ -315,7 +332,8 @@ final class LocalRecorder: MediaMixerOutput, @unchecked Sendable {
         closeCurrent(error.map(Self.end) ?? .crash, at: writer.lastFrame)
     }
 
-    private static func end(for error: Error) -> RecordingManifest.Part.End {
+    /// `.space` when the phone was full, otherwise `.crash`.
+    static func end(for error: Error) -> RecordingManifest.Part.End {
         var next: NSError? = error as NSError
         while let error = next {
             if (error.domain == NSPOSIXErrorDomain && error.code == Int(ENOSPC))

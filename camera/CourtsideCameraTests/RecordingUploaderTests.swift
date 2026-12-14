@@ -41,7 +41,12 @@ final class FakeReminderCenter: ReminderCenter, @unchecked Sendable {
     private let lock = NSLock()
     private var _requests: [UNNotificationRequest] = []
     var requests: [UNNotificationRequest] { lock.withLock { _requests } }
-    func add(_ request: UNNotificationRequest) async throws { lock.withLock { _requests.append(request) } }
+    func add(_ request: UNNotificationRequest) async throws { lock.withLock {
+            // As iOS: one with the same name takes the place of the one before.
+            _requests.removeAll { $0.identifier == request.identifier }
+            _requests.append(request)
+        }
+    }
     func pendingIds() async -> [String] { requests.map(\.identifier) }
     func remove(_ ids: [String]) { lock.withLock { _requests.removeAll { ids.contains($0.identifier) } } }
 }

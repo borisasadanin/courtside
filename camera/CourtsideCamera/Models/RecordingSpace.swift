@@ -6,8 +6,9 @@ enum RecordingSpace {
     static let matchSeconds: Double = 2 * 3600
     /// What the pieces take on top of picture and sound.
     static let containerOverhead = 1.02
-    /// Left alone: the phone needs room of its own.
-    static let reserve: Int64 = 500_000_000
+    /// Left alone: the phone needs room of its own. The recording stops here, so
+    /// it is also what is not counted on when telling how many matches fit.
+    static let reserve: Int64 = 1_000_000_000
 
     static func bytes(_ quality: StreamQuality, seconds: Double = matchSeconds) -> Int64 {
         Int64(Double(quality.videoBitRate + quality.audioBitRate) / 8 * seconds * containerOverhead)
@@ -65,11 +66,17 @@ extension RecordingSettings {
         quality.requires1080p && !StreamQuality.deviceSupports1080p ? .low : quality
     }
 
-    /// What a broadcast match is recorded in. Nil when nothing is.
-    static func recordedQuality(choice: RecordingChoice = choice, live: StreamQuality = .saved) -> StreamQuality? {
+    /// What a match is recorded in. Nil when nothing is. `live` is what it is
+    /// broadcast in, or nil when it is not.
+    ///
+    /// "Högre kvalitet" is never lower than the broadcast, whatever the
+    /// recording's own quality is set to: the replay would be made worse by it.
+    static func recordedQuality(
+        choice: RecordingChoice = choice, live: StreamQuality? = .saved, own: StreamQuality = usableQuality
+    ) -> StreamQuality? {
         switch choice {
-        case .better: return usableQuality
-        case .sameAsLive: return live
+        case .better: return live.map { $0.videoBitRate > own.videoBitRate ? $0 : own } ?? own
+        case .sameAsLive: return live ?? own
         case .off: return nil
         }
     }

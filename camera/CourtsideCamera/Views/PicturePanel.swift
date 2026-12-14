@@ -74,7 +74,9 @@ struct PicturePanel: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         } else {
-            Text("Inget sänds. Matchen spelas in på telefonen i \(name(recording.quality)).")
+            Text(recording.trouble == nil
+                ? "Inget sänds. Matchen spelas in på telefonen i \(name(recording.quality))."
+                : "Inget sänds, och matchen spelas inte in.")
                 .font(.caption)
                 .foregroundColor(.white.opacity(0.7))
                 .fixedSize(horizontal: false, vertical: true)
@@ -104,7 +106,10 @@ struct PicturePanel: View {
         if choice != .off, recording.isFull { return "Telefonen är full, så inget mer spelas in." }
         switch choice {
         case .better:
-            return "Spelas in i \(name(recording.quality)). Reprisen blir bättre än sändningen."
+            if recording.isBetterThanLive {
+                return "Spelas in i \(name(recording.quality)). Reprisen blir bättre än sändningen."
+            }
+            return "Spelas in i \(name(recording.quality)), samma som sändningen."
         case .sameAsLive:
             return "Spelas in i \(name(recording.quality)) och drar mindre batteri."
         case .off:

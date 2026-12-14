@@ -33,6 +33,9 @@ final class FakePlatform: @unchecked Sendable {
     private var _stored: [String: Int] = [:]
     private var _puts: [String] = []
     private var _isDown = false
+    private var _delay = 0.0
+    private var _storeDelay = 0.0
+    private var _statusDelay = 0.0
     private var _uploadsLeft = Int.max
     private var _manifests: [String: RecordingManifest] = [:]
     private var _states: [String: String] = [:]
@@ -43,6 +46,8 @@ final class FakePlatform: @unchecked Sendable {
     private var _matches: [[String: Any]] = []
     private var _afterAll = "processing"
     private var _notOurs: Set<String> = []
+    private var _saysAccepted = true
+    private var _removedMatches: Set<String> = []
 
     private(set) var url = ""
 
@@ -98,6 +103,27 @@ final class FakePlatform: @unchecked Sendable {
         get { locked { _matches } }
         set { locked { _matches = newValue } }
     }
+    /// False for a platform from before `manifestAccepted`.
+    var saysAccepted: Bool {
+        get { locked { _saysAccepted } }
+        set { locked { _saysAccepted = newValue } }
+    }
+    func removeMatch(_ id: String) { locked { _ = _removedMatches.insert(id) } }
+    /// Answers come this much later, though the request has been taken in.
+    var delay: Double {
+        get { locked { _delay } }
+        set { locked { _delay = newValue } }
+    }
+    /// Files take this long to arrive, and the answer to how a recording stands is
+    /// as old as `statusDelay` when it comes.
+    var storeDelay: Double {
+        get { locked { _storeDelay } }
+        set { locked { _storeDelay = newValue } }
+    }
+    var statusDelay: Double {
+        get { locked { _statusDelay } }
+        set { locked { _statusDelay = newValue } }
+    }
     func setState(_ state: String, of id: String) { locked { _states[id] = state } }
     /// The recording belongs to another pairing.
     func giveAway(_ id: String) { locked { _ = _notOurs.insert(id) } }
@@ -115,9 +141,14 @@ final class FakePlatform: @unchecked Sendable {
         read(connection, Data())
     }
 
-    private func read(_ connection: NWConnection, _ buffer: Data) {
+    private func read(_ connection: NWConnection, _ buffer: Data, isLate: Bool = false) {
         if let (request, rest) = Self.parse(buffer) {
+            if request.method == "PUT", request.path.hasPrefix("/storage/"), !isLate, storeDelay > 0 {
+                queue.asyncAfter(deadline: .now() + storeDelay) { self.read(connection, buffer, isLate: true) }
+                return
+            }
             let down = locked { _isDown }
+            let isStatus = request.method == "GET" && request.path.hasPrefix("/api/recordings/")
             guard !down, let answer = handle(request) else {
                 connection.cancel()
                 return
@@ -125,7 +156,10 @@ final class FakePlatform: @unchecked Sendable {
             let body = answer.status == 204 ? Data() : (try? JSONSerialization.data(withJSONObject: answer.json)) ?? Data()
             var head = "HTTP/1.1 \(answer.status) X\r\nContent-Type: application/json\r\n"
             if answer.status != 204 { head += "Content-Length: \(body.count)\r\n" }
-            connection.send(content: Data((head + "\r\n").utf8) + body, completion: .contentProcessed { _ in })
+            let bytes = Data((head + "\r\n").utf8) + body
+            queue.asyncAfter(deadline: .now() + locked { isStatus ? max(_delay, _statusDelay) : _delay }) {
+                connection.send(content: bytes, completion: .contentProcessed { _ in })
+            }
             read(connection, rest)
             return
         }
@@ -174,9 +208,10 @@ final class FakePlatform: @unchecked Sendable {
                 return .refusal(400, "invalid_manifest")
             }
             if _notOurs.contains(manifest.recordingId) { return .refusal(403, "not_yours") }
-            _manifests[manifest.recordingId] = manifest
-            if _states[manifest.recordingId] == nil { _states[manifest.recordingId] = "waiting" }
-            return Answer(status: 200, json: status(manifest.recordingId))
+            let isAccepted = receive(manifest)
+            var json = status(manifest.recordingId)
+            if _saysAccepted { json["manifestAccepted"] = isAccepted }
+            return Answer(status: 200, json: json)
         case ("GET", 3) where path[1] == "recordings":
             guard _manifests[path[2]] != nil else { return .refusal(404, "not_found") }
             if _notOurs.contains(path[2]) { return .refusal(403, "not_yours") }
@@ -205,6 +240,32 @@ final class FakePlatform: @unchecked Sendable {
         default:
             return Answer(status: 200, json: ["id": "x", "status": "ok", "rtmpUrl": "rtmp://here/again", "partNumber": 2, "teamName": "Gästerna"])
         }
+    }
+
+    /// As the platform does (`recordings.ts`): once it is at work, or done, only
+    /// which match it was and the result can still be changed.
+    private func receive(_ manifest: RecordingManifest) -> Bool {
+        let id = manifest.recordingId
+        let state = _states[id] ?? "waiting"
+        guard let before = _manifests[id] else {
+            _manifests[id] = manifest
+            _states[id] = state
+            return state != "deleted"
+        }
+        if state == "deleted" { return false }
+        if before.final, !manifest.final { return false }
+        if before.final, let a = before.sentAt, let b = manifest.sentAt, a > b { return false }
+        guard ["processing", "done", "not_needed"].contains(state) || _need == "none" else {
+            _manifests[id] = manifest
+            return true
+        }
+        func filmed(_ m: RecordingManifest) -> ([RecordingManifest.Part], [RecordingManifest.Event]) {
+            (m.parts, m.events.filter { $0.type != .result })
+        }
+        guard filmed(before) == filmed(manifest) else { return false }
+        if let matchId = manifest.matchId, _removedMatches.contains(matchId) { return false }
+        _manifests[id] = manifest
+        return true
     }
 
     private func store(_ request: Request, _ path: [String]) -> Answer? {

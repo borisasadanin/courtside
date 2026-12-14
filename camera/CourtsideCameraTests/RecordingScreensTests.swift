@@ -68,7 +68,12 @@ final class RecordingScreensTests: XCTestCase {
         XCTAssertEqual(RecordingSpace.describe(free: 4_000_000_000, .high), "Ledigt 4 GB – räcker inte till en hel match i Hög")
         XCTAssertEqual(RecordingSpace.describe(free: 200_000_000_000, .low), "Ledigt 200 GB – räcker till mer än 10 matcher i Låg")
         XCTAssertEqual(RecordingSpace.lowerThatFits(.high, free: 4_000_000_000), .medium)
-        XCTAssertEqual(RecordingSpace.lowerThatFits(.high, free: 2_000_000_000), .low)
+        // What the recorder leaves alone is not counted on here either.
+        XCTAssertEqual(RecordingSpace.reserve, PhoneWarnings.reservedBytes)
+        XCTAssertEqual(RecordingSpace.matches(in: PhoneWarnings.reservedBytes + RecordingSpace.bytes(.low) - 1, .low), 0)
+        let low = RecordingSpace.reserve + RecordingSpace.bytes(.low)
+        XCTAssertEqual(RecordingSpace.lowerThatFits(.high, free: low), .low)
+        XCTAssertNil(RecordingSpace.lowerThatFits(.high, free: low - 1))
         XCTAssertNil(RecordingSpace.lowerThatFits(.high, free: 900_000_000))
         XCTAssertNil(RecordingSpace.lowerThatFits(.low, free: 900_000_000))
     }
@@ -76,6 +81,9 @@ final class RecordingScreensTests: XCTestCase {
     func testWhatIsRecorded() {
         XCTAssertEqual(RecordingSettings.recordedQuality(choice: .sameAsLive, live: .medium), .medium)
         XCTAssertNil(RecordingSettings.recordedQuality(choice: .off, live: .medium))
+        XCTAssertEqual(RecordingSettings.recordedQuality(choice: .better, live: .low, own: .medium), .medium)
+        XCTAssertEqual(RecordingSettings.recordedQuality(choice: .better, live: .high, own: .low), .high, "never below the broadcast")
+        XCTAssertEqual(RecordingSettings.recordedQuality(choice: .better, live: nil, own: .low), .low)
     }
 
     // MARK: - Deleting (#282)

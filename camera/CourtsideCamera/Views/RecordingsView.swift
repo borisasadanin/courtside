@@ -80,6 +80,7 @@ struct RecordingsView: View {
     private func row(_ recording: StoredRecording) -> some View {
         let words = words(recording)
         let m = recording.manifest
+        let hasSomething = recording.bytesOnPhone > 0
         return VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(MatchInProgress.Match.title(m.team, m.opponent))
@@ -112,11 +113,11 @@ struct RecordingsView: View {
                 if recording.isFinished || match.match == nil {
                     Button { delete(recording) } label: {
                         // Nothing to lose there, so nothing red about it.
-                        Image(systemName: recording.hasFiles ? "trash" : "xmark")
-                            .foregroundColor(recording.hasFiles ? .red : .white.opacity(0.5))
+                        Image(systemName: hasSomething ? "trash" : "xmark")
+                            .foregroundColor(hasSomething ? .red : .white.opacity(0.5))
                             .frame(minWidth: 32, minHeight: 32)
                     }
-                    .accessibilityLabel(recording.hasFiles ? "Radera" : "Ta bort från listan")
+                    .accessibilityLabel(hasSomething ? "Radera" : "Ta bort från listan")
                 }
             }
             .font(.subheadline)
@@ -134,7 +135,7 @@ struct RecordingsView: View {
         var parts = [m.startedAt.formatted(.dateTime.day().month(.abbreviated).locale(sv))]
         let minutes = Int((m.duration / 60).rounded())
         parts.append(minutes >= 60 ? "\(minutes / 60) tim \(minutes % 60) min" : "\(max(1, minutes)) min")
-        if recording.hasFiles { parts.append(RecordingSpace.size(Int64(recording.bytesOnPhone))) }
+        if recording.bytesOnPhone > 0 { parts.append(RecordingSpace.size(Int64(recording.bytesOnPhone))) }
         if let quality = m.parts.first.flatMap({ StreamQuality(rawValue: $0.quality) }) { parts.append(quality.label) }
         return parts.joined(separator: " · ")
     }
@@ -156,7 +157,7 @@ struct RecordingsView: View {
 
     private func delete(_ recording: StoredRecording) {
         // Nothing is lost: the platform has it, or the files are already gone.
-        if recording.isSafeToDelete || !recording.hasFiles {
+        if recording.isSafeToDelete || recording.bytesOnPhone == 0 {
             Task { try? await uploader.delete(recording.id) }
         } else if recording.status?.state == .deleted {
             deletingToo = recording
@@ -208,7 +209,7 @@ struct DeleteRecordingView: View {
                                 try await RecordingUploader.shared.delete(recording.id)
                                 dismiss()
                             } catch {
-                                self.error = "Filen kunde inte raderas. \(error.localizedDescription)"
+                                self.error = "Filen kunde inte raderas. Försök igen."
                             }
                         }
                     }

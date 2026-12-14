@@ -50,7 +50,7 @@ final class Club: ObservableObject {
     /// Kept on the phone: a match filmed without a network, and an upload that
     /// wakes the app in the background, go by what the platform could last time.
     @Published var platformFeatures: Set<String> = [] {
-        didSet { UserDefaults.standard.set(platformFeatures.sorted(), forKey: featuresKey) }
+        didSet { defaults.set(platformFeatures.sorted(), forKey: featuresKey) }
     }
 
     /// Whether the admin lets this camera save recordings outside the app (#283).
@@ -81,12 +81,26 @@ final class Club: ObservableObject {
     private let featuresKey = "courtside_platform_features"
     private let copiesKey = "courtside_allow_copies"
 
-    private init() {
-        if let data = UserDefaults.standard.data(forKey: cacheKey) {
+    private let defaults: UserDefaults
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        reload()
+    }
+
+    /// What was known last time. Read again when the phone is unlocked for the
+    /// first time after a restart: before that nothing can be read, and an app
+    /// that iOS has started for an upload would go on believing that the club
+    /// takes no recordings.
+    func reload() {
+        if manifest == nil, let data = defaults.data(forKey: cacheKey) {
             manifest = try? JSONDecoder().decode(ClubManifest.self, from: data)
         }
-        platformFeatures = Set(UserDefaults.standard.stringArray(forKey: featuresKey) ?? [])
-        allowsCopies = UserDefaults.standard.bool(forKey: copiesKey)
+        if platformFeatures.isEmpty {
+            let saved = Set(defaults.stringArray(forKey: featuresKey) ?? [])
+            if !saved.isEmpty { platformFeatures = saved }
+        }
+        if !allowsCopies, defaults.bool(forKey: copiesKey) { allowsCopies = true }
     }
 
     var name: String {
@@ -121,7 +135,7 @@ final class Club: ObservableObject {
 
     func setAllowsCopies(_ allowed: Bool) {
         allowsCopies = allowed
-        UserDefaults.standard.set(allowed, forKey: copiesKey)
+        defaults.set(allowed, forKey: copiesKey)
     }
 
     func refresh() async {
@@ -131,7 +145,7 @@ final class Club: ObservableObject {
         guard let fresh = await APIService.shared.fetchClub() else { return }
         manifest = fresh
         if let data = try? JSONEncoder().encode(fresh) {
-            UserDefaults.standard.set(data, forKey: cacheKey)
+            defaults.set(data, forKey: cacheKey)
         }
         if let name = nonEmpty(fresh.name) {
             Pairing.shared.updateClubName(name)
@@ -143,7 +157,7 @@ final class Club: ObservableObject {
         platformFeatures = []
         setAllowsCopies(false)
         ScheduleCache.clear()
-        UserDefaults.standard.removeObject(forKey: cacheKey)
+        defaults.removeObject(forKey: cacheKey)
     }
 
     /// Whether a platform reporting `version` is new enough. Releases before
