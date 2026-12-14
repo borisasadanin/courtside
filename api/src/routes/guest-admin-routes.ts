@@ -12,7 +12,8 @@
  */
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { requireAdminAuth } from "../auth.js";
-import { guestSpaces, minio } from "../state.js";
+import { deletedMarks, guestSpaces, minio } from "../state.js";
+import { resultsByRecording } from "../films.js";
 import { clubManifest } from "../club-config.js";
 import { logDeletion } from "../erasure.js";
 import { deleteAfter, guestMp4Key, guestThumbnailKey, type GuestClip, type GuestSpace } from "../guest-spaces.js";
@@ -62,10 +63,8 @@ export function guestInvitation(f: InvitationFields): string {
 
 /** The match's result: the recording's own, if it has one (it may have been corrected), else the space's copy. */
 async function resultsByStream(): Promise<Map<string, { home: number; away: number }>> {
-  const vods = await minio.readVodIndex().catch(() => []);
-  const results = new Map<string, { home: number; away: number }>();
-  for (const v of vods) if (v.result) results.set(v.id, { home: v.result.home, away: v.result.away });
-  return results;
+  const results = resultsByRecording(await minio.readVodIndex().catch(() => []));
+  return new Map([...results].map(([id, { home, away }]) => [id, { home, away }]));
 }
 
 function resultOf(space: GuestSpace, results: Map<string, { home: number; away: number }>) {
@@ -173,6 +172,11 @@ export default async function guestAdminRoutes(app: FastifyInstance): Promise<vo
     request: FastifyRequest<{ Params: { id: string }; Querystring: { onRequest?: string } }>,
     clipId?: string,
   ) {
+    // A press that is sent again must not bring its clip back (#267)
+    const presses = ((await guestSpaces.get(request.params.id))?.clips ?? [])
+      .filter((c) => c.clientId && (!clipId || c.id === clipId))
+      .map((c) => c.clientId!);
+    await deletedMarks.mark("clip", presses);
     const erased = await guestSpaces.removeClips(request.params.id, clipId ? [clipId] : undefined);
     if (!erased) return undefined;
     if (erased.removed.length > 0) {

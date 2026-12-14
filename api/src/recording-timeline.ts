@@ -25,23 +25,7 @@
  *     film is the new first part and the old second part: whole, and in order.
  */
 import { feedOf } from "./playlist-rewrite.js";
-import type { RecordedPause, RecordingGap, VodEntry } from "./types.js";
-
-// --- Which recordings make one film ---
-
-/** The id of the film a recording belongs to: its first recording's. */
-export function filmIdOf(entry: Pick<VodEntry, "id" | "continues">): string {
-  return entry.continues ?? entry.id;
-}
-
-/** Every recording of the films that `ids` are part of, in the order they were filmed. */
-export function filmRecordings<T extends Pick<VodEntry, "id" | "continues" | "createdAt">>(entries: T[], ids: Iterable<string>): T[] {
-  const wanted = new Set(ids);
-  const films = new Set(entries.filter((e) => wanted.has(e.id)).map(filmIdOf));
-  return entries
-    .filter((e) => films.has(filmIdOf(e)))
-    .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
-}
+import type { RecordedPause, RecordingGap } from "./types.js";
 
 // --- The replay as it is ---
 
@@ -414,6 +398,13 @@ export function assembleFilm(
     }
   });
 
+  // The film goes on after every pause that is left in it, also in the next
+  // recording. films.ts takes a pause without an end as one to put a card after.
+  found.forEach((f, i) => {
+    const marker = f.item.from === "pause" && markers.find((m) => m.recording === f.item.recording && pauseFile(m.n) === f.item.file);
+    if (marker) marker.resumedAt ??= Math.max(marker.at, found.slice(i + 1).find((x) => x.item.from !== "pause")!.item.start);
+  });
+
   return {
     items: found.map((f) => f.item),
     pauses: markers
@@ -465,7 +456,12 @@ export function gapsOf(film: Film): Map<string, RecordingGap[]> {
   return out;
 }
 
-/** A recording's share of the film, as the playlist that is stored. */
+/**
+ * A recording's share of the film, as the playlist that is stored. The time
+ * each segment was filmed is in it, as in a broadcast's: the website finds a
+ * highlight by that when it does not find its segment, as for a viewer whose
+ * list of highlights is from before the swap.
+ */
 export function playlistOf(items: FilmItem[]): string {
   const lines = [
     "#EXTM3U",
@@ -476,6 +472,7 @@ export function playlistOf(items: FilmItem[]): string {
   ];
   items.forEach((item, i) => {
     if (i > 0 && !item.joins) lines.push("#EXT-X-DISCONTINUITY");
+    if (item.from !== "pause") lines.push(`#EXT-X-PROGRAM-DATE-TIME:${iso(item.start)}`);
     lines.push(`#EXTINF:${item.duration.toFixed(6)},`, item.file);
   });
   lines.push("#EXT-X-ENDLIST");

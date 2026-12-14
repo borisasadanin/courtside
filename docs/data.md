@@ -12,8 +12,24 @@ Varje match får en omslagsbild: miniatyren från matchens första klipp, eller 
 tas när den stoppas. Medan en match sänds sparas en bild ur sändningen ungefär varje minut, så att livekortet
 visar vad som händer. Den bilden tas bort när sändningen slutar. Bilderna ur inspelningen syns bara med
 tittarkoden, precis som videon.
-Till varje match sparas också om varje paus var en periodvila eller en timeout, och till varje klipp var i
-matchen det börjar, så att reprisen kan hoppa dit.
+Till varje match sparas också om varje paus var en periodvila eller en timeout och när den började och slutade,
+och till varje klipp var i matchen det börjar, så att reprisen kan hoppa dit.
+
+Har appen stängts eller nätet försvunnit kan en match bestå av flera inspelningar. Varje inspelning sparar vilken
+kamera som filmade (kamerans id hos er, eller ett id för telefonen om den inte är parad) och vilken inspelning
+den fortsätter. På webben är de en film. Tar ni bort matchen raderas alla inspelningar i den, med klippen. Till
+inspelningen sparas också var det saknas bild, när det hände och hur länge. Vilken kamera det var visas inte för
+tittarna.
+
+Ett tryck på stjärnan som kommer fram sent, för att nätet var borta, klipps där det trycktes. Klippet sparar när
+det trycktes och ett slumpat id, så att samma tryck aldrig ger två klipp. Finns det ingen bild från den stunden
+väntar trycket i `config/pending-clips.json`: tid, lag, eventuell text och vilken inspelning det gäller. Det syns
+aldrig för tittarna, och raderas när det blir ett klipp eller när matchen tas bort.
+
+När ni tar bort en match eller ett klipp sparas dess id i `config/deleted-marks.json`, så att en telefon som
+skickar något senare inte kan ta tillbaka det. Där finns bara slumpade id:n och när de togs bort. Poster som är
+äldre än ett år rensas nästa gång något tas bort.
+
 Tas en match bort försvinner resultatet och bilderna med den. Inställningar och koder ligger i `<klubbnamn>config`.
 
 Lagen under *Hantera → Lag* ligger i samma lagring: listan i `config/teams.json` och varje lags logga i
@@ -24,14 +40,18 @@ Lagen från matcher som spelades in innan registret fanns läggs in i registret 
 uppdateras. Att det är gjort noteras i `config/backfill.json`, så att ett lag ni tar bort inte kommer tillbaka.
 
 Matcherna under *Hantera → Matcher* ligger i `config/matches.json`: datum, tid, plats och de två lagen (lagets
-id i registret och dess namn). Varje inspelning vet vilken match den hör till. En match som filmats utan att
-väljas i schemat läggs in där av sig själv. Resultatet ligger kvar på inspelningen, och matchen visar det från
+id i registret och dess namn), och om matchen inte sänds utan läggs upp efteråt.
+Varje inspelning vet vilken match den hör till. En match som filmats utan att väljas i schemat läggs in där av
+sig själv. Resultatet ligger kvar på inspelningen, och matchen visar det från
 sin senaste inspelning som har ett. En match utan inspelningar kan tas bort under Matcher. Har den inspelningar
 tar ni bort dem under *Inspelningar*, så att raderingsloggen gäller. Schemat syns bara med tittarkoden. Tas
 Courtside bort följer schemat med.
 Undantaget är en delad matchlänk: förhandsbilden i chatten visar utan kod lagen, datumet och resultatet.
 Bilden ritas av Courtside och visar inga personer, och den sparas inte i lagringen. Själva matchen kräver
 fortfarande tittarkoden.
+
+Till varje parad kamera sparas, förutom namnet, om den får spara kopior av inspelningar utanför appen. Det är
+avstängt tills ni slår på det.
 
 Sponsorerna under *Hantera → Sponsring* ligger i samma lagring, i `config/sponsors.json` (version 2). Där
 finns varje sponsor med namn, länk, paket, vilka lag den gäller (inga lag betyder hela klubben), ytor som

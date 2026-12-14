@@ -16,10 +16,9 @@ import { defaultAwayTeam, defaultHomeTeam } from "./club-config.js";
 import { JsonFile } from "./pending-clips.js";
 import { filesOf, highlightFiles, totalBytes, type Manifest } from "./recording-manifest.js";
 import {
-  deleteOldReplay, manifestKey, MatchGone, NotUploaded, NotYet, processRecording, RecordingFailed, uploadPrefix, whyNeeded,
+  deleteOldReplay, filmsWith, manifestKey, MatchGone, NotUploaded, NotYet, processRecording, RecordingFailed, uploadPrefix, whyNeeded,
   type RecordingServices,
 } from "./recording-job.js";
-import { filmRecordings } from "./recording-timeline.js";
 import type { VodEntry } from "./types.js";
 
 export const RECORDINGS_KEY = "config/recordings.json";
@@ -240,12 +239,13 @@ export class Recordings {
     if (owner.startsWith("device:")) {
       const camera = owner.slice("device:".length);
       for (const e of named) {
-        // Recordings from before cameras were noted: at least it must be the same time.
-        const here = e.cameraId ? e.cameraId === camera : this.sameTime(e, manifest);
+        // Filmed before cameras were noted, or before the phone was paired: at
+        // least it must be the same time.
+        const here = e.cameraId && !e.cameraId.startsWith("app:") ? e.cameraId === camera : this.sameTime(e, manifest);
         if (!here) throw new RecordingError(403, "not_yours", "Matchen filmades med en annan kamera.");
       }
     }
-    return { gone: false, film: filmRecordings(entries, known) };
+    return { gone: false, film: filmsWith(entries, known) };
   }
 
   private sameTime(entry: VodEntry, manifest: Manifest): boolean {
@@ -394,9 +394,9 @@ export class Recordings {
    * The admin deleted a match: its uploads go too, and one still coming is
    * answered `deleted`. Called before the match's own files are deleted.
    */
-  async matchDeleted(streamId: string): Promise<void> {
+  async matchDeleted(streamIds: string[]): Promise<void> {
     for (const r of await this.file.read()) {
-      if (r.state !== "deleted" && (r.streamId === streamId || r.streamIds.includes(streamId))) await this.markDeleted(r.recordingId);
+      if (r.state !== "deleted" && [r.streamId, ...r.streamIds].some((id) => id !== null && streamIds.includes(id))) await this.markDeleted(r.recordingId);
     }
   }
 

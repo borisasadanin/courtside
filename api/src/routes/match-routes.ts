@@ -102,7 +102,7 @@ export default async function matchRoutes(app: FastifyInstance): Promise<void> {
     if (!requireAdminAuth(request, reply)) return;
     const match = await matches.get(request.params.id);
     if (!match) return reply.code(404).send({ error: "Matchen finns inte." });
-    const own = new Set(match.recordingIds);
+    const own = new Set(await matches.allRecordingIds(match.id));
     const clips = (await minio.readClipsIndex())
       .filter((c) => own.has(c.streamId))
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt))

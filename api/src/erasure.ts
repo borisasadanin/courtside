@@ -14,12 +14,17 @@
  * The index entry goes first: once it is gone, nothing serves the clip, even if
  * removing its files then fails.  Deleting again finishes the job.
  *
+ * A phone may send a press or a whole match long after it was filmed, so what
+ * is deleted is marked first (deleted-marks.ts): nothing that arrives later can
+ * bring it back, and the marking failing stops the deletion, which can then be
+ * made again.
+ *
  * Every deletion is noted in a deletion log, so a club can show that a request
  * to delete was carried out.  The log names the match, never the person who
  * asked, and for a clip not even its label: a label like "Ella's three" is
  * exactly what the request was about.
  */
-import { clipsByStream, recordings } from "./state.js";
+import { clipsByStream, deletedMarks, pendingClips, recordings, streamMeta } from "./state.js";
 import { forgetLivePicture } from "./match-images.js";
 import type { MinioClient } from "./minio.js";
 import type { HighlightClip } from "./types.js";
@@ -33,13 +38,11 @@ export interface Erased {
 
 /** Delete a match, its files and every clip made from it. */
 export async function deleteMatch(minio: MinioClient, streamId: string): Promise<Erased> {
-  // The phone's uploads first, so that nothing is made from them while the
-  // rest goes (#295). Trouble there must not keep the match from being deleted.
-  await recordings.matchDeleted(streamId).catch((err) => console.error(`Could not delete the uploads of ${streamId}:`, err));
-
   const clips = await minio.removeClipEntries((c) => c.streamId === streamId);
   clipsByStream.delete(streamId);
   forgetLivePicture(streamId);
+  // A stream that just ended is still held for its card, and would keep the match as played
+  if (streamMeta.get(streamId)?.stoppedAt) streamMeta.delete(streamId);
 
   let files = await minio.deletePrefix(`clips/${streamId}/`);
   files += await minio.deleteVodFiles(streamId);
@@ -48,8 +51,33 @@ export async function deleteMatch(minio: MinioClient, streamId: string): Promise
   return { found: removed || clips.length > 0 || files > 0, clips, files };
 }
 
+/**
+ * Delete a film: every recording in it, with the clips made from them, the
+ * highlights still waiting for their picture (#266) and what a camera has
+ * uploaded of it (#295).
+ */
+export async function deleteFilm(minio: MinioClient, recordingIds: string[]): Promise<Erased> {
+  await deletedMarks.mark("stream", recordingIds);
+  const gone = new Set(recordingIds);
+  await pendingClips.remove((c) => gone.has(c.streamId));
+  // Before the recordings, so that nothing more is made from it while they go
+  await recordings.matchDeleted(recordingIds);
+
+  const all: Erased = { found: false, clips: [], files: 0 };
+  // The first recording goes last: while it is left the film is still listed, so a failure can be tried again
+  for (const id of [...recordingIds].reverse()) {
+    const one = await deleteMatch(minio, id);
+    all.found ||= one.found;
+    all.clips.push(...one.clips);
+    all.files += one.files;
+  }
+  return all;
+}
+
 /** Delete one clip. Its match, and the segments the match plays from, stay. */
 export async function deleteClip(minio: MinioClient, clipId: string): Promise<Erased> {
+  const presses = (await minio.readClipsIndex()).filter((c) => c.id === clipId && c.clientId).map((c) => c.clientId!);
+  await deletedMarks.mark("clip", presses);
   const clips = await minio.removeClipEntries((c) => c.id === clipId);
   if (clips.length === 0) return { found: false, clips, files: 0 };
 

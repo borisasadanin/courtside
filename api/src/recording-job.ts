@@ -30,7 +30,9 @@ import type { FastifyBaseLogger } from "fastify";
 import { config } from "./config.js";
 import { clubManifest, defaultAwayTeam, defaultHomeTeam } from "./club-config.js";
 import type { DeletedMarks } from "./deleted-marks.js";
+import { CHAIN_WINDOW_MS, filmKey, finished, groupFilms } from "./films.js";
 import { deleteAfter, guestMp4Key, guestThumbnailKey, GUEST_RETENTION_MS, type GuestClip, type GuestSpace, type GuestSpaces } from "./guest-spaces.js";
+import { MIN_PRESS_INTERVAL_MS, pressLock } from "./late-clips.js";
 import { coverKey, pickCoverSegment } from "./match-images.js";
 import type { MatchSchedule, MatchSummary } from "./matches.js";
 import type { MinioClient } from "./minio.js";
@@ -41,7 +43,7 @@ import { filesOf, initName, pieceName, placeOf, type ClipEvent, type Manifest, t
 import { BadPiece, repackPiece, type RepackedSegment } from "./recording-repack.js";
 import { measure } from "./recording-ts.js";
 import {
-  assembleFilm, clipWindow, filmIdOf, filmRecordings, gapsOf, layoutOf, pauseNumber, PHONE_PART, placeBroadcast, playlistOf, problemWith,
+  assembleFilm, clipWindow, gapsOf, layoutOf, pauseNumber, PHONE_PART, placeBroadcast, playlistOf, problemWith,
   readPlaylist, recordingAt, secondsOf,
   type Film, type FilmItem, type Layout, type PhonePause, type PhoneSegment, type PlacedSegment, type StoredRecording,
 } from "./recording-timeline.js";
@@ -92,13 +94,13 @@ export class NotUploaded extends Error {}
 /** The broadcast is not finished being put together. Try again in a while. */
 export class NotYet extends Error {}
 
-/** On a replay made from a phone's recording: which one, and when. */
-export interface FromPhone {
-  localRecording?: { id: string; at: string };
+/** Every recording of the films that `ids` are part of, in the order they were filmed. */
+export function filmsWith(entries: VodEntry[], ids: string[]): VodEntry[] {
+  return groupFilms(entries)
+    .filter((film) => film.some((e) => ids.includes(e.id)))
+    .flat()
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 }
-type StoredVod = VodEntry & FromPhone;
-/** A guest clip with the press it came from, when it is known. */
-type PressedGuestClip = GuestClip & { clientId?: string; pressedAt?: string };
 
 export const uploadPrefix = (recordingId: string): string => `uploads/${recordingId}/`;
 export const manifestKey = (recordingId: string): string => `${uploadPrefix(recordingId)}state/manifest.json`;
@@ -154,6 +156,19 @@ function writeJson(storage: RecordingStorage, key: string, value: unknown): Prom
 /** Save work.json after this many pieces: at most so many are done again after a restart. */
 const SAVE_EVERY = 10;
 
+/** How long a request waits for a replay being put together. */
+const FINISH_MS = 10_000;
+
+async function within(ms: number, done: Promise<unknown>): Promise<boolean> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<false>((resolve) => { timer = setTimeout(() => resolve(false), ms); });
+  try {
+    return await Promise.race([done.then(() => true), late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export interface Stored {
   recordings: StoredRecording[];
   playlists: Map<string, string>;
@@ -166,6 +181,9 @@ export interface Stored {
  */
 export async function readFilm(services: RecordingServices, film: VodEntry[], manifest: Manifest, skewMs: number): Promise<Stored> {
   const { storage, streams, now } = services;
+  // A phone asks in the moment after its stop: give the platform time to put
+  // the replay together and work out its gaps. It must not do so after a swap.
+  if (!(await within(FINISH_MS, finished(film.map((e) => e.id))))) throw new NotYet("reprisen sätts ihop");
   const recordings: StoredRecording[] = [];
   const playlists = new Map<string, string>();
   for (const entry of film) {
@@ -203,8 +221,6 @@ interface Press {
   pressedAt: string;
 }
 
-/** One highlight per five seconds, counted between presses (#267). */
-const MIN_PRESS_INTERVAL_MS = 5_000;
 /** A clip is saved this soon after its press: the wait for the picture, and the making. */
 const PRESS_TO_CLIP_MS = 40_000;
 
@@ -230,7 +246,7 @@ async function guestSpaceOf(services: RecordingServices, film: VodEntry[]): Prom
 }
 
 /** Which press a guest clip without one came from, going by when it was saved. */
-function guestPressOf(clip: PressedGuestClip, presses: Press[], taken: Set<string>): Press | undefined {
+function guestPressOf(clip: GuestClip, presses: Press[], taken: Set<string>): Press | undefined {
   if (clip.clientId) return presses.find((p) => p.clientId === clip.clientId);
   const saved = Date.parse(clip.createdAt);
   return presses
@@ -240,7 +256,7 @@ function guestPressOf(clip: PressedGuestClip, presses: Press[], taken: Set<strin
 
 interface Highlights {
   own: { clip: HighlightClip; at: number; press?: Press }[];
-  guest: { clip: PressedGuestClip; at: number; press: Press }[];
+  guest: { clip: GuestClip; at: number; press: Press }[];
   fresh: Press[];
   space?: GuestSpace;
 }
@@ -274,7 +290,7 @@ async function highlightsOf(services: RecordingServices, film: VodEntry[], manif
 
   const space = await guestSpaceOf(services, film);
   const guest: Highlights["guest"] = [];
-  for (const clip of [...(space?.clips ?? [])].sort((a, b) => Number(!(a as PressedGuestClip).clientId) - Number(!(b as PressedGuestClip).clientId))) {
+  for (const clip of [...(space?.clips ?? [])].sort((a, b) => Number(!a.clientId) - Number(!b.clientId))) {
     const press = guestPressOf(clip, presses, taken);
     if (!press) continue;
     taken.add(press.clientId);
@@ -318,7 +334,7 @@ const END_SLACK_MS = 15_000;
  * Whether the phone's recording is worth uploading: why, or null when the
  * broadcast was whole and as good. Anything unclear is a yes.
  */
-export async function whyNeeded(services: RecordingServices, manifest: Manifest, film: StoredVod[], skewMs: number): Promise<string | null> {
+export async function whyNeeded(services: RecordingServices, manifest: Manifest, film: VodEntry[], skewMs: number): Promise<string | null> {
   if (film.length === 0) return "nothing was broadcast";
   if (manifest.events.some((e) => e.type === "drop" || e.type === "reduced")) return "the broadcast was interrupted or reduced";
   const rank = { low: 1, medium: 2, high: 3 };
@@ -394,7 +410,7 @@ export async function processRecording(
 class Run {
   /** Nothing was broadcast: the match gets its replay from the phone alone. */
   readonly local: boolean;
-  private film: StoredVod[] = [];
+  private film: VodEntry[] = [];
   private stored: Stored = { recordings: [], playlists: new Map(), placed: new Map() };
   private work: Work = { pieces: {}, clips: {} };
   private layout: Layout = [];
@@ -418,7 +434,7 @@ class Run {
   async prepare(): Promise<void> {
     const { job, manifest, storage } = this;
     const entries = await storage.readVodIndex();
-    this.film = this.local ? entries.filter((e) => e.id === job.streamId) : filmRecordings(entries, job.streamIds);
+    this.film = this.local ? entries.filter((e) => e.id === job.streamId) : filmsWith(entries, job.streamIds);
     if (!this.local && this.film.length === 0) throw new MatchGone();
     if (this.local) {
       this.stored = {
@@ -553,7 +569,8 @@ class Run {
           // One the film has no place for (a pause nobody came back from) is kept as it was.
           pauses: [...pauses.map(({ recording: _r, isNew: _n, ...p }) => p), ...r.pauses.filter((p) => !pauses.some((x) => x.n === p.n))],
           gaps: gaps.get(r.id) ?? [],
-          newPauses: pauses.filter((p) => p.isNew).map((p) => p.n),
+          // Those noted but never put in the old replay may lack their marker too.
+          newPauses: pauses.map((p) => p.n).filter((n) => !r.playlist.some((e) => pauseNumber(e.file) === n)),
         };
       }),
     };
@@ -628,7 +645,7 @@ class Run {
     }
     const localRecording = { id: job.recordingId, at: new Date(this.services.now()).toISOString() };
     for (const r of plan.recordings) {
-      const update: Partial<StoredVod> = { durationSeconds: r.durationSeconds, pauses: r.pauses, gaps: r.gaps, localRecording };
+      const update: Partial<VodEntry> = { durationSeconds: r.durationSeconds, localRecording, gaps: r.gaps.length > 0 ? r.gaps : undefined, pauses: r.pauses.length > 0 ? r.pauses : undefined };
       if (this.local) await this.addMatch(r.id, update);
       else if (!(await storage.updateVodEntry(r.id, update))) throw new MatchGone();
     }
@@ -636,14 +653,14 @@ class Run {
 
   // --- A match that was never broadcast (#298) ---
 
-  private async addMatch(streamId: string, replay: Partial<StoredVod>): Promise<void> {
+  private async addMatch(streamId: string, replay: Partial<VodEntry>): Promise<void> {
     const { storage, services, manifest, job } = this;
-    let entries: StoredVod[] = await storage.readVodIndex();
+    let entries: VodEntry[] = await storage.readVodIndex();
     if (!entries.some((e) => e.id === streamId)) {
       const match = await this.findMatch();
       const homeTeam = match?.ownTeam.name ?? (manifest.team || defaultHomeTeam);
       const awayTeam = match?.opponent.name ?? (manifest.opponent || defaultAwayTeam);
-      const entry: StoredVod = {
+      const entry: VodEntry = {
         id: streamId,
         matchTitle: `${homeTeam} vs ${awayTeam}`,
         location: match ? match.venue ?? "" : clubManifest.venue,
@@ -673,6 +690,8 @@ class Run {
     for (const later of entries) {
       if (later.id !== streamId && !entry.continues && sameFilm(entry, later) && later.createdAt > entry.createdAt && later.continues !== streamId) {
         await storage.updateVodEntry(later.id, { continues: streamId });
+        // The admin's choice of cover is kept on the film's first.
+        if (later.coverClipId && !entry.coverClipId) await storage.updateVodEntry(streamId, { coverClipId: later.coverClipId });
       }
     }
     this.film = [entry];
@@ -772,10 +791,13 @@ class Run {
       const window = clipWindow(items, press.at);
       if (!window) continue;
       if (press.team === "opponent" && !guestOpen) continue;
-      const made = await each(press.clientId, () => press.team === "own"
-        ? this.makeOwn(recordingAt(this.layout, press.at), window, swapped, press)
-        : this.makeGuest(window, press));
-      if (made) await services.pendingClips.remove((p) => p.clientId === press.clientId);
+      // The press itself may arrive at the same time (late-clips.ts): one of us makes the clip.
+      await pressLock(press.clientId, async () => {
+        const made = await each(press.clientId, () => press.team === "own"
+          ? this.makeOwn(recordingAt(this.layout, press.at), window, swapped, press)
+          : this.makeGuest(window, press));
+        if (made) await services.pendingClips.remove((p) => p.clientId === press.clientId);
+      });
     }
     // A highlight for a guest space that is gone will never be made.
     if (!guestOpen) {
@@ -868,7 +890,7 @@ class Run {
     if (live) Object.assign(live, update);
   }
 
-  private async remakeGuest(spaceId: string, clip: PressedGuestClip, window: FilmItem[], press: Press): Promise<void> {
+  private async remakeGuest(spaceId: string, clip: GuestClip, window: FilmItem[], press: Press): Promise<void> {
     const { services, storage } = this;
     const version = versionOf(window);
     if (this.work.clips[clip.id] === version) return;
@@ -880,7 +902,7 @@ class Run {
     // GuestSpaces has no public way to change a clip. This is its own
     // serialised read-modify-write, so nothing else's change is lost.
     await services.guestSpaces["update"]((spaces) => {
-      const found = spaces.find((s) => s.id === spaceId)?.clips.find((c) => c.id === clip.id) as PressedGuestClip | undefined;
+      const found = spaces.find((s) => s.id === spaceId)?.clips.find((c) => c.id === clip.id);
       if (!found) return false;
       found.durationSeconds = Math.round(secondsOf(window) * 10) / 10;
       if (jpg) found.thumbnailUrl = `/api/guest/clips/${clip.id}/media/${clip.id}.jpg`;
@@ -901,32 +923,32 @@ class Run {
     const { mp4, jpg } = await this.render(window);
     this.stillWanted();
     if (await services.deletedMarks.has("clip", press.clientId)) return;
+    if (await services.guestSpaces.findPress(press.clientId)) return;
     const before = await guestSpaceOf(services, this.film);
-    if (before?.clips.some((c) => c.id === id)) return;
     const spaceId = before?.id ?? (await services.guestSpaces.spaceIdFor(entry.id, entry.matchId));
     await storage.uploadBuffer(guestMp4Key(spaceId, id), mp4, "video/mp4");
     if (jpg) await storage.uploadBuffer(guestThumbnailKey(spaceId, id), jpg, "image/jpeg");
-    const clip: PressedGuestClip = {
+    const clip: GuestClip = {
       id,
       mp4Url: `/api/guest/clips/${id}/media/${id}.mp4`,
       ...(jpg && { thumbnailUrl: `/api/guest/clips/${id}/media/${id}.jpg` }),
       durationSeconds: Math.round(secondsOf(window) * 10) / 10,
       createdAt: new Date(press.at).toISOString(),
       ...(press.label && { label: press.label }),
+      streamId: entry.id,
       clientId: press.clientId,
       pressedAt: press.pressedAt,
     };
     const space = await services.guestSpaces.addClip({
-      // The space's own stream when it has one, so that it is not taken for a match started again.
-      streamId: before?.streamIds[0] ?? entry.id,
+      streamId: entry.id,
       ...(entry.matchId && { matchId: entry.matchId }),
       homeTeam: entry.homeTeam,
       awayTeam: entry.awayTeam,
       ...(entry.location && { venue: entry.location }),
       matchDate: entry.matchDate,
+      // The 14 days are counted from the match, not from the upload.
+      endedAt: new Date(this.matchEnd()).toISOString(),
     }, spaceId, clip);
-    // The 14 days are counted from the match, not from the upload.
-    if (!space.endedAt) await services.guestSpaces.streamEnded(space.streamIds[0], new Date(this.matchEnd()).toISOString());
     if (entry.result && !space.result) await services.guestSpaces.noteResult(space.streamIds[0], entry.result);
   }
 
@@ -982,12 +1004,10 @@ function checkPiece(piece: ManifestPiece, made: RepackedSegment[]): void {
   if (Math.abs(seconds - piece.duration) > 1.5) throw new BadPiece(`${seconds} s film, inte ${piece.duration} s`);
 }
 
-/** How long after the first recording another by the same camera is still the same film (#264). */
-const SAME_FILM_MS = 12 * 60 * 60 * 1000;
-
+/** As when a broadcast starts (streams.ts): one camera, one match, within twelve hours (#264). */
 function sameFilm(a: VodEntry, b: VodEntry): boolean {
   return !!a.matchId && a.matchId === b.matchId && !!a.cameraId && a.cameraId === b.cameraId &&
-    Math.abs(Date.parse(a.createdAt) - Date.parse(b.createdAt)) <= SAME_FILM_MS;
+    Math.abs(Date.parse(a.createdAt) - Date.parse(b.createdAt)) <= CHAIN_WINDOW_MS;
 }
 
 /** The first recording of the film this one continues, or undefined when it is the first. */
@@ -995,7 +1015,7 @@ function firstOfFilm(entry: VodEntry, entries: VodEntry[]): string | undefined {
   const earlier = entries
     .filter((e) => e.id !== entry.id && sameFilm(entry, e) && e.createdAt <= entry.createdAt)
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
-  return earlier && filmIdOf(earlier);
+  return earlier && filmKey(earlier);
 }
 
 // --- Cleaning up ---
@@ -1019,7 +1039,8 @@ export async function deleteOldReplay(storage: RecordingStorage, recordingId: st
       if (!key.endsWith(".m3u8")) continue;
       for (const e of readPlaylist((await storage.readFileIfExists(key)) ?? "")) used.add(e.file);
     }
-    const old = readPlaylist(r.before).map((e) => e.file).filter((f) => !used.has(f));
+    // The pause markers are few and small, and films.ts puts them between recordings.
+    const old = readPlaylist(r.before).map((e) => e.file).filter((f) => !used.has(f) && pauseNumber(f) === null);
     await storage.deleteKeys([...new Set(old)].map((f) => `${r.id}/${f}`).concat(backupKey(r.id, recordingId)));
     deleted += old.length;
   }

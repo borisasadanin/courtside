@@ -3,6 +3,11 @@
  *
  * Creates a mini HLS VOD playlist referencing existing .ts segments
  * already stored in MinIO by the SegmentCollector. No transcoding needed.
+ *
+ * A press from an older camera app is cut from the newest segments, which is
+ * right only when it arrives at once. A press with an id of its own is cut
+ * where it was pressed, however late it arrives: see segmentsAt() and
+ * late-clips.ts (#267).
  */
 import crypto from "node:crypto";
 import type { SegmentCollector } from "./segment-collector.js";
@@ -10,6 +15,7 @@ import type { MinioClient } from "./minio.js";
 import type { HighlightClip } from "./types.js";
 import type { FastifyBaseLogger } from "fastify";
 import { convertSegmentsToMp4, extractThumbnail } from "./mp4-converter.js";
+import { holesIn, segmentName, type TimelinePart, type TimelineSegment } from "./gaps.js";
 import { guestMp4Key, guestThumbnailKey, type GuestClip } from "./guest-spaces.js";
 
 /** How many seconds of video to include in a clip.
@@ -18,13 +24,22 @@ import { guestMp4Key, guestThumbnailKey, type GuestClip } from "./guest-spaces.j
 const CLIP_DURATION_SECONDS = 8;
 
 /** Max time to wait for pipeline to deliver segments (ms) */
-const MAX_WAIT_MS = 15_000;
+export const MAX_WAIT_MS = 15_000;
 
 /** Poll interval while waiting for segments (ms) */
-const WAIT_POLL_MS = 2_000;
+export const WAIT_POLL_MS = 2_000;
 
-/** If the newest segment is older than this, wait for pipeline to catch up (ms) */
-const FRESHNESS_THRESHOLD_MS = 5_000;
+/** A clip ends with the first segment saved this long after the press (ms). */
+const AFTER_PRESS_MS = 2_000;
+
+/**
+ * What is always lost when filming is ended on purpose: the segment that was
+ * being made and the one on its way. A press in it gets the last picture.
+ */
+const LOST_AT_STOP_MS = 6_000;
+
+/** A part that began this long after the press, at most, can still show it: the stream's own delay. */
+const LATE_START_MS = 8_000;
 
 /**
  * The segments a clip pressed at `buttonPressTimestamp` is made of: waits for
@@ -49,7 +64,7 @@ async function selectSegments(
     const newest = timeline[timeline.length - 1];
     // Wait until we have a segment saved AFTER the button press,
     // so the clip includes ~1 segment of "aftermath" (the goal celebration etc.)
-    if (newest.savedAt >= buttonPressTimestamp + 2_000) {
+    if (newest.savedAt >= buttonPressTimestamp + AFTER_PRESS_MS) {
       break;
     }
 
@@ -71,15 +86,7 @@ async function selectSegments(
   // roughly the moment the button was pressed (accounting for pipeline latency).
   // We simply walk backwards from the end of the timeline.
   const cutIndex = timeline.length - 1;
-  let totalDuration = 0;
-  let startIndex = cutIndex;
-  for (let i = cutIndex; i >= 0; i--) {
-    totalDuration += timeline[i].duration;
-    startIndex = i;
-    if (totalDuration >= CLIP_DURATION_SECONDS) break;
-  }
-
-  const clipSegments = timeline.slice(startIndex, cutIndex + 1);
+  const clipSegments = clipEndingAt(timeline, cutIndex);
 
   if (clipSegments.length === 0) {
     throw new Error("No segments found for the requested time range");
@@ -88,7 +95,105 @@ async function selectSegments(
   return clipSegments;
 }
 
-type ClipSegment = ReturnType<SegmentCollector["getSegmentTimeline"]>[number];
+/** A segment with where it is stored. */
+export type ClipSegment = ReturnType<SegmentCollector["getSegmentTimeline"]>[number];
+
+/** The CLIP_DURATION_SECONDS up to and including a segment, fewer where the picture begins. */
+function clipEndingAt<T extends { duration: number }>(segments: T[], end: number): T[] {
+  let total = 0;
+  let start = end;
+  for (let i = end; i >= 0; i--) {
+    total += segments[i].duration;
+    start = i;
+    if (total >= CLIP_DURATION_SECONDS) break;
+  }
+  return segments.slice(start, end + 1);
+}
+
+/** Whether two segments are numbered one after the other by the same ffmpeg run. */
+function numberedInOrder(a: TimelineSegment, b: TimelineSegment): boolean {
+  const split = (name: string) => name.match(/^(.*?)(\d+)(\.\w+)$/);
+  const [x, y] = [split(a.filename), split(b.filename)];
+  return !!x && !!y && x[1] === y[1] && Number(y[2]) === Number(x[2]) + 1;
+}
+
+/** Picture without a break in it, and how long after its last segment a press still belongs to it. */
+interface Stretch {
+  recording: string;
+  segments: ClipSegment[];
+  lostAfterMs: number;
+  /** False while more segments are coming. */
+  closed: boolean;
+}
+
+function stretchesOf(parts: TimelinePart[]): Stretch[] {
+  const stretches: Stretch[] = [];
+  for (const part of parts) {
+    const { segments } = part;
+    if (segments.length === 0) continue;
+    const cuts = holesIn(segments)
+      .map((h) => h.index)
+      // At the live end a segment may only be late, with the ones that show it still on their way
+      .filter((i) => segments.length - i > 3 || !numberedInOrder(segments[i - 1], segments[i]));
+    const stored = segments.map((s) => ({ ...s, key: `${part.recording}/${segmentName(part, s)}` }));
+    [0, ...cuts].forEach((from, i) => {
+      const last = i === cuts.length;
+      const stretch = stored.slice(from, cuts[i]);
+      const savedAt = stretch[stretch.length - 1].savedAt;
+      // Ended on purpose, or the camera was gone long before someone said so
+      const onPurpose = last && part.endedAt !== undefined && part.endedAt - savedAt < LOST_AT_STOP_MS + 4_000;
+      stretches.push({
+        recording: part.recording,
+        segments: stretch,
+        lostAfterMs: onPurpose ? LOST_AT_STOP_MS : 0,
+        closed: !last || part.endedAt !== undefined,
+      });
+    });
+  }
+  return stretches;
+}
+
+/**
+ * The segments that show a press, or null when there is no picture from then:
+ * up to the first one saved AFTER_PRESS_MS after it, never across a gap or a
+ * pause (#267). The same answer whether it is asked for at once or an hour
+ * later, so a press that arrives late gives the clip it would have given.
+ */
+export function segmentsAt(parts: TimelinePart[], pressedAt: number): { recording: string; segments: ClipSegment[] } | null {
+  for (const { recording, segments, lostAfterMs, closed } of stretchesOf(parts)) {
+    const end = segments.findIndex((s) => s.savedAt >= pressedAt + AFTER_PRESS_MS);
+    if (end > 0) return { recording, segments: clipEndingAt(segments, end) };
+    if (end === 0) {
+      const [first] = segments;
+      const began = first.savedAt - first.duration * 1000;
+      return began <= pressedAt + LATE_START_MS ? { recording, segments: [first] } : null;
+    }
+    const last = segments.length - 1;
+    if (closed && segments[last].savedAt + lostAfterMs >= pressedAt) {
+      return { recording, segments: clipEndingAt(segments, last) };
+    }
+  }
+  return null;
+}
+
+/** What a clip keeps about the press it was made from. */
+export interface ClipPress {
+  label?: string;
+  /** The press's own id (#267). */
+  clientId?: string;
+  /** When it was pressed (ms since epoch). */
+  pressedAt?: number;
+}
+
+/**
+ * What a press with an id leaves on its clip. The clip is dated by the press,
+ * so one that arrived an hour late still comes in the right order everywhere.
+ */
+function pressFields({ clientId, pressedAt }: ClipPress): { createdAt: string; clientId?: string; pressedAt?: string } {
+  if (!clientId || pressedAt === undefined) return { createdAt: new Date().toISOString() };
+  const at = new Date(pressedAt).toISOString();
+  return { createdAt: at, clientId, pressedAt: at };
+}
 
 export async function createClip(
   collector: SegmentCollector,
@@ -97,8 +202,18 @@ export async function createClip(
   logger: FastifyBaseLogger,
   label?: string,
 ): Promise<HighlightClip> {
-  const streamId = collector.getStreamId();
   const clipSegments = await selectSegments(collector, buttonPressTimestamp, logger);
+  return buildClip(collector.getStreamId(), clipSegments, minio, logger, { label });
+}
+
+/** Make a highlight of these segments of a recording. The caller puts it in the index. */
+export async function buildClip(
+  streamId: string,
+  clipSegments: ClipSegment[],
+  minio: MinioClient,
+  logger: FastifyBaseLogger,
+  press: ClipPress = {},
+): Promise<HighlightClip> {
 
   // Build mini HLS VOD manifest with absolute URLs
   // 16 hex characters, not 8: for a shared clip the id *is* the capability,
@@ -170,8 +285,8 @@ export async function createClip(
     mp4Url,
     thumbnailUrl,
     durationSeconds: Math.round(actualDuration * 10) / 10,
-    createdAt: new Date().toISOString(),
-    label,
+    ...pressFields(press),
+    label: press.label,
     // The recording names its segments like the clip manifest does, so the
     // replay can find the exact moment the clip starts.
     startSegment: clipSegments[0].key.split("/").pop(),
@@ -193,6 +308,17 @@ export async function createGuestClip(
   label?: string,
 ): Promise<GuestClip> {
   const clipSegments = await selectSegments(collector, buttonPressTimestamp, logger);
+  return buildGuestClip(clipSegments, minio, logger, spaceId, { label });
+}
+
+/** Make the opponent's highlight of these segments. The caller adds it to the space. */
+export async function buildGuestClip(
+  clipSegments: ClipSegment[],
+  minio: MinioClient,
+  logger: FastifyBaseLogger,
+  spaceId: string,
+  press: ClipPress = {},
+): Promise<GuestClip> {
   const clipId = crypto.randomBytes(8).toString("hex");
   const actualDuration = clipSegments.reduce((sum, s) => sum + s.duration, 0);
 
@@ -224,11 +350,11 @@ export async function createGuestClip(
     mp4Url: `/api/guest/clips/${clipId}/media/${clipId}.mp4`,
     thumbnailUrl,
     durationSeconds: Math.round(actualDuration * 10) / 10,
-    createdAt: new Date().toISOString(),
-    label,
+    ...pressFields(press),
+    label: press.label,
   };
 }
 
-function sleep(ms: number): Promise<void> {
+export function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }

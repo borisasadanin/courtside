@@ -51,12 +51,25 @@ function apiUrlOf(request: { headers: Record<string, unknown>; protocol: string 
   return `${proto}://${host}`;
 }
 
+/**
+ * Whether the camera may make copies outside the app (#283), as the admin sent
+ * it. Undefined when left out, null when it is neither true nor false.
+ */
+function allowCopiesOf(body: { allowCopies?: unknown } | null | undefined): boolean | undefined | null {
+  const value = body?.allowCopies;
+  return value === undefined || typeof value === "boolean" ? value : null;
+}
+
+const INVALID_ALLOW_COPIES = { error: "invalid_allow_copies", message: "Ange om kameran får spara kopior utanför appen." };
+
 export default async function deviceRoutes(app: FastifyInstance): Promise<void> {
   // POST /api/devices/pairing-code — admin asks for a code to show on screen
-  app.post("/api/devices/pairing-code", async (request, reply) => {
+  app.post<{ Body: { allowCopies?: unknown } | undefined }>("/api/devices/pairing-code", async (request, reply) => {
     if (!requireAdminAuth(request, reply)) return;
 
-    const { code, expiresAt } = devices.createPairingCode();
+    const allowCopies = allowCopiesOf(request.body);
+    if (allowCopies === null) return reply.code(400).send(INVALID_ALLOW_COPIES);
+    const { code, expiresAt } = devices.createPairingCode(allowCopies);
 
     // The camera needs to know which installation to talk to, and only the
     // request knows how this backend is actually reached.
@@ -96,6 +109,7 @@ export default async function deviceRoutes(app: FastifyInstance): Promise<void> 
       return reply.code(201).send({
         deviceId: result.device.id,
         name: result.device.name,
+        allowCopies: result.device.allowCopies,
         // Shown once. The backend keeps only a hash.
         token: result.token,
         club: clubManifest.name,
@@ -104,7 +118,7 @@ export default async function deviceRoutes(app: FastifyInstance): Promise<void> 
   );
 
   // POST /api/devices/invites — admin invites someone to pair their own camera
-  app.post<{ Body: { name?: unknown } }>("/api/devices/invites", async (request, reply) => {
+  app.post<{ Body: { name?: unknown; allowCopies?: unknown } }>("/api/devices/invites", async (request, reply) => {
     if (!requireAdminAuth(request, reply)) return;
 
     const name = normaliseDeviceName(request.body?.name);
@@ -112,7 +126,10 @@ export default async function deviceRoutes(app: FastifyInstance): Promise<void> 
       return reply.code(400).send({ error: "missing_name", message: "Skriv vems kamera det är." });
     }
 
-    const { invite, code } = await devices.createInvite(name);
+    const allowCopies = allowCopiesOf(request.body);
+    if (allowCopies === null) return reply.code(400).send(INVALID_ALLOW_COPIES);
+
+    const { invite, code } = await devices.createInvite(name, allowCopies);
     const apiUrl = apiUrlOf(request);
 
     return reply.code(201).send({
@@ -149,17 +166,20 @@ export default async function deviceRoutes(app: FastifyInstance): Promise<void> 
     return reply.code(204).send();
   });
 
-  // PATCH /api/devices/:id — rename a camera
-  app.patch<{ Params: { id: string }; Body: { name?: unknown } }>(
+  // PATCH /api/devices/:id — rename a camera, or change whether it may make copies
+  app.patch<{ Params: { id: string }; Body: { name?: unknown; allowCopies?: unknown } }>(
     "/api/devices/:id",
     async (request, reply) => {
       if (!requireAdminAuth(request, reply)) return;
 
+      const allowCopies = allowCopiesOf(request.body);
+      if (allowCopies === null) return reply.code(400).send(INVALID_ALLOW_COPIES);
       const name = normaliseDeviceName(request.body?.name);
-      if (!name) {
+      // A name may be left out when there is something else to change, but not be empty
+      if (!name && (allowCopies === undefined || request.body?.name !== undefined)) {
         return reply.code(400).send({ error: "missing_name", message: "Kameran behöver ett namn." });
       }
-      const device = await devices.rename(request.params.id, name);
+      const device = await devices.change(request.params.id, { ...(name && { name }), allowCopies });
       if (!device) return reply.code(404).send({ error: "device_not_found" });
       return reply.send(device);
     }
@@ -169,6 +189,18 @@ export default async function deviceRoutes(app: FastifyInstance): Promise<void> 
   app.get("/api/devices", async (request, reply) => {
     if (!requireAdminAuth(request, reply)) return;
     return reply.send(await devices.list());
+  });
+
+  // GET /api/devices/self — what a camera is to the club: its name, and whether it may make copies
+  app.get("/api/devices/self", async (request, reply) => {
+    const header = request.headers["x-device-token"];
+    const device = typeof header === "string" && header ? await devices.verify(header) : null;
+    if (!device) {
+      return reply.code(401).send({ error: "not_paired", message: "Kameran är inte parad med den här installationen." });
+    }
+    return reply
+      .header("Cache-Control", "no-store")
+      .send({ id: device.id, name: device.name, allowCopies: device.allowCopies === true });
   });
 
   // DELETE /api/devices/self — a camera disconnecting itself from the club

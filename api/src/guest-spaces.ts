@@ -37,6 +37,10 @@ export interface GuestClip {
   durationSeconds: number;
   createdAt: string;
   label?: string;
+  /** The recording it was cut from, and the star press it was made by (#267). Missing on older clips. */
+  streamId?: string;
+  clientId?: string;
+  pressedAt?: string;
 }
 
 export interface GuestSpace {
@@ -70,6 +74,8 @@ export interface GuestMatchInfo {
   awayTeam: string;
   venue?: string;
   matchDate: string;
+  /** When its stream stopped, for a clip that arrives after that (#267). */
+  endedAt?: string;
 }
 
 export type GuestStorage = {
@@ -162,6 +168,15 @@ export class GuestSpaces {
     return undefined;
   }
 
+  /** The clip a star press has become, by the press's own id (#267). */
+  async findPress(clientId: string): Promise<{ space: GuestSpace; clip: GuestClip } | undefined> {
+    for (const space of await this.list()) {
+      const clip = space.clips.find((c) => c.clientId === clientId);
+      if (clip) return { space, clip };
+    }
+    return undefined;
+  }
+
   /**
    * Add a clip to the match's space, creating the space (and its code) if this
    * is the match's first opponent clip.  `spaceId` comes from spaceIdFor(), so
@@ -181,14 +196,17 @@ export class GuestSpaces {
           awayTeam: match.awayTeam,
           venue: match.venue,
           matchDate: match.matchDate,
+          endedAt: match.endedAt,
           createdAt: new Date().toISOString(),
           clips: [],
         };
         spaces.push(space);
       } else if (!space.streamIds.includes(match.streamId)) {
         space.streamIds.push(match.streamId);
-        // A restarted match is on again until its new stream stops.
-        space.endedAt = undefined;
+        // A restarted match is on again until its new stream stops. A clip
+        // that comes after that does not start it again.
+        if (!match.endedAt) space.endedAt = undefined;
+        else if (space.endedAt && space.endedAt < match.endedAt) space.endedAt = match.endedAt;
       }
       space.clips.push(clip);
       await this.write(spaces);

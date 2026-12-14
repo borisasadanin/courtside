@@ -161,10 +161,11 @@ describe("pause types on the recording", () => {
     await resume();
     await pause(); // an older camera sends no type: a period break
 
+    // With when each was pressed, and when play went on (#263)
     const expected = [
-      { n: 1, type: "period" },
-      { n: 2, type: "timeout" },
-      { n: 3, type: "period" },
+      { n: 1, type: "period", at: expect.any(String), resumedAt: expect.any(String) },
+      { n: 2, type: "timeout", at: expect.any(String), resumedAt: expect.any(String) },
+      { n: 3, type: "period", at: expect.any(String) },
     ];
     expect(streamMeta.get(streamId)?.pauses).toEqual(expected);
     await vi.waitFor(() => expect(vod[0].pauses).toEqual(expected));
@@ -176,9 +177,9 @@ describe("pause types on the recording", () => {
     vod[0].stoppedAt = new Date().toISOString();
 
     const one = (await app.inject({ method: "GET", url: `/api/vod/${streamId}` })).json();
-    expect(one.pauses).toEqual([{ n: 1, type: "timeout" }]);
+    expect(one.pauses).toEqual([{ n: 1, type: "timeout", at: expect.any(String) }]);
     const list = (await app.inject({ method: "GET", url: "/api/vod" })).json();
-    expect(list[0].pauses).toEqual([{ n: 1, type: "timeout" }]);
+    expect(list[0].pauses).toEqual([{ n: 1, type: "timeout", at: expect.any(String) }]);
   });
 
   it("does not record a pause that was refused", async () => {
@@ -186,6 +187,6 @@ describe("pause types on the recording", () => {
     await pause("timeout");
     await pause("period"); // already paused
 
-    expect(streamMeta.get(streamId)?.pauses).toEqual([{ n: 1, type: "timeout" }]);
+    expect(streamMeta.get(streamId)?.pauses).toEqual([{ n: 1, type: "timeout", at: expect.any(String) }]);
   });
 });

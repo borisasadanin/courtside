@@ -20,6 +20,7 @@ import { deactivateAdmin } from "./admin.js";
 import { resize } from "./branding.js";
 import { club } from "./club.js";
 import { setTeams, getTeams, teamBadge } from "./teams.js";
+import { NOT_LIVE_TEXT, comesLater } from "./not-live.js";
 import { setMatches, localToday, formatMatchWhen } from "./matches.js";
 import { guestSpaceForMatch, openGuestSpace } from "./guest-admin.js";
 
@@ -149,6 +150,7 @@ function matchRow(match) {
   const meta = [formatMatchWhen(match)];
   if (match.venue) meta.push(match.venue);
   if (match.status === "live") meta.push("sänds nu");
+  if (comesLater(match)) meta.push("sänds inte live");
   const n = match.recordingIds.length;
   if (n && match.status !== "live") meta.push(n === 1 ? "1 inspelning" : `${n} inspelningar`);
   if (match.result) meta.push(`${match.result.home}–${match.result.away}`);
@@ -440,6 +442,10 @@ function matchForm(match, done) {
     <label class="branding-field">Plats
       <input type="text" name="venue" maxlength="80" autocomplete="off" value="${escapeHtml(match ? match.venue ?? "" : club.venue)}">
     </label>
+    <label class="copies-choice">
+      <input type="checkbox" name="notLive"${match?.notLive ? " checked" : ""}>
+      <span>Sänds inte live<small>Tittarna ser: ”${NOT_LIVE_TEXT}”</small></span>
+    </label>
     ${match && !canRemove ? `<p class="privacy-admin-intro">Matchen har inspelningar och kan inte tas bort här. Inspelningarna tas bort under Inspelningar. Det du ändrar här ändras också på inspelningarna.</p>` : ""}
     <div class="branding-save-row">
       <button class="admin-pair-btn" type="submit">${match ? "Spara" : "Lägg till"}</button>
@@ -452,6 +458,7 @@ function matchForm(match, done) {
   const date = form.querySelector('input[name="date"]');
   const time = form.querySelector('input[name="time"]');
   const venue = form.querySelector('input[name="venue"]');
+  const notLive = form.querySelector('input[name="notLive"]');
   const save = form.querySelector('[type="submit"]');
   const status = form.querySelector(".branding-status");
   const say = (text, isError = false) => {
@@ -470,7 +477,7 @@ function matchForm(match, done) {
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     if (save.disabled) return;
-    const body = { ...own.body(), ...opponent.body(), date: date.value, time: time.value, venue: venue.value };
+    const body = { ...own.body(), ...opponent.body(), date: date.value, time: time.value, venue: venue.value, notLive: notLive.checked };
     save.disabled = true;
     say("Sparar…");
     let saved;
