@@ -185,6 +185,17 @@ around the highlights are up, so make those clips now. `all`: everything is up. 
 above with `202`, or `409` with `missing` filled in when something is not there
 or has the wrong size. Safe to repeat.
 
+Refusals the camera must tell apart: `409 not_final` (`complete` before the final manifest:
+send it and try again), `409 not_waiting` (addresses asked for when nothing is to be
+uploaded: read the status), `403 not_yours` (another pairing's recording: keep the files,
+do not try again by itself) and `429 too_many` (100 unfinished recordings: later). A
+recording is only ever answered `deleted` when a deletion was noted. A stream the platform
+merely does not know is no reason for a phone to throw away what may be the only copy.
+
+`complete {scope: "clips"}` for a `local` recording answers `202`, but its highlights are
+made with the replay. `POST /clip` with a `clientId` answers `429 too_fast` for a press less
+than 5 s from another: it is refused for good.
+
 ### Making it into a replay (#289–#292, #298)
 
 Pieces live under `uploads/<recordingId>/`. One recording is processed at a time,
