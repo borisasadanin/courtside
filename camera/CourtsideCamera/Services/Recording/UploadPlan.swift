@@ -97,6 +97,14 @@ extension StoredRecording {
         return upload?.completed != true || status?.state == .failed
     }
 
+    /// Whether a copy may be saved outside the app: what the club says today, or
+    /// said at the time for a phone that has moved on to another. Never of a
+    /// match the club has deleted, perhaps because somebody in it asked for that.
+    func mayBeCopied(apiUrl: String?, clubAllows: Bool) -> Bool {
+        guard isFinished, hasFiles, status?.state != .deleted else { return false }
+        return self.apiUrl == apiUrl ? clubAllows : allowsCopies == true
+    }
+
     mutating func note(_ change: (inout UploadProgress) -> Void) {
         var progress = upload ?? UploadProgress()
         change(&progress)

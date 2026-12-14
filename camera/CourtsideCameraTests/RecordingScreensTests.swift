@@ -5,6 +5,63 @@ import XCTest
 final class RecordingScreensTests: XCTestCase {
     // MARK: - Space (#277)
 
+    /// Filmed without a network after a fresh start, where the platform's version
+    /// is not known: the result is asked for all the same (#262).
+    func testTheResultIsAskedForWithoutANetwork() {
+        let club = Club.shared
+        let before = (club.platformVersion, club.platformFeatures)
+        defer { (club.platformVersion, club.platformFeatures) = before }
+        club.platformVersion = nil
+        club.platformFeatures = []
+        XCTAssertFalse(club.supportsMatchResult)
+        club.platformFeatures = ["recordings"]
+        XCTAssertTrue(club.supportsMatchResult)
+    }
+
+    /// Nothing reconnects in a pause, and the screen must not say that it does.
+    func testAPauseTakesAwayTheReconnectingNote() async {
+        let service = StreamService()
+        service.error = "Återansluter om 8s..."
+        await service.pauseStream(type: .period)
+        XCTAssertNil(service.error)
+        XCTAssertTrue(service.isPaused)
+    }
+
+    func testWhatIsSaidWhenItIsDone() throws {
+        let store = RecordingStore(root: temporaryFolder())
+        var recording = try XCTUnwrap(store[try TestRecording.make(in: store, apiUrl: "a")])
+        recording.status = status(.done)
+        let around = RecordingWords.Surroundings(apiUrl: "a")
+        recording.manifest.mode = .live
+        XCTAssertTrue(RecordingWords.of(recording, around).text.hasPrefix("Klar. Reprisen är bytt"))
+        recording.manifest.mode = .local
+        XCTAssertFalse(RecordingWords.of(recording, around).text.contains("Reprisen"))
+        recording.status = status(.deleted)
+        XCTAssertEqual(RecordingWords.of(recording, around).text, "Klubben har raderat matchen. Radera filen här också.")
+    }
+
+    /// A copy of a match the club has deleted is never offered, and of another
+    /// club's only if that club allowed it when it was filmed (#283).
+    func testWhoMaySaveACopy() throws {
+        let store = RecordingStore(root: temporaryFolder())
+        let id = try TestRecording.make(in: store, apiUrl: "https://klubben.example")
+        var recording = try XCTUnwrap(store[id])
+        func may(_ paired: String?, _ allows: Bool) -> Bool { recording.mayBeCopied(apiUrl: paired, clubAllows: allows) }
+        XCTAssertTrue(may("https://klubben.example", true))
+        XCTAssertFalse(may("https://klubben.example", false))
+        XCTAssertFalse(may("https://annan.example", true), "not known what the club said")
+        XCTAssertFalse(may(nil, true))
+        recording.allowsCopies = false
+        XCTAssertFalse(may("https://annan.example", true))
+        recording.allowsCopies = true
+        XCTAssertTrue(may("https://annan.example", false))
+        XCTAssertTrue(may(nil, false))
+        XCTAssertFalse(may("https://klubben.example", false), "the club has changed its mind")
+        recording.status = status(.deleted)
+        XCTAssertFalse(may("https://klubben.example", true))
+        XCTAssertFalse(may("https://annan.example", true))
+    }
+
     func testSpaceInWords() {
         XCTAssertEqual(RecordingSpace.describe(free: 12_400_000_000, .high), "Ledigt 12 GB – räcker till cirka 2 matcher i Hög")
         XCTAssertEqual(RecordingSpace.describe(free: 6_200_000_000, .high), "Ledigt 6,2 GB – räcker till cirka 1 match i Hög")

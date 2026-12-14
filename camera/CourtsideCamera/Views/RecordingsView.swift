@@ -11,6 +11,8 @@ struct RecordingsView: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var deleting: StoredRecording?
+    /// The club has deleted the match, and the file here should go too.
+    @State private var deletingToo: StoredRecording?
     @State private var copying: StoredRecording?
     @State private var message: String?
 
@@ -46,6 +48,15 @@ struct RecordingsView: View {
             DeleteRecordingView(recording: recording, canUpload: words(recording).canUpload) { uploadNow(recording) }
         }
         .sheet(item: $copying) { SaveCopyView(recording: $0) }
+        .alert(
+            "Radera filen?", isPresented: Binding(get: { deletingToo != nil }, set: { if !$0 { deletingToo = nil } }),
+            presenting: deletingToo
+        ) { recording in
+            Button("Radera", role: .destructive) { Task { try? await uploader.delete(recording.id) } }
+            Button("Avbryt", role: .cancel) {}
+        } message: { _ in
+            Text("Klubben har raderat matchen, så filen ska bort från telefonen också. Den går inte att få tillbaka.")
+        }
         .alert("Väntar på wifi", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -93,7 +104,7 @@ struct RecordingsView: View {
                         .buttonStyle(.borderedProminent)
                         .foregroundColor(club.onAccent)
                 }
-                if club.allowsCopies, recording.isFinished, recording.hasFiles {
+                if recording.mayBeCopied(apiUrl: Pairing.shared.credentials?.apiUrl, clubAllows: club.allowsCopies) {
                     Button("Spara en kopia") { copying = recording }
                         .buttonStyle(.bordered)
                 }
@@ -147,6 +158,8 @@ struct RecordingsView: View {
         // Nothing is lost: the platform has it, or the files are already gone.
         if recording.isSafeToDelete || !recording.hasFiles {
             Task { try? await uploader.delete(recording.id) }
+        } else if recording.status?.state == .deleted {
+            deletingToo = recording
         } else {
             deleting = recording
         }

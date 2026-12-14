@@ -26,11 +26,13 @@ struct RecordingWords: Equatable {
     static func of(_ recording: StoredRecording, _ around: Surroundings) -> RecordingWords {
         switch recording.status?.state {
         case .done:
-            return .init(text: "Klar. Reprisen är bytt och filen är borta från telefonen.", tone: .good)
+            // Nothing was replaced when nothing had been broadcast.
+            let what = recording.manifest.mode == .local ? "Matchen ligger på hemsidan" : "Reprisen är bytt"
+            return .init(text: "Klar. \(what) och filen är borta från telefonen.", tone: .good)
         case .notNeeded:
             return .init(text: "Klar. Sändningen var hel, så filen behövdes inte och är borta från telefonen.", tone: .good)
         case .deleted:
-            return .init(text: "Klubben har tagit bort matchen. Filen ligger kvar här tills du raderar den.", tone: .warning)
+            return .init(text: "Klubben har raderat matchen. Radera filen här också.", tone: .warning)
         default:
             break
         }
@@ -80,9 +82,6 @@ struct RecordingWords: Equatable {
 
     /// What is lost if it is deleted now.
     static func loss(_ recording: StoredRecording) -> String {
-        if recording.status?.state == .deleted {
-            return "Klubben har tagit bort matchen. Filen finns bara på den här telefonen."
-        }
         if recording.upload?.completed == true, recording.status?.state != .failed {
             return "Reprisen är inte klar än. Raderar du filen nu går det inte att ladda upp den igen om något går fel."
         }
