@@ -59,6 +59,12 @@ export async function deleteMatch(minio: MinioClient, streamId: string): Promise
 export async function deleteFilm(minio: MinioClient, recordingIds: string[]): Promise<Erased> {
   await deletedMarks.mark("stream", recordingIds);
   const gone = new Set(recordingIds);
+  // Nothing more of it is put up, so viewers must not be told to wait for it (#300).
+  for (const { id, matchId, cameraId } of await minio.readVodIndex()) {
+    if (!gone.has(id) || !matchId) continue;
+    const by = cameraId && !cameraId.startsWith("app:") ? `device:${cameraId}` : undefined;
+    await matches.recordingOnlyOver(matchId, by).catch((err) => console.warn("Could not take back that a deleted match comes later:", err));
+  }
   await pendingClips.remove((c) => gone.has(c.streamId));
   // Before the recordings, so that nothing more is made from it while they go
   await recordings.matchDeleted(recordingIds);

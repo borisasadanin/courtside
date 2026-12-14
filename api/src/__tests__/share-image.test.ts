@@ -173,6 +173,17 @@ describe("GET /match/:id", () => {
     expect((await app.inject({ url: `/match/${match.id}`, headers: crawler })).body).toContain("Se reprisen.");
   });
 
+  it("says that a replay is not the whole match while the rest is on its way", async () => {
+    const own = await teams.create({ name: "P12", own: true });
+    const opponent = await teams.create({ name: "Hornets" });
+    const match = await matches.create({ date: "2026-11-08", ownTeamId: own.id, opponentId: opponent.id });
+    storage.vods.push(recording("rec1", match.id, { createdAt: new Date(Date.now() - 60_000).toISOString() }));
+    await matches.setRecordingOnly(match.id, true, "api-key");
+    const { body } = await app.inject({ url: `/match/${match.id}`, headers: crawler });
+    expect(body).toContain("Sändningen är avslutad. Hela matchen läggs upp efteråt.");
+    expect(body).not.toContain("Se reprisen.");
+  });
+
   it("leaves the time out once the match is played", async () => {
     const own = await teams.create({ name: "P12", own: true });
     const opponent = await teams.create({ name: "Hornets" });

@@ -12,11 +12,11 @@ import { fetchAllClips, playClip } from "./highlights.js";
 import { copyClipLink, copyMatchLink, setClipHash } from "./deeplink.js";
 import { showImage } from "./images.js";
 import { loadMatches, findMatch, getMatches } from "./matches.js";
-import { awaitingReplay } from "./not-live.js";
+import { awaitingReplay, restComesLater } from "./not-live.js";
 import { loadTeams, teamBadge } from "./teams.js";
 import { loadCardSponsors, sponsorMark } from "./sponsor-logos.js";
 import { recordingIdsOf, filmsByRecording, clipTime, byClipTime } from "./replay-film.js";
-import { matchTeams, matchHead, spokenTeams, playedOn, notLiveLine, teamFilter, focusedTeamFilter, focusTeamFilter, TEAM_FILTER_EVENT } from "./match-card.js";
+import { matchTeams, matchHead, spokenTeams, playedOn, notLiveLine, restLaterLine, teamFilter, focusedTeamFilter, focusTeamFilter, TEAM_FILTER_EVENT } from "./match-card.js";
 
 // ============================
 // Fetch
@@ -350,6 +350,7 @@ function createMatchGroup(group) {
   }
 
   if (group.awaited) heading.appendChild(notLiveLine());
+  else if (restComesLater(group.match)) heading.appendChild(restLaterLine());
 
   if (group.matchId && teams) header.appendChild(createMatchShare(group, teams));
 

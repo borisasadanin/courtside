@@ -9,6 +9,8 @@ import { formatTime, mediaUrl } from "./utils.js";
 import { authHeaders } from "./auth.js";
 import { stopListPolling } from "./streams.js";
 import { stopVodPolling } from "./vod.js";
+import { loadMatches, findMatch } from "./matches.js";
+import { REST_LATER_TEXT, restComesLater } from "./not-live.js";
 import { fetchClipsForStream } from "./highlights.js";
 import { unlockResumeSignal, playResumeSignal } from "./resume-signal.js";
 import { getViewerId } from "./viewer-id.js";
@@ -1498,6 +1500,10 @@ async function endStream(stream) {
     if (state.currentStreamId !== id) return;
   }
   showOverlay("S\u00e4ndningen har avslutats", false);
+  // The camera may go on filming, and said so just now (#300). Nobody waits for the answer.
+  loadMatches({ force: true }).then(() => {
+    if (state.currentStreamId === id && ending && restComesLater(findMatch(stream?.matchId))) showOverlay(REST_LATER_TEXT, false);
+  });
   setTimeout(() => {
     if (state.currentStreamId === id) closePlayer();
   }, 2500);

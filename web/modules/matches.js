@@ -5,7 +5,8 @@
 //   { id, date: "YYYY-MM-DD", time?: "HH:MM", venue?, ownTeam, opponent,
 //     status: "planned" | "live" | "ended", recordingIds: [...],
 //     result?: { home, away }, source: "admin" | "camera",
-//     notLive?: true — put up afterwards instead of sent live (not-live.js) }
+//     notLive?: true — put up afterwards instead of sent live (not-live.js),
+//     restLater?: true — no longer sent live, the whole match comes afterwards }
 //
 // ownTeam is always the club's side (homeTeam on the recordings). Both teams
 // have the registry's shape (id, name, shortName, color, own, logoUrl?), so

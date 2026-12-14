@@ -67,3 +67,63 @@ describe("a match that is not broadcast", () => {
     expect((await recordingOnly({ on: true, matchId: "unknown" })).status).toBe(404);
   });
 });
+
+describe("\"Sluta sända, fortsätt spela in\" (#300)", () => {
+  const broadcast = async (matchId: string, deviceId = "phone-1") => {
+    const { id } = (await p.open({ name: "Kamera", deviceId, matchId })).body;
+    await p.film(id, 20);
+    await p.end(id);
+    return id as string;
+  };
+
+  it("tells viewers of the ended match that the rest comes, for at most 14 days", async () => {
+    const id = await p.match();
+    await broadcast(id);
+    expect(await match(id)).not.toHaveProperty("restLater");
+    p.wait(5);
+    await recordingOnly({ on: true, matchId: id });
+    expect(await match(id)).toMatchObject({ status: "ended", restLater: true });
+    expect(await match(id)).not.toHaveProperty("notLive");
+    // The admin corrects the venue: the form also says that it is not a match put up afterwards
+    await p.call("PUT", `/api/admin/matches/${id}`, { venue: "Sporthallen", notLive: false });
+    expect((await match(id)).restLater).toBe(true);
+    p.wait(14 * 24 * 3600 - 60);
+    expect((await match(id)).restLater).toBe(true);
+    p.wait(120);
+    expect(await match(id)).not.toHaveProperty("restLater");
+  });
+
+  it("is over when it is broadcast again, taken back, or the film is deleted", async () => {
+    const id = await p.match();
+    await broadcast(id);
+    p.wait(5);
+    await recordingOnly({ on: true, matchId: id });
+    p.wait(60);
+    const again = await broadcast(id, "phone-2");
+    expect(await match(id)).toMatchObject({ status: "ended" });
+    expect(await match(id)).not.toHaveProperty("restLater");
+    p.wait(5);
+    await recordingOnly({ on: true, matchId: id });
+    expect((await match(id)).restLater).toBe(true);
+    await recordingOnly({ on: false, matchId: id });
+    expect(await match(id)).not.toHaveProperty("restLater");
+    await recordingOnly({ on: true, matchId: id });
+    for (const film of (await match(id)).recordingIds) await p.call("DELETE", `/api/vod/${film}`);
+    expect(again).toBeTruthy();
+    expect(await match(id)).toMatchObject({ status: "planned" });
+    expect(await match(id)).not.toHaveProperty("notLive");
+  });
+
+  it("is over when the replay is made from the phone's recording", async () => {
+    const id = await p.match();
+    const stream = await broadcast(id);
+    // One made before says nothing of what is filmed now
+    await p.storage.updateVodEntry(stream, { localRecording: { id: "x", at: p.iso() } });
+    p.wait(5);
+    await recordingOnly({ on: true, matchId: id });
+    expect((await match(id)).restLater).toBe(true);
+    p.wait(600);
+    await p.storage.updateVodEntry(stream, { localRecording: { id: "x", at: p.iso() } });
+    expect(await match(id)).not.toHaveProperty("restLater");
+  });
+});

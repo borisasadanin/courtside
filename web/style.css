@@ -651,6 +651,11 @@ main {
   cursor: default;
 }
 
+/* The rest of the match is put up afterwards: said at full strength, so it can be read (#300) */
+.stream-card.stopped.rest-later { opacity: 1; }
+.stream-card.stopped.rest-later .stream-card-poster,
+.stream-card.stopped.rest-later .mc-head { opacity: 0.55; }
+
 .stream-card.stopped:hover {
   background: var(--surface);
   border-color: var(--line);

@@ -57,7 +57,7 @@ export default async function broadcastRoutes(app: FastifyInstance): Promise<voi
   // PUT /api/broadcast/recording-only — the camera films a match without
   // broadcasting it (#300): { on, matchId } or { on, team, opponent } for the
   // match of today between them, made if there is none. Viewers are told it
-  // comes afterwards.
+  // comes afterwards; sent when a broadcast has ended, that the rest does.
   app.put<{ Body: { on?: unknown; matchId?: unknown; team?: unknown; opponent?: unknown } | undefined }>(
     "/api/broadcast/recording-only",
     async (request, reply) => {
@@ -78,11 +78,12 @@ export default async function broadcastRoutes(app: FastifyInstance): Promise<voi
           ? (await matches.forRecording(clubDate(), ...names, { own: !!own, opponent: !!other })).id
           : await matches.findByTeams(clubDate(), ...names);
       }
-      const match = id ? await matches.setNotLive(id, on) : null;
+      const by = await broadcasterOf(request);
+      const match = id ? await matches.setRecordingOnly(id, on, by) : null;
       if (!match) return reply.code(404).send({ error: "match_not_found", message: "Matchen finns inte i schemat längre." });
 
       // What the camera may have announced as coming live is not
-      if (on) streamStartedBy(await broadcasterOf(request));
+      if (on) streamStartedBy(by);
       return reply.send({ matchId: match.id });
     },
   );

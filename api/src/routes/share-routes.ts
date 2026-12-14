@@ -29,6 +29,9 @@ const INVITE: Record<Match["status"], string> = {
 /** The same for a match that is put up afterwards (#300). */
 const INVITE_NOT_LIVE = "Matchen sänds inte live. Den läggs upp efter matchen.";
 
+/** And for one that was broadcast only in part: the replay there is, is not the whole match. */
+const INVITE_REST_LATER = "Sändningen är avslutad. Hela matchen läggs upp efteråt.";
+
 function escapeHtml(text: string): string {
   return text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 }
@@ -49,7 +52,7 @@ export function withMatchMeta(html: string, match: Match, origin: string, versio
   const title = shareTitle(match);
   const when = shareWhen(match);
   const where = match.venue ? ` · ${match.venue}` : "";
-  const description = `${when[0].toUpperCase()}${when.slice(1)}${where} · ${clubManifest.name}. ${match.notLive ? INVITE_NOT_LIVE : INVITE[match.status]}`;
+  const description = `${when[0].toUpperCase()}${when.slice(1)}${where} · ${clubManifest.name}. ${match.notLive ? INVITE_NOT_LIVE : match.restLater ? INVITE_REST_LATER : INVITE[match.status]}`;
   const image = `${origin}/api/matches/${encodeURIComponent(match.id)}/share.png?v=${version}`;
   const url = `${origin}/match/${encodeURIComponent(match.id)}`;
 

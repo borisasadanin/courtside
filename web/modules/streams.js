@@ -14,8 +14,8 @@ import { showImage } from "./images.js";
 import { club } from "./club.js";
 import { loadMatches, findMatch, upcomingMatches, describeMatch, downloadIcs } from "./matches.js";
 import { loadTeams } from "./teams.js";
-import { comesLater } from "./not-live.js";
-import { matchTeams, matchHead, matchName, spokenTeams, upcomingHead, notLiveLine, teamFilter, focusedTeamFilter, focusTeamFilter, TEAM_FILTER_EVENT } from "./match-card.js";
+import { comesLater, restComesLater } from "./not-live.js";
+import { matchTeams, matchHead, matchName, spokenTeams, upcomingHead, notLiveLine, restLaterLine, teamFilter, focusedTeamFilter, focusTeamFilter, TEAM_FILTER_EVENT } from "./match-card.js";
 
 // ============================
 // Fetch & render
@@ -361,6 +361,10 @@ function streamCard(s, { withCamera }) {
       head.append(camera);
     }
     card.querySelector(".stream-card-body").prepend(head);
+  }
+  if (isStopped && restComesLater(findMatch(s.matchId))) {
+    card.classList.add("rest-later");
+    card.querySelector(".stream-card-body").append(restLaterLine({ inline: true }));
   }
   return card;
 }

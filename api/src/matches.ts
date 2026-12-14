@@ -44,6 +44,11 @@ export interface MatchRecord {
   mvp?: MatchMvp;
   /** Nothing is broadcast: the match is filmed and put up afterwards (#300). */
   notLive?: boolean;
+  /**
+   * A camera goes on filming without broadcasting, since `at` (#300). `by` is
+   * who said so, as auth.ts names cameras: its film is the one that will grow.
+   */
+  recordingOnly?: { at: string; by: string };
   createdAt: string;
   updatedAt: string;
 }
@@ -76,13 +81,15 @@ export interface Match {
   mvp?: MatchMvp;
   /** "Matchen sänds inte live. Den läggs upp efter matchen." Gone once it has a recording or is live (#300). */
   notLive?: true;
+  /** "Sändningen är avslutad. Hela matchen läggs upp efteråt." Gone once it has been, or after 14 days (#300). */
+  restLater?: true;
   source: MatchRecord["source"];
   createdAt: string;
   updatedAt: string;
 }
 
 /** A match without what its recordings tell: enough to start a stream for it. */
-export type MatchSummary = Omit<Match, "status" | "recordingIds" | "result" | "mvp">;
+export type MatchSummary = Omit<Match, "status" | "recordingIds" | "result" | "mvp" | "restLater">;
 
 export interface MatchInput {
   date?: unknown;
@@ -107,6 +114,7 @@ export interface LiveStream {
   stoppedAt?: string;
   /** The first recording of the film it continues. */
   continues?: string;
+  cameraId?: string;
 }
 
 interface MatchStorage {
@@ -130,6 +138,8 @@ export class MatchError extends Error {
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 const MAX_VENUE = 80;
+/** How long viewers are told that the rest of a match is on its way. As long as the website waits for a whole one. */
+const REST_LATER_MS = 14 * 24 * 60 * 60 * 1000;
 /** A jersey number: 0–99 without a leading zero, or 00. Digits only, never a name. */
 const JERSEY = /^(?:00|0|[1-9]\d?)$/;
 
@@ -270,6 +280,9 @@ export class MatchSchedule {
     );
     const ownTeam = await this.teamFromInput(input.ownTeamId, input.ownTeamName, true);
     const opponent = await this.teamFromInput(input.opponentId, input.opponentName, false);
+    // The form always says whether the match is sent live. For one that has
+    // been, that says nothing about what a camera goes on filming.
+    const filmed = this.allRecordingsOf(id, await this.storage.readVodIndex()).length > 0;
 
     const record = await this.exclusive(async (records) => {
       const current = records.find((m) => m.id === id);
@@ -290,7 +303,10 @@ export class MatchSchedule {
         else delete next.venue;
       }
       if (notLive) next.notLive = true;
-      else if (notLive === false) delete next.notLive;
+      else if (notLive === false) {
+        delete next.notLive;
+        if (!filmed) delete next.recordingOnly;
+      }
       checkTwoTeams(next.ownTeam, next.opponent);
       return { records: records.map((m) => (m.id === id ? next : m)), result: next };
     });
@@ -354,6 +370,46 @@ export class MatchSchedule {
       return { records: records.map((m) => (m.id === id ? next : m)), result: next };
     });
     return record ? this.summarize(record) : null;
+  }
+
+  /**
+   * A camera says that it films the match without broadcasting it, or that it
+   * broadcasts after all (#300). Said after its broadcast has ended, the rest of
+   * the match comes afterwards.
+   */
+  async setRecordingOnly(id: string, on: boolean, by: string): Promise<MatchSummary | null> {
+    const record = await this.exclusive(async (records) => {
+      const current = records.find((m) => m.id === id);
+      if (!current || (!on && !current.notLive && !current.recordingOnly)) return { records, result: current };
+      const { notLive: _was, recordingOnly: _by, ...rest } = current;
+      const now = new Date().toISOString();
+      const next: MatchRecord = { ...rest, ...(on && { notLive: true, recordingOnly: { at: now, by } }), updatedAt: now };
+      return { records: records.map((m) => (m.id === id ? next : m)), result: next };
+    });
+    return record ? this.summarize(record) : null;
+  }
+
+  /** Nothing more comes of what the camera went on filming. Only its own word is taken back, not the admin's. */
+  async recordingOnlyOver(id: string, by?: string): Promise<void> {
+    await this.exclusive(async (records) => {
+      const current = records.find((m) => m.id === id);
+      if (!current?.recordingOnly || (by && current.recordingOnly.by !== by)) return { records, result: undefined };
+      const { notLive: _was, recordingOnly: _by, ...next } = current;
+      return { records: records.map((m) => (m.id === id ? next : m)), result: undefined };
+    });
+  }
+
+  /**
+   * Remove a match that was made for a recording which turned out to be of
+   * another one, when nothing else is left on it. One the admin entered stays.
+   */
+  async removeIfEmpty(id: string): Promise<boolean> {
+    const vods = await this.storage.readVodIndex();
+    return this.exclusive(async (records) => {
+      const record = records.find((m) => m.id === id);
+      if (record?.source !== "camera" || this.allRecordingsOf(id, vods).length > 0) return { records, result: false };
+      return { records: records.filter((m) => m.id !== id), result: true };
+    });
   }
 
   /** Remove a match that has no recordings. One that has must keep them: they are removed under Inspelningar. */
@@ -513,16 +569,20 @@ export class MatchSchedule {
   private allRecordingsOf(id: string, vods: VodEntry[]): Recording[] {
     const out = new Map<string, Recording>();
     for (const [streamId, s] of this.streams()) {
-      if (s.matchId === id) out.set(streamId, { id: streamId, createdAt: s.createdAt, continues: s.continues });
+      if (s.matchId === id) out.set(streamId, { id: streamId, createdAt: s.createdAt, continues: s.continues, cameraId: s.cameraId });
     }
     for (const v of vods) {
-      if (v.matchId === id) out.set(v.id, { id: v.id, createdAt: v.createdAt, continues: v.continues, result: v.result });
+      if (v.matchId === id) {
+        const { id: recording, createdAt, continues, result, cameraId, localRecording } = v;
+        out.set(v.id, { id: recording, createdAt, continues, result, cameraId, localRecording });
+      }
     }
     return [...out.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   }
 
   private async present(r: MatchRecord, vods: VodEntry[]): Promise<Match> {
-    const films = groupFilms(this.allRecordingsOf(r.id, vods));
+    const recordings = this.allRecordingsOf(r.id, vods);
+    const films = groupFilms(recordings);
     const on = [...this.streams()].some(([, s]) => s.matchId === r.id && !s.stoppedAt);
     const status: MatchStatus = on ? "live" : films.length > 0 ? "ended" : "planned";
     const result = films.map(filmResult).filter((res) => res !== undefined).at(-1);
@@ -534,6 +594,7 @@ export class MatchSchedule {
       ...(result && { result: { home: result.home, away: result.away } }),
       ...(r.mvp && { mvp: { clipId: r.mvp.clipId, jersey: r.mvp.jersey } }),
       ...(notLive && status === "planned" && { notLive }),
+      ...(status === "ended" && restComes(r, recordings) && { restLater: true as const }),
       source,
       createdAt,
       updatedAt,
@@ -561,7 +622,19 @@ export class MatchSchedule {
 }
 
 /** One recording of a match, as far as the schedule cares. */
-type Recording = Pick<VodEntry, "id" | "createdAt" | "continues" | "result">;
+type Recording = Pick<VodEntry, "id" | "createdAt" | "continues" | "result" | "cameraId" | "localRecording">;
+
+/**
+ * Whether the camera that broadcast the match went on filming it when it
+ * stopped, and the replay made from that is still to come.
+ */
+function restComes({ recordingOnly: said }: MatchRecord, recordings: Recording[], now = Date.now()): boolean {
+  if (!said || now - Date.parse(said.at) >= REST_LATER_MS) return false;
+  // One whose camera is not known may be its own.
+  const its = recordings.filter((v) => !said.by.startsWith("device:") || !v.cameraId || v.cameraId.startsWith("app:") || `device:${v.cameraId}` === said.by);
+  // Broadcast again since, or the replay is there.
+  return its.length > 0 && its.every((v) => v.createdAt < said.at && !(v.localRecording && v.localRecording.at > said.at));
+}
 
 /** Whether the match is put up afterwards; undefined when the input does not say. */
 function checkNotLive(value: unknown): boolean | undefined {
