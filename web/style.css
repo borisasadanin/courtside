@@ -4568,3 +4568,135 @@ footer a:hover { color: var(--accent-ink); }
 .saved-coupon-name { font-weight: 700; }
 .saved-coupon-text, .saved-coupon-end { color: var(--text-muted); font-size: 0.9rem; }
 .offer-main .saved-coupons { padding: 0; }
+
+/* === Interruptions and local recording (#255) === */
+
+/* A gap (#270): the bar is cut off by two slanted strokes, unlike the straight lines of a period or a
+   timeout and the star above the bar. */
+.replay-marker-gap {
+  width: 22px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  color: #fff;
+}
+.replay-marker-gap::before {
+  content: "";
+  position: absolute;
+  inset: 7px 8px;
+  background: #0a0a0a;
+}
+.replay-marker-gap svg {
+  position: relative;
+  width: 18px;
+  height: 18px;
+  filter: drop-shadow(0 0 1px #000);
+}
+.replay-marker-gap svg path { stroke-width: 3.5; }
+
+/* Room for the whole sentence: how much is missing is the point */
+.replay-nav-gaps-list { grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); }
+.replay-nav-gaps-list .replay-highlights-num { color: var(--text); }
+
+/* "Avbrott, cirka 3 minuter saknas": top left, clear of the sponsor's logo and the controls. Always in
+   the page and only see-through when empty, so screen readers hear the text arrive. */
+.gap-sign {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  z-index: 6;
+  max-width: calc(86% - 24px);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border-radius: 8px;
+  /* Dark enough that white text keeps AA contrast over a white video frame */
+  background: rgba(0, 0, 0, 0.78);
+  color: #fff;
+  font-size: 0.9rem;
+  font-weight: 600;
+  line-height: 1.3;
+  opacity: 0;
+  pointer-events: none; /* taps go to the player underneath */
+  transition: opacity 0.3s;
+}
+.gap-sign.is-on { opacity: 1; }
+.gap-sign svg { flex-shrink: 0; }
+.video-wrapper.sponsor-reel .gap-sign { opacity: 0; }
+
+/* Coming and waited-for matches that are not sent live (#301) */
+.mc-not-live,
+.empty-state .mc-not-live {
+  margin: 4px 0 0;
+  padding-left: 10px;
+  border-left: 3px solid var(--accent-ink);
+  font-size: 0.9rem;
+  font-weight: 400;
+  line-height: 1.4;
+  color: var(--text);
+}
+.match-group-heading .mc-not-live { margin-top: 10px; }
+
+/* A tick box with what it means under it: copies outside the app (#283), "Sänds inte live" (#301) */
+.copies-choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-height: 44px;
+  padding: 6px 0;
+  font-size: 0.9rem;
+  line-height: 1.4;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+.copies-choice input {
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  flex-shrink: 0;
+  accent-color: var(--accent);
+}
+.copies-choice input:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+.copies-choice small { display: block; margin-top: 2px; font-size: 0.8rem; color: var(--text-muted); }
+.copies-status { margin-left: auto; font-size: 0.8rem; color: var(--text-muted); white-space: nowrap; }
+.admin-pair-panel > .copies-choice { margin-top: 12px; }
+
+.device-row-choice { flex-wrap: wrap; }
+.device-row-choice .device-info { flex: 1 1 200px; }
+.device-row-choice .copies-choice {
+  flex: 1 1 100%;
+  min-height: 0;
+  padding: 10px 0 4px;
+  border-top: 1px solid var(--line);
+}
+
+/* Uploads from the cameras (#295) */
+.upload-section { display: flex; flex-direction: column; }
+.upload-section .admin-section-title { margin-bottom: 6px; }
+.upload-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.upload-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 16px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  font-size: 0.9rem;
+  line-height: 1.4;
+}
+.upload-item[data-tone="error"] { border-color: var(--red); }
+.upload-match { font-weight: 600; overflow-wrap: anywhere; }
+.upload-status { overflow-wrap: anywhere; }
+.upload-item[data-tone="error"] .upload-status { color: #ff8a92; font-weight: 600; }
+.upload-item[data-tone="done"] .upload-status { color: var(--text-muted); }
+.upload-detail { font-size: 0.85rem; color: var(--text-muted); overflow-wrap: anywhere; }
+.upload-stuck { font-size: 0.85rem; color: #f5b041; }
+.upload-meta { font-size: 0.8rem; color: var(--text-muted); }
+.admin-row-note { color: var(--accent-ink); }
+
+@media (max-width: 480px) {
+  .gap-sign { top: 8px; left: 8px; padding: 6px 10px; font-size: 0.8rem; }
+}

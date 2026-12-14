@@ -18,6 +18,7 @@ import { renderSponsorsAdmin } from "./sponsor-admin.js";
 import { renderSponsorReport } from "./sponsor-report.js";
 import { renderMatchesAdmin } from "./match-admin.js";
 import { renderGuestSpacesAdmin } from "./guest-admin.js";
+import { renderUploads, initUploads } from "./upload-admin.js";
 
 // Callback injected by the orchestrator
 let onSwitchTab = null;
@@ -66,6 +67,8 @@ export function showAdminPage(name) {
   dom.adminView.querySelector(".admin-header").classList.toggle("hidden", name !== "overview");
   // A camera may have paired through an invite since the view was loaded.
   if (name === "cameras") loadDevices();
+  // Uploads go on by themselves: how far they are now (#295)
+  if (name === "recordings") renderUploads();
   // Fresh numbers each time: a match may have been played since (#142).
   if (name === "sponsor-report") renderSponsorReport();
   window.scrollTo(0, 0);
@@ -99,6 +102,7 @@ export async function loadAdminStorage() {
   renderPins();
   renderUpdate();
   renderDeletions();
+  renderUploads();
   renderTeamsAdmin();
   renderSponsorsAdmin();
   // Before Matcher, whose matches link to their guest spaces once these are in.
@@ -605,6 +609,7 @@ function bindAdminEvents() {
 export function initAdmin(callbacks) {
   onSwitchTab = callbacks.onSwitchTab;
   bindAdminEvents();
+  initUploads();
 
   const pairBtn = document.getElementById("adminPairBtn");
   if (pairBtn) pairBtn.addEventListener("click", () => startPairing());

@@ -21,7 +21,7 @@ import {
 import { showCornerLogo, hideCornerLogo } from "./sponsor-corner.js";
 import {
   loadReplayMarkers, setReplayFragments, fetchReplayFragments, clearReplayMarkers, initReplayMarkers,
-  periodBreakSpans,
+  periodBreakSpans, replayResumesAt,
 } from "./replay-markers.js";
 import { replayStartClipsDue, crossedBreak, replayEndPosition } from "./replay-sponsor-rules.js";
 
@@ -1568,6 +1568,7 @@ async function playVodReel(s, surface, key, { resumeAt, play }) {
   await playSponsorReel(reel.clips, reel.teamName, { surface, vodId: s.vodId, skippable: true });
   if (!isCurrentVod(s)) return;
   reelPending = false;
+  if (surface !== "end") replayResumesAt(resumeAt);
   tryConnectVod({ startAt: resumeAt, play: playing });
 }
 

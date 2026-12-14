@@ -1,6 +1,8 @@
 // === Replay markers module ===
-// Highlight, period and timeout markers on a replay's progress bar, and the
-// P1 · P2 · ★ row under the player for jumping by touch or keyboard (ABL-046).
+// Highlight, period, timeout and gap markers on a replay's progress bar, and
+// the P1 · P2 · ★ row under the player for jumping by touch or keyboard
+// (ABL-046). Where picture is missing, a sign in the player says so for a few
+// seconds when playback passes the place (#270).
 
 import { CONFIG } from "./config.js";
 import { dom } from "./state.js";
@@ -8,19 +10,28 @@ import { authHeaders } from "./auth.js";
 import { fetchClipsForStream } from "./highlights.js";
 import { escapeHtml, formatTime, mediaUrl } from "./utils.js";
 import { isSponsorReelPlaying } from "./sponsors.js";
-import { fileName, pauseSpans, periodBreakSpans as breakSpans } from "./replay-sponsor-rules.js";
+import { pauseSpans, periodBreakSpans as breakSpans } from "./replay-sponsor-rules.js";
+import { fileName, recordingIdsOf, filmFragments, clipStart, gapSpans, gapText, passed } from "./replay-film.js";
 
-/** Clips made before ABL-046 start about this long before they were saved (CLIP_DURATION_SECONDS in the API). */
-const CLIP_SECONDS = 8;
+/** How long the sign about missing picture stays up. */
+const GAP_SIGN_MS = 6000;
+/** A jump to a gap lands this long before it, so the sign shows as it is passed. */
+const GAP_LEAD_S = 3;
 
 const STAR_SVG =
   `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">` +
   `<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>` +
   `</svg>`;
 
+/** A broken line: something is missing here. */
+const GAP_SVG =
+  `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true">` +
+  `<path d="M1 12h5M18 12h5M11 4 7 20M17 4l-4 16"/>` +
+  `</svg>`;
+
 /** Bumped on every open and close, so a slow load cannot draw on another replay. */
 let generation = 0;
-/** What the open replay knows: pause types and clips from the API, fragments from the playlist. */
+/** What the open replay knows: pause types, gaps and clips from the API, fragments from the playlist. */
 let current = null;
 
 // ============================
@@ -31,35 +42,42 @@ let current = null;
 export function loadReplayMarkers(vodId) {
   clearReplayMarkers();
   const gen = generation;
-  current = { vodId, pauses: [], pausesLoaded: false, clips: [], frags: null, duration: 0 };
+  current = { vodId, first: null, pauses: [], pausesLoaded: false, gaps: [], clips: [], frags: null, duration: 0 };
 
   fetch(`${CONFIG.API_URL}/api/vod/${encodeURIComponent(vodId)}`, { headers: authHeaders() })
     .then((r) => (r.ok ? r.json() : null))
     .catch(() => null)
     .then((vod) => {
       if (gen !== generation) return;
+      // The film's recordings, or just this one without an answer (#266)
+      const recordings = recordingIdsOf(vod ?? { id: vodId });
+      loadClips(recordings, gen);
+      current.first = recordings[0];
+      current.gaps = Array.isArray(vod?.gaps) ? vod.gaps : [];
       current.pauses = Array.isArray(vod?.pauses) ? vod.pauses : [];
       // Without them, a timeout would count as a period break (#169)
       current.pausesLoaded = Boolean(vod);
       render();
     });
+}
 
-  fetchClipsForStream(vodId).then(async (clips) => {
-    if (gen !== generation) return;
-    current.clips = clips;
-    render();
-    // Clips made before ABL-046 do not say where they start, but their own
-    // playlist does: its first segment is a segment of the recording.
-    const older = clips.filter((c) => !c.startSegment && c.hlsUrl);
-    if (older.length === 0) return;
-    await Promise.all(older.map(async (clip) => {
-      try {
-        const res = await fetch(mediaUrl(clip.hlsUrl));
-        if (res.ok) clip.startSegment = playlistFragments(await res.text())[0]?.file;
-      } catch { /* falls back to the save time */ }
-    }));
-    if (gen === generation) render();
-  });
+/** The highlights of every recording in the film. */
+async function loadClips(recordings, gen) {
+  const clips = await fetchClipsForStream(recordings);
+  if (gen !== generation) return;
+  current.clips = clips;
+  render();
+  // Clips made before ABL-046 do not say where they start, but their own
+  // playlist does: its first segment is a segment of the recording.
+  const older = clips.filter((c) => !c.startSegment && c.hlsUrl);
+  if (older.length === 0) return;
+  await Promise.all(older.map(async (clip) => {
+    try {
+      const res = await fetch(mediaUrl(clip.hlsUrl));
+      if (res.ok) clip.startSegment = playlistFragments(await res.text())[0]?.file;
+    } catch { /* falls back to the save time */ }
+  }));
+  if (gen === generation) render();
 }
 
 /**
@@ -90,6 +108,9 @@ export async function fetchReplayFragments(playlistUrl) {
 export function clearReplayMarkers() {
   generation++;
   current = null;
+  lastTime = null;
+  resumeFrom = null;
+  hideGapSign();
   dom.progressBar.querySelectorAll(".replay-marker, .replay-marker-tip").forEach((el) => el.remove());
   const nav = document.getElementById("replayNav");
   if (nav) {
@@ -105,7 +126,7 @@ export function clearReplayMarkers() {
  */
 export function periodBreakSpans() {
   if (!current?.frags || !current.pausesLoaded) return [];
-  return breakSpans(current.frags, current.pauses);
+  return breakSpans(current.frags, current.pauses, current.first);
 }
 
 /** Fragments of an HLS media playlist with their start times. */
@@ -135,16 +156,16 @@ function playlistFragments(text) {
 // ============================
 
 /**
- * Period starts, timeouts and highlights, in seconds into the replay.
+ * Period starts, timeouts, highlights and gaps, in seconds into the replay.
  * Pause segments are named pause{n}; the recording says which were timeouts.
  * Recordings from before pause types count every pause as a period break, as the API does.
  */
 function layout() {
-  const { frags, pauses, clips } = current;
+  const { frags, pauses, clips, first } = current;
 
   const periods = [{ number: 1, start: 0 }];
   const timeouts = [];
-  for (const span of pauseSpans(frags, pauses)) {
+  for (const span of pauseSpans(frags, pauses, first)) {
     if (span.type === "timeout") {
       timeouts.push({ start: span.start });
     } else {
@@ -153,31 +174,16 @@ function layout() {
     }
   }
 
-  const byFile = new Map(frags.map((f) => [f.file, f]));
+  const film = filmFragments(frags, first);
   const highlights = [];
   for (const clip of clips) {
-    const start = clipStart(clip, byFile, frags);
+    const start = clipStart(clip, film);
     if (start !== null) highlights.push({ clip, start });
   }
   highlights.sort((a, b) => a.start - b.start);
   highlights.forEach((h, i) => { h.number = i + 1; });
 
-  return { periods, timeouts, highlights };
-}
-
-/** Where a clip starts: its first segment, or failing that its save time minus its length. */
-function clipStart(clip, byFile, frags) {
-  const first = clip.startSegment && byFile.get(clip.startSegment);
-  if (first) return first.start;
-
-  // Approximate, and only possible where the playlist carries wall-clock times
-  const at = Date.parse(clip.createdAt) - CLIP_SECONDS * 1000;
-  let match = null;
-  for (const f of frags) {
-    if (f.pdt != null && f.pdt <= at) match = f;
-  }
-  if (!match || at > match.pdt + (match.duration + CLIP_SECONDS) * 1000) return null;
-  return match.start + Math.min(match.duration, (at - match.pdt) / 1000);
+  return { periods, timeouts, highlights, gaps: gapSpans(frags, current.gaps, first) };
 }
 
 // ============================
@@ -186,12 +192,13 @@ function clipStart(clip, byFile, frags) {
 
 function render() {
   if (!current?.frags || !current.duration) return;
-  const { periods, timeouts, highlights } = layout();
-  renderBarMarkers(periods, timeouts, highlights);
-  renderNav(periods, highlights);
+  const { periods, timeouts, highlights, gaps } = layout();
+  current.gapsAt = gaps;
+  renderBarMarkers(periods, timeouts, highlights, gaps);
+  renderNav(periods, highlights, gaps);
 }
 
-function renderBarMarkers(periods, timeouts, highlights) {
+function renderBarMarkers(periods, timeouts, highlights, gaps) {
   const bar = dom.progressBar;
   bar.querySelectorAll(".replay-marker, .replay-marker-tip").forEach((el) => el.remove());
 
@@ -201,14 +208,14 @@ function renderBarMarkers(periods, timeouts, highlights) {
 
   // The row under the player is the keyboard and screen-reader way to jump;
   // these are a pointer shortcut, kept out of the tab order.
-  const add = (kind, start, label, clip) => {
+  const add = (kind, start, label, { clip, icon, to = start } = {}) => {
     const marker = document.createElement("button");
     marker.type = "button";
     marker.className = `replay-marker replay-marker-${kind}`;
     marker.tabIndex = -1;
     marker.setAttribute("aria-label", `${label}, ${formatTime(start)}`);
     marker.style.left = pct(start) + "%";
-    if (kind === "highlight") marker.innerHTML = STAR_SVG;
+    if (icon) marker.innerHTML = icon;
 
     // Seeking from the bar starts on mousedown; a marker seeks to its own time instead
     marker.addEventListener("mousedown", (e) => e.stopPropagation());
@@ -216,7 +223,7 @@ function renderBarMarkers(periods, timeouts, highlights) {
     marker.addEventListener("click", (e) => {
       e.stopPropagation();
       tip.hidden = true;
-      seek(start);
+      seek(to);
     });
     marker.addEventListener("mouseenter", () => showTip(tip, start, label, clip));
     marker.addEventListener("mouseleave", () => { tip.hidden = true; });
@@ -226,7 +233,10 @@ function renderBarMarkers(periods, timeouts, highlights) {
   // The first period starts at 0:00: no marker needed there
   for (const p of periods.slice(1)) add("period", p.start, `Period ${p.number}`);
   for (const t of timeouts) add("timeout", t.start, "Timeout");
-  for (const h of highlights) add("highlight", h.start, h.clip.label || `Höjdpunkt ${h.number}`, h.clip);
+  for (const g of gaps) add("gap", g.start, gapText(g.seconds), { icon: GAP_SVG, to: beforeGap(g) });
+  for (const h of highlights) {
+    add("highlight", h.start, h.clip.label || `Höjdpunkt ${h.number}`, { clip: h.clip, icon: STAR_SVG });
+  }
   bar.appendChild(tip);
 }
 
@@ -242,18 +252,19 @@ function showTip(tip, start, label, clip) {
   tip.hidden = false;
 }
 
-function renderNav(periods, highlights) {
+function renderNav(periods, highlights, gaps) {
   const nav = document.getElementById("replayNav");
   if (!nav) return;
-  const listOpen = nav.querySelector(".replay-nav-star")?.getAttribute("aria-expanded") === "true";
+  const open = new Set([...nav.querySelectorAll('[aria-expanded="true"]')].map((b) => b.getAttribute("aria-controls")));
   nav.innerHTML = "";
-  if (periods.length < 2 && highlights.length === 0) {
+  if (periods.length < 2 && highlights.length === 0 && gaps.length === 0) {
     nav.classList.add("hidden");
     return;
   }
 
   const row = document.createElement("div");
   row.className = "replay-nav-row";
+  nav.appendChild(row);
 
   if (periods.length > 1) {
     for (const p of periods) {
@@ -267,44 +278,66 @@ function renderNav(periods, highlights) {
   }
 
   if (highlights.length > 0) {
-    const star = navButton("", `Höjdpunkter, ${highlights.length}`);
-    star.classList.add("replay-nav-star");
-    star.innerHTML = `${STAR_SVG}<span>${highlights.length}</span>`;
-    star.setAttribute("aria-controls", "replayHighlights");
-    star.setAttribute("aria-expanded", String(listOpen));
-    row.appendChild(star);
-
-    const list = document.createElement("ol");
-    list.className = "replay-highlights";
-    list.id = "replayHighlights";
-    list.hidden = !listOpen;
-    for (const h of highlights) {
-      const li = document.createElement("li");
-      const btn = navButton("");
-      const label = h.clip.label || `Höjdpunkt ${h.number}`;
-      btn.innerHTML =
-        `<span class="replay-highlights-num">${STAR_SVG}${h.number}</span>` +
-        `<span class="replay-highlights-label">${escapeHtml(label)}</span>` +
-        `<span class="replay-highlights-time">${formatTime(h.start)}</span>`;
-      btn.addEventListener("click", () => seek(h.start));
-      li.appendChild(btn);
-      list.appendChild(li);
-    }
-
-    star.addEventListener("click", () => {
-      const open = star.getAttribute("aria-expanded") !== "true";
-      star.setAttribute("aria-expanded", String(open));
-      list.hidden = !open;
+    navList(nav, row, {
+      id: "replayHighlights",
+      className: "replay-nav-star",
+      icon: STAR_SVG,
+      text: String(highlights.length),
+      label: `Höjdpunkter, ${highlights.length}`,
+      open,
+      items: highlights.map((h) => ({
+        number: h.number, label: h.clip.label || `Höjdpunkt ${h.number}`, start: h.start, to: h.start,
+      })),
     });
+  }
 
-    nav.appendChild(row);
-    nav.appendChild(list);
-  } else {
-    nav.appendChild(row);
+  // The way to the gaps for touch, keyboard and screen readers (#270)
+  if (gaps.length > 0) {
+    navList(nav, row, {
+      id: "replayGaps",
+      className: "replay-nav-gaps",
+      icon: GAP_SVG,
+      text: gaps.length === 1 ? "1 avbrott" : `${gaps.length} avbrott`,
+      open,
+      items: gaps.map((g, i) => ({ number: i + 1, label: gapText(g.seconds), start: g.start, to: beforeGap(g) })),
+    });
   }
 
   nav.classList.remove("hidden");
   markCurrentPeriod();
+}
+
+/** A button in the row that opens a list of places to jump to under it. */
+function navList(nav, row, { id, className, icon, text, label, open, items }) {
+  const toggle = navButton("", label);
+  toggle.classList.add(className);
+  toggle.innerHTML = `${icon}<span>${escapeHtml(text)}</span>`;
+  toggle.setAttribute("aria-controls", id);
+  toggle.setAttribute("aria-expanded", String(open.has(id)));
+  row.appendChild(toggle);
+
+  const list = document.createElement("ol");
+  list.className = `replay-highlights ${className}-list`;
+  list.id = id;
+  list.hidden = !open.has(id);
+  for (const item of items) {
+    const li = document.createElement("li");
+    const btn = navButton("");
+    btn.innerHTML =
+      `<span class="replay-highlights-num">${icon}${item.number}</span>` +
+      `<span class="replay-highlights-label">${escapeHtml(item.label)}</span>` +
+      `<span class="replay-highlights-time">${formatTime(item.start)}</span>`;
+    btn.addEventListener("click", () => seek(item.to));
+    li.appendChild(btn);
+    list.appendChild(li);
+  }
+  nav.appendChild(list);
+
+  toggle.addEventListener("click", () => {
+    const nowOpen = toggle.getAttribute("aria-expanded") !== "true";
+    toggle.setAttribute("aria-expanded", String(nowOpen));
+    list.hidden = !nowOpen;
+  });
 }
 
 function navButton(text, label) {
@@ -341,6 +374,69 @@ function seek(seconds) {
 }
 
 // ============================
+// "Avbrott, cirka 3 minuter saknas" (#270)
+// ============================
+
+/** Where playback was at the last timeupdate; null after a seek or a load. */
+let lastTime = null;
+/** Where the replay goes on after sponsor clips: a gap right there is passed too. */
+let resumeFrom = null;
+let gapSignTimer = null;
+
+/** Just before the gap, but never before the film's beginning. */
+function beforeGap(gap) {
+  return Math.max(0, gap.start - GAP_LEAD_S);
+}
+
+/**
+ * Sponsor clips in a period break are over, and the replay is loaded again at
+ * `seconds`. That is a seek to the player, but not to the viewer: picture that
+ * is missing from just there is told about.
+ */
+export function replayResumesAt(seconds) {
+  resumeFrom = seconds;
+}
+
+function watchForGaps() {
+  // During sponsor clips the time is the clip's, not the replay's
+  if (isSponsorReelPlaying()) {
+    lastTime = null;
+    hideGapSign();
+    return;
+  }
+  const { video } = dom;
+  if (video.seeking) return;
+  const to = video.currentTime;
+  let from = lastTime;
+  if (from === null && resumeFrom !== null) {
+    // Playback starts on the spot; a step across it counts the gap at it
+    from = resumeFrom - 0.1;
+    resumeFrom = null;
+  }
+  lastTime = to;
+  const gap = passed(current.gapsAt, from, to);
+  if (gap) showGapSign(gap);
+}
+
+function showGapSign(gap) {
+  const sign = document.getElementById("gapSign");
+  if (!sign) return;
+  clearTimeout(gapSignTimer);
+  sign.classList.add("is-on");
+  document.getElementById("gapSignText").textContent = gapText(gap.seconds);
+  gapSignTimer = setTimeout(hideGapSign, GAP_SIGN_MS);
+}
+
+function hideGapSign() {
+  clearTimeout(gapSignTimer);
+  const sign = document.getElementById("gapSign");
+  if (!sign || !sign.classList.contains("is-on")) return;
+  sign.classList.remove("is-on");
+  // Emptied once it has faded, so the next gap is read out even when it is as long as this one
+  gapSignTimer = setTimeout(() => { document.getElementById("gapSignText").textContent = ""; }, 300);
+}
+
+// ============================
 // Init
 // ============================
 
@@ -348,6 +444,12 @@ export function initReplayMarkers() {
   dom.video.addEventListener("timeupdate", () => {
     // During sponsor clips the time is the clip's, not the replay's
     if (current && !isSponsorReelPlaying()) markCurrentPeriod();
+    if (current) watchForGaps();
+  });
+  // A seek is not playback: it passes no gap, and the sign is about another place
+  dom.video.addEventListener("seeking", () => {
+    lastTime = null;
+    hideGapSign();
   });
 
   // Space and Enter belong to the focused button here, not to the player's

@@ -24,6 +24,24 @@ export const APP_INSTALL_URL = "https://courtside.apps.osaas.io/app/";
 
 /** Countdown timer for the visible pairing code. */
 let expiryTimer = null;
+/** Looks for the camera that uses it. */
+let pairPollTimer = null;
+
+// ============================
+// Copies outside the app (#283)
+// ============================
+
+const COPIES_LABEL = "Tillåt att inspelningar sparas utanför appen";
+const COPIES_NOTE = "Den som filmar kan då spara matchen på telefonen. Kopian ligger utanför Courtsides kontroll och raderas inte automatiskt.";
+
+/** The choice in a form for a new camera, off unless the admin ticks it. */
+export function copiesChoice(id, checked = false) {
+  return `
+      <label class="copies-choice" for="${id}">
+        <input type="checkbox" id="${id}" aria-describedby="${id}Note"${checked ? " checked" : ""}>
+        <span>${COPIES_LABEL}<small id="${id}Note">${COPIES_NOTE}</small></span>
+      </label>`;
+}
 
 /** The cameras that are paired and not removed. Throws if they cannot be fetched. */
 export async function fetchActiveDevices() {
@@ -33,11 +51,15 @@ export async function fetchActiveDevices() {
   return devices.filter((d) => !d.revokedAt);
 }
 
-/** A new pairing code: { code, expiresAt, apiUrl, payload }. Throws on failure. */
-export async function requestPairingCode() {
+/**
+ * A new pairing code: { code, expiresAt, apiUrl, payload }. Throws on failure.
+ * With `allowCopies`, the camera that uses it may save recordings outside the app.
+ */
+export async function requestPairingCode({ allowCopies = false } = {}) {
   const res = await fetch(`${CONFIG.API_URL}/api/devices/pairing-code`, {
     method: "POST",
-    headers: adminHeaders(),
+    headers: { ...adminHeaders(), "Content-Type": "application/json" },
+    body: JSON.stringify({ allowCopies }),
   });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return res.json();
@@ -77,6 +99,16 @@ function renderDevices(active) {
   const sub = document.getElementById("adminRowCameraSub");
   if (sub) sub.textContent = active.length === 0 ? "Ingen kamera parad ännu" : `${active.length} parad${active.length === 1 ? "" : "e"}`;
 
+  // Said once under the list, not at every camera
+  const note = document.getElementById("adminCopiesNote");
+  if (note) {
+    note.textContent = `${COPIES_LABEL}: ${COPIES_NOTE.charAt(0).toLowerCase()}${COPIES_NOTE.slice(1)}`;
+    note.classList.toggle("hidden", active.length === 0);
+  }
+
+  // The list is renewed while a code is open; a choice in focus keeps it
+  const focused = document.activeElement?.dataset?.copies;
+
   if (active.length === 0) {
     list.innerHTML = `<p class="admin-empty">Ingen kamera är parad ännu.</p>`;
     return;
@@ -85,7 +117,7 @@ function renderDevices(active) {
   list.innerHTML = active
     .map(
       (d) => `
-      <div class="device-row">
+      <div class="device-row device-row-choice">
         <div class="device-info">
           <span class="device-name">${escapeHtml(d.name)}</span>
           <span class="device-meta">${d.inviteId ? "Via inbjudan · " : ""}${
@@ -98,6 +130,11 @@ function renderDevices(active) {
           <button class="device-revoke device-rename" data-rename="${escapeHtml(d.id)}">Byt namn</button>
           <button class="device-revoke" data-device="${escapeHtml(d.id)}">Ta bort</button>
         </div>
+        <label class="copies-choice">
+          <input type="checkbox" data-copies="${escapeHtml(d.id)}" aria-describedby="adminCopiesNote"${d.allowCopies === true ? " checked" : ""}>
+          <span>${COPIES_LABEL}<span class="sr-only">, ${escapeHtml(d.name)}</span></span>
+          <span class="copies-status" role="status"></span>
+        </label>
       </div>`
     )
     .join("");
@@ -109,6 +146,37 @@ function renderDevices(active) {
     const device = active.find((d) => d.id === btn.dataset.rename);
     btn.addEventListener("click", () => startRename(btn.closest(".device-row"), device));
   });
+  list.querySelectorAll("[data-copies]").forEach((box) => {
+    box.addEventListener("change", () => setAllowCopies(box));
+    if (box.dataset.copies === focused) box.focus();
+  });
+}
+
+/** Change one thing about a camera. Throws on failure. */
+async function patchDevice(id, change) {
+  const res = await fetch(`${CONFIG.API_URL}/api/devices/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    headers: { ...adminHeaders(), "Content-Type": "application/json" },
+    body: JSON.stringify(change),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+}
+
+/** Saved at once. If it cannot be, the box goes back to what the camera still has. */
+async function setAllowCopies(box) {
+  const status = box.closest(".copies-choice").querySelector(".copies-status");
+  const wanted = box.checked;
+  box.disabled = true;
+  status.textContent = "";
+  try {
+    await patchDevice(box.dataset.copies, { allowCopies: wanted });
+    status.textContent = "Sparat";
+  } catch {
+    box.checked = !wanted;
+    status.textContent = "Kunde inte spara";
+  }
+  box.disabled = false;
+  if (document.activeElement === document.body) box.focus();
 }
 
 /** Swap the camera's name for a field, in place. */
@@ -135,12 +203,7 @@ function startRename(row, device) {
     const save = form.querySelector(".device-save");
     save.disabled = true;
     try {
-      const res = await fetch(`${CONFIG.API_URL}/api/devices/${encodeURIComponent(device.id)}`, {
-        method: "PATCH",
-        headers: { ...adminHeaders(), "Content-Type": "application/json" },
-        body: JSON.stringify({ name }),
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      await patchDevice(device.id, { name });
       await loadDevices();
     } catch {
       save.disabled = false;
@@ -178,18 +241,23 @@ async function revokeDevice(btn) {
   }
 }
 
-export async function startPairing() {
+/**
+ * Show a code to pair a camera with. The choice about copies belongs to the
+ * code, so changing it gets a new one.
+ */
+export async function startPairing({ allowCopies = false, refocus = false } = {}) {
   const panel = document.getElementById("adminPairPanel");
   const btn = document.getElementById("adminPairBtn");
   if (!panel) return;
 
   btn.disabled = true;
+  clearInterval(expiryTimer);
   document.getElementById("adminInvitePanel")?.classList.add("hidden");
   panel.classList.remove("hidden");
   panel.innerHTML = `<p class="admin-empty">Hämtar kod…</p>`;
 
   try {
-    const data = await requestPairingCode();
+    const data = await requestPairingCode({ allowCopies });
     const svg = await qrSvg(data.payload);
     const appSvg = await qrSvg(APP_INSTALL_URL);
 
@@ -206,7 +274,11 @@ export async function startPairing() {
       <p class="pair-code-label">Eller skriv in manuellt:</p>
       <p class="pair-code">${escapeHtml(data.code)}</p>
       <p class="pair-url">${escapeHtml(data.apiUrl)}</p>
-      <p class="pair-expiry" id="pairExpiry"></p>`;
+      <p class="pair-expiry" id="pairExpiry"></p>
+      ${copiesChoice("pairCopies", allowCopies)}`;
+    const copies = document.getElementById("pairCopies");
+    copies.addEventListener("change", () => startPairing({ allowCopies: copies.checked, refocus: true }));
+    if (refocus) copies.focus();
 
     startExpiryCountdown(new Date(data.expiresAt).getTime(), btn, panel);
     // A camera that pairs shows up in the list; refresh while the code is open.
@@ -241,9 +313,11 @@ function startExpiryCountdown(expiresAt, btn, panel) {
 /** Refresh the camera list a few times so a successful pairing shows up. */
 function pollForNewDevice() {
   let rounds = 0;
+  clearInterval(pairPollTimer);
   const timer = setInterval(async () => {
     rounds++;
     await loadDevices();
     if (rounds >= 20) clearInterval(timer);
   }, 3000);
+  pairPollTimer = timer;
 }
