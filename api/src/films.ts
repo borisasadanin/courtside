@@ -13,6 +13,7 @@ import { collectors, minio, streamMeta, type StreamMeta } from "./state.js";
 import { findGaps, type TimelinePart, type TimelineSegment } from "./gaps.js";
 import { buildPartList, stitchPlaylist } from "./playlist-stitcher.js";
 import { markFeedRestarts, rewriteSegmentUris } from "./playlist-rewrite.js";
+import { isPhoneSegment, readPlaylist } from "./recording-timeline.js";
 import type { RecordedPause, VodEntry } from "./types.js";
 
 /** A new recording continues an earlier one only if that was made this recently. */
@@ -258,6 +259,27 @@ export async function filmParts(recording: string): Promise<TimelinePart[]> {
 /** Recordings being finished in the background, so a deletion can wait for the last file. */
 const finishing = new Map<string, Promise<void>>();
 
+/** Recordings whose replay this process has put together. */
+const stitched = new Set<string>();
+
+/**
+ * Whether the replay is made from the camera's own recording by now (#292). The
+ * broadcast's parts must then not be put together over it: a stop that could
+ * not be noted is finished again an hour later (finalizeOrphanedVods).
+ */
+async function isSwapped(id: string, log: FastifyBaseLogger): Promise<boolean> {
+  try {
+    if ((await minio.readVodIndex()).find((e) => e.id === id)?.localRecording) return true;
+    // Its entry is written after the playlist, and may be lost: the playlist says it too.
+    return readPlaylist((await minio.readFileIfExists(minio.vodPlaylistKey(id))) ?? "").some((s) => isPhoneSegment(s.file));
+  } catch (err) {
+    // At the stop there is nothing to write over, and without this there is no
+    // replay at all. Later there is one, which is left as it is.
+    log.warn(err, `Could not see whether the replay of ${id} is already exchanged`);
+    return stitched.has(id);
+  }
+}
+
 /**
  * Finish a stopped recording in the background: stitch its playlist, work out
  * where picture is missing (#263) and how long it is. Never throws.
@@ -266,8 +288,8 @@ const finishing = new Map<string, Promise<void>>();
 export function finishRecording(id: string, log: FastifyBaseLogger, after?: () => Promise<void>): Promise<void> {
   const run = (async () => {
     const meta = streamMeta.get(id);
-    if (meta && meta.partNumber >= 1) {
-      await stitchPlaylist(minio, id, buildPartList(meta.completedParts, meta.partNumber)).catch((err) => {
+    if (meta && meta.partNumber >= 1 && !(await isSwapped(id, log))) {
+      await stitchPlaylist(minio, id, buildPartList(meta.completedParts, meta.partNumber)).then(() => { stitched.add(id); }, (err) => {
         log.error(err, `Failed to stitch playlist for ${id}`);
       });
     }
