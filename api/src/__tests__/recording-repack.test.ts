@@ -130,6 +130,51 @@ describe("evenCounters", () => {
     }
   }, 30_000);
 
+  /** A packet of sound: the start of a PES, or the rest of one, with so much payload. */
+  const sound = (start: boolean, size: number, fill: number) => {
+    const p = Buffer.alloc(188, 0xff);
+    p.set([0x47, (start ? 0x40 : 0) | 1, 1, size < 184 ? 0x30 : 0x10]);
+    if (size < 184) p[4] = 183 - size;
+    if (size < 183) p[5] = 0;
+    p.fill(fill, 188 - size);
+    if (start) p.set([0, 0, 1, 0xc0, 0, 0, 0x80, 0x80, 5, 0x21, 0, 1, 0, 1], 188 - size);
+    return p;
+  };
+  /** The payloads put together again, divided where a new PES begins. */
+  const units = (ts: Buffer) => {
+    const out: Buffer[][] = [];
+    for (let at = 0; at < ts.length; at += 188) {
+      const size = ts[at + 3] & 0x20 ? 183 - ts[at + 4] : 184;
+      if (ts[at + 1] & 0x40) out.push([]);
+      out.at(-1)!.push(ts.subarray(at + 188 - size, at + 188));
+    }
+    return out;
+  };
+  const whole = (ts: Buffer) => units(ts).map((u) => Buffer.concat(u).toString("hex"));
+
+  // As the camera app's recordings are at low quality: nearly every frame of
+  // sound fits in one packet, and the only rest of one is a few bytes.
+  it.each([
+    { name: "the only rest is small", packets: [sound(true, 182, 1), sound(false, 9, 2), ...[3, 4, 5].map((n) => sound(true, 170, n))] },
+    { name: "there are only small rests", packets: [sound(true, 30, 1), sound(false, 6, 2), sound(false, 8, 3), sound(false, 5, 4)] },
+    { name: "there is no rest at all", packets: [1, 2, 3].map((n) => sound(true, 100, n)) },
+  ])("makes a whole turn when $name", ({ packets }) => {
+    const before = Buffer.concat(packets);
+    const after = evenCounters(before);
+    expect(after.length / 188).toBe(16);
+    expect(Array.from({ length: 16 }, (_, i) => after[i * 188 + 3] & 15)).toEqual(Array.from({ length: 16 }, (_, i) => i));
+    expect(whole(after)).toEqual(whole(before));
+    // The header with the time in it is in one packet
+    for (const [first] of units(after)) expect(first.length).toBeGreaterThanOrEqual(14);
+  });
+
+  it("leaves the counter short of a turn rather than refuse ten seconds of a match", () => {
+    const before = Buffer.concat([sound(true, 14, 1), sound(false, 2, 2)]);
+    const after = evenCounters(before);
+    expect(after.length / 188).toBe(3);
+    expect(whole(after)).toEqual(whole(before));
+  });
+
   it("refuses what is not transport stream", () => {
     expect(() => evenCounters(Buffer.alloc(188, 1))).toThrow();
     expect(() => measure(Buffer.alloc(100, 0x47))).toThrow();

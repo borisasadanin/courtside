@@ -134,29 +134,49 @@ function countAac(es: Buffer): { frames: number; rate: number } {
  * ending at 15, so that it fits after any other segment treated the same way.
  *
  * Only packets with a payload count. A stream short of a whole turn gets more
- * of them without more content: one packet's payload is spread over several,
- * filled up with stuffing, and a table (PAT, PMT) is simply sent again. At
- * most 15 packets per stream, a few kB.
+ * of them without more content: the payload of one packet, or of several when
+ * they are small, is spread over more, filled up with stuffing, and a table
+ * (PAT, PMT) is simply sent again. At most 15 packets per stream, a few kB.
+ *
+ * A stream with too little in it for that is left short of a turn: a player
+ * may stumble on a packet there, which is better than losing the piece.
  */
 export function evenCounters(ts: Buffer): Buffer {
   checkWhole(ts);
-  const counts = new Map<number, number>();
-  const tables = new Set<number>();
-  /**
-   * Per stream, the packet to spread: the one with the most payload, and not
-   * the first of a picture or a run of sound unless there is no other. That one
-   * has the header with the time in it, which not every player puts together
-   * from several packets.
-   */
-  const roomiest = new Map<number, { at: number; size: number }>();
+  const streams = new Map<number, { count: number; table: boolean; packets: Spreadable[] }>();
   for (let at = 0; at < ts.length; at += PACKET) {
     const { pid, unitStart, payloadAt } = packetAt(ts, at);
     if (payloadAt === PACKET) continue;
-    counts.set(pid, (counts.get(pid) ?? 0) + 1);
-    const size = PACKET - payloadAt;
-    if (unitStart && !(size >= 3 && ts[at + payloadAt] === 0 && ts[at + payloadAt + 1] === 0 && ts[at + payloadAt + 2] === 1)) tables.add(pid);
-    const room = unitStart ? size - PACKET : size;
-    if (room > (roomiest.get(pid)?.size ?? -PACKET)) roomiest.set(pid, { at, size: room });
+    const stream = streams.get(pid) ?? { count: 0, table: false, packets: [] };
+    streams.set(pid, stream);
+    stream.count++;
+    const payload = ts.subarray(at + payloadAt, at + PACKET);
+    const pes = payload.length >= 3 && payload[0] === 0 && payload[1] === 0 && payload[2] === 1;
+    if (unitStart && !pes) stream.table = true;
+    // The header with the time in it stays in one packet: not every player
+    // puts it together from several.
+    const keep = unitStart ? Math.min(payload.length, 9 + (payload[8] ?? 0)) : 1;
+    stream.packets.push({ at, unitStart, keep, room: payload.length - keep });
+  }
+
+  /** How many more packets each of these becomes, by where it is. */
+  const more = new Map<number, number>();
+  for (const { count, table, packets } of streams.values()) {
+    let missing = (16 - (count % 16)) % 16;
+    if (missing === 0) continue;
+    if (table) {
+      more.set(packets[0].at, missing);
+      continue;
+    }
+    // As few packets as possible, and the first of a picture or a run of sound
+    // only when the others do not have enough.
+    packets.sort((a, b) => Number(a.unitStart) - Number(b.unitStart) || b.room - a.room);
+    for (const p of packets) {
+      const n = Math.min(missing, p.room);
+      if (n > 0) more.set(p.at, n);
+      missing -= n;
+      if (missing === 0) break;
+    }
   }
 
   const out: Buffer[] = [];
@@ -172,32 +192,40 @@ export function evenCounters(ts: Buffer): Buffer {
   for (let at = 0; at < ts.length; at += PACKET) {
     const { pid, payloadAt } = packetAt(ts, at);
     const packet = Buffer.from(ts.subarray(at, at + PACKET));
-    const missing = (16 - ((counts.get(pid) ?? 0) % 16)) % 16;
-    const here = missing > 0 && roomiest.get(pid)?.at === at;
-    if (!here) {
+    const extra = more.get(at) ?? 0;
+    const stream = streams.get(pid);
+    if (extra === 0 || !stream) {
       emit(packet, pid, payloadAt < PACKET);
-    } else if (tables.has(pid)) {
-      for (let i = 0; i <= missing; i++) emit(Buffer.from(packet), pid, true);
+    } else if (stream.table) {
+      for (let i = 0; i <= extra; i++) emit(Buffer.from(packet), pid, true);
     } else {
-      for (const p of spread(packet, payloadAt, missing + 1)) emit(p, pid, true);
+      const { keep } = stream.packets.find((p) => p.at === at)!;
+      for (const p of spread(packet, payloadAt, extra + 1, keep)) emit(p, pid, true);
     }
   }
   return Buffer.concat(out);
 }
 
-/** One packet's payload over `n` packets. */
-function spread(packet: Buffer, payloadAt: number, n: number): Buffer[] {
+interface Spreadable {
+  at: number;
+  unitStart: boolean;
+  /** Bytes that stay in the first packet, and how many there are to spread after them. */
+  keep: number;
+  room: number;
+}
+
+/** One packet's payload over `n` packets, the first with `keep` bytes of it. */
+function spread(packet: Buffer, payloadAt: number, n: number, keep: number): Buffer[] {
   const payload = packet.subarray(payloadAt);
-  if (payload.length < n) throw new Error("Ett TS-paket är för litet för att delas");
   // What the first packet's adaptation field says (the clock, above all) stays in it.
   const field = payloadAt > 5 ? packet.subarray(5, payloadAt) : Buffer.alloc(0);
   const out: Buffer[] = [];
   // The first keeps as little as possible: its field may already be full.
-  const rest = Math.ceil((payload.length - 1) / (n - 1));
+  const rest = Math.ceil((payload.length - keep) / (n - 1));
   let from = 0;
   for (let i = 0; i < n; i++) {
     const left = n - 1 - i;
-    const size = i === 0 ? 1 : Math.min(rest, payload.length - from - left);
+    const size = i === 0 ? keep : Math.min(rest, payload.length - from - left);
     const p = Buffer.alloc(PACKET, 0xff);
     packet.copy(p, 0, 0, 4);
     if (i > 0) p[1] &= ~0x40;
