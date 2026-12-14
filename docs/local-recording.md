@@ -172,6 +172,29 @@ sent with `final: true` when the match is over. The answer, also that of
 | `failed` | Something went wrong, `error` says what in Swedish | Keeps the files |
 | `deleted` | The admin has deleted the match | Keeps the files, tells the photographer |
 
+The answer to `POST /api/recordings` also has `"manifestAccepted": true | false`: whether
+the platform has what this manifest says. An older platform does not send it. `false` is
+not an error and comes with `200`; `state` says what applies instead. The same manifest
+again answers `true` and changes nothing.
+
+**A late answer to "Vilken match är det?", or a late result.** While the state is `waiting`
+or `failed` the newest manifest replaces the one before. When it is `processing`, `done` or
+`not_needed` only which match it was (`matchId`, `matchDate`, `team`, `opponent`) and the
+`result` events can still change. Send the whole manifest again, `final: true`, with
+the same parts and other events, also after the files have been deleted.
+
+- A recording without `streamIds` is moved to the match: the replay, its highlights, its MVP
+  and the opponent's space. Another opponent's space gets a new code, so a code already given
+  out stops showing them. A match made for the recording disappears when nothing is left on
+  it. One the admin entered stays.
+- For a recording with `streamIds` the stream decides. Its manifest is accepted, for the result's
+  sake, but the replay stays on its match.
+- The result is set unless a newer one is there, whoever set it. `at` decides. The 24-hour
+  limit does not apply here. A result that is no longer in the manifest is not taken away.
+- `false` is answered when the match is deleted, when the new `matchId` has been removed from
+  the schedule, when parts or other events differ, when a manifest that is not final comes after the
+  final one, and when its `sentAt` is up to 10 minutes older than the newest's.
+
 `need` is `all` when any of this holds: nothing was broadcast; the stream has a gap;
 an event says `drop` or `reduced`; a highlight is pending; the recording is of
 better quality than the broadcast; or the platform cannot tell.
@@ -242,6 +265,16 @@ upp efter matchen."
   Without `matchId` the match of today with those teams is found or made.
 
 `MatchSummary` has `notLive`, and the text goes away once the match has a replay or is live.
+
+**"Sluta sända, fortsätt spela in"**: the camera sends the same `PUT` when the stream has
+ended. A match in `GET /api/matches` then has `restLater: true` while its `status` is `ended`,
+and viewers read "Sändningen är avslutad. Hela matchen läggs upp efteråt." It goes away when
+
+- the replay has been made from a phone's recording, or the recording was `not_needed`,
+- that camera broadcasts the match again, or sends `"on": false`,
+- the replay is deleted, or 14 days have passed.
+
+It is only said when the camera that sent the `PUT` has broadcast the match itself.
 
 ## 5. Copies outside the app (#283)
 

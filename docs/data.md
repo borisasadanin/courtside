@@ -37,6 +37,10 @@ Telefonen raderar sin kopia när reprisen är klar, eller när plattformen säge
 ligger en lista över inspelningen: lag, datum, kamerans namn, och när någon tryckte på stjärnan, paus eller satte
 resultatet.
 
+Fotografen kan svara på vilken match det var, eller sätta resultatet, när reprisen redan finns. Då flyttas
+reprisen, klippen och motståndarens klipp till rätt match. Är det ett annat motståndarlag får de en ny kod, och
+den gamla slutar visa klippen.
+
 - Går delar av inspelningen inte att läsa, och sändningen saknar bild där, behåller telefonen sin kopia även om
   reprisen byts.
 - Den gamla reprisen och det uppladdade raderas sju dagar efter att reprisen byttes. Saknas reprisen då utan att
@@ -48,7 +52,7 @@ resultatet.
   bort ur spelschemat innan inspelningen har kommit.
 
 Vilka inspelningar som är på väg står i `config/recordings.json`: kameran, lagen, datumet och hur långt den har
-kommit. Det kan bara admin se. När matchen tas bort finns bara slumpade id:n kvar där. Posten försvinner efter ett år.
+kommit, och vad telefonen senast sa om match och resultat. Det kan bara admin se. När matchen tas bort finns bara slumpade id:n kvar där. Posten försvinner efter ett år.
 
 Tas en match bort försvinner resultatet och bilderna med den. Inställningar och koder ligger i `<klubbnamn>config`.
 
@@ -60,7 +64,9 @@ Lagen från matcher som spelades in innan registret fanns läggs in i registret 
 uppdateras. Att det är gjort noteras i `config/backfill.json`, så att ett lag ni tar bort inte kommer tillbaka.
 
 Matcherna under *Hantera → Matcher* ligger i `config/matches.json`: datum, tid, plats och de två lagen (lagets
-id i registret och dess namn), och om matchen inte sänds utan läggs upp efteråt.
+id i registret och dess namn), och om matchen inte sänds utan läggs upp efteråt. Slutar en kamera sända men
+fortsätter spela in sparas när den sa det och vilken kamera det var. Tittarna ser bara att hela matchen läggs
+upp efteråt, i högst 14 dagar.
 Varje inspelning vet vilken match den hör till. En match som filmats utan att väljas i schemat läggs in där av
 sig själv. Resultatet ligger kvar på inspelningen, och matchen visar det från
 sin senaste inspelning som har ett. En match utan inspelningar kan tas bort under Matcher. Har den inspelningar
