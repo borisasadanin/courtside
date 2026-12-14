@@ -45,4 +45,8 @@ final class EventOutbox: ObservableObject {
     /// Call before reconnecting a broadcast.
     @discardableResult
     func flush() async -> Bool { true }
+
+    /// Where to send the picture after a `resume` the platform has answered. Nil
+    /// when it has not: the address the broadcast started with is then still right.
+    func rtmpUrl(for streamId: String) -> String? { nil }
 }
