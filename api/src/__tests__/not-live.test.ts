@@ -1,0 +1,69 @@
+/**
+ * A match that is filmed but not broadcast (#300): viewers are told it comes
+ * afterwards, until it is there.
+ */
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { Platform } from "./film-fakes.js";
+
+vi.mock("../mp4-converter.js", () => ({ extractSegmentFrame: vi.fn(async () => Buffer.from("jpg")) }));
+
+let p: Platform;
+beforeEach(async () => { p = new Platform(); await p.start(); });
+afterEach(() => p.stop());
+
+const teams = { ownTeamName: "Hemmalaget", opponentName: "Gästerna" };
+const match = async (id: string) => (await p.call("GET", `/api/matches/${id}`)).body;
+const recordingOnly = (body: object) => p.call("PUT", "/api/broadcast/recording-only", body);
+
+describe("a match that is not broadcast", () => {
+  it("is marked by the admin, and can be unmarked", async () => {
+    const made = await p.call("POST", "/api/admin/matches", { date: "2026-12-12", ...teams, notLive: true });
+    expect(made.body.notLive).toBe(true);
+    expect((await match(made.body.id)).notLive).toBe(true);
+    // Another change leaves it
+    await p.call("PUT", `/api/admin/matches/${made.body.id}`, { venue: "Sporthallen" });
+    expect((await match(made.body.id)).notLive).toBe(true);
+    await p.call("PUT", `/api/admin/matches/${made.body.id}`, { notLive: false });
+    expect(await match(made.body.id)).not.toHaveProperty("notLive");
+    expect((await p.call("PUT", `/api/admin/matches/${made.body.id}`, { notLive: "ja" })).status).toBe(400);
+  });
+
+  it("is marked by the camera on the match it picked", async () => {
+    const id = await p.match();
+    expect(await match(id)).not.toHaveProperty("notLive");
+    expect(await recordingOnly({ on: true, matchId: id })).toMatchObject({ status: 200, body: { matchId: id } });
+    expect((await match(id)).notLive).toBe(true);
+    await recordingOnly({ on: false, matchId: id });
+    expect(await match(id)).not.toHaveProperty("notLive");
+  });
+
+  it("is found, or made, by its teams", async () => {
+    const id = await p.match();
+    const found = await recordingOnly({ on: true, team: "Hemmalaget", opponent: "Gästerna" });
+    expect(found.body.matchId).toBe(id);
+    const made = await recordingOnly({ on: true, team: "Hemmalaget", opponent: "Bortalaget" });
+    expect(made.body.matchId).not.toBe(id);
+    expect((await match(made.body.matchId)).notLive).toBe(true);
+    // Taking it back never makes a match
+    expect((await recordingOnly({ on: false, team: "Hemmalaget", opponent: "Nykomlingarna" })).status).toBe(404);
+  });
+
+  it("says nothing of it once the match is live or has a replay", async () => {
+    const id = await p.match();
+    await recordingOnly({ on: true, matchId: id });
+    const stream = (await p.open({ name: "Kamera", deviceId: "phone-1", matchId: id })).body.id;
+    expect(await match(id)).toMatchObject({ status: "live" });
+    expect(await match(id)).not.toHaveProperty("notLive");
+    await p.film(stream, 20);
+    await p.end(stream);
+    expect(await match(id)).toMatchObject({ status: "ended" });
+    expect(await match(id)).not.toHaveProperty("notLive");
+  });
+
+  it("takes only a camera's or an admin's word, and an answer of yes or no", async () => {
+    const id = await p.match();
+    expect((await p.call("PUT", "/api/broadcast/recording-only", { on: true, matchId: id }, {})).status).toBe(401);
+    expect((await recordingOnly({ matchId: id })).status).toBe(400);
+    expect((await recordingOnly({ on: true, matchId: "unknown" })).status).toBe(404);
+  });
+});

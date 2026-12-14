@@ -163,6 +163,16 @@ describe("GET /match/:id", () => {
     expect(res.body).toContain('og:description" content="Söndag 8 november 2026 kl. 14:00 · Sporthallen · Test Courtside. Matchen sänds live."');
   });
 
+  it("does not promise a broadcast for a match that is put up afterwards", async () => {
+    const own = await teams.create({ name: "P12", own: true });
+    const opponent = await teams.create({ name: "Hornets" });
+    const match = await matches.create({ date: "2026-11-08", ownTeamId: own.id, opponentId: opponent.id, notLive: true });
+    const res = await app.inject({ url: `/match/${match.id}`, headers: crawler });
+    expect(res.body).toContain("Matchen sänds inte live. Den läggs upp efter matchen.");
+    storage.vods.push(recording("rec1", match.id));
+    expect((await app.inject({ url: `/match/${match.id}`, headers: crawler })).body).toContain("Se reprisen.");
+  });
+
   it("leaves the time out once the match is played", async () => {
     const own = await teams.create({ name: "P12", own: true });
     const opponent = await teams.create({ name: "Hornets" });
