@@ -28,7 +28,7 @@ enum APIError: LocalizedError {
 }
 
 /// Why the broadcast is paused. Only a period break starts a new period.
-enum PauseType: String {
+enum PauseType: String, Codable {
     case period, timeout
 
     /// What the club's sport calls this break.
@@ -272,7 +272,7 @@ final class APIService {
     }
 
     /// Whose highlight a clip is. Only sent to platforms that support guest spaces.
-    enum ClipTeam: String {
+    enum ClipTeam: String, Codable {
         case own
         case opponent
     }
