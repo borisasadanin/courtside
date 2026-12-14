@@ -329,7 +329,8 @@ describe("when something goes wrong", () => {
     upload(long);
     await complete(long);
     await recordings.idle();
-    expect((await status(long)).body).toMatchObject({ state: "done" });
+    // The broadcast has no picture of the second one: the phone must keep it (see "bad pieces")
+    expect((await status(long)).body).toMatchObject({ state: "failed", error: expect.stringMatching(/^Reprisen är bytt, men 0:10 av matchen saknas/) as never });
     const names = index(id).split("\n").filter((l) => l && !l.startsWith("#"));
     const hole = names.slice(10, 15);
     expect(hole.every((n) => n.startsWith("p1_"))).toBe(true);
@@ -432,8 +433,8 @@ describe("a match the platform has lost without anyone deleting it", () => {
     const id = await broadcast();
     const made = (await p.call("POST", `/api/streams/${id}/clip`, { clientId: "press-0001", timestamp: iso(20) }, phone)).body;
     real.vods = [];
-    bad.add("30 10");
-    const long = phoneRecording(START, [part(0, 60), part(62, 138)], {
+    bad.add("30 10"); // only in the first part, which the broadcast has
+    const long = phoneRecording(START, [part(0, 60), part(62, 28)], {
       streamIds: [id], liveQuality: "high", events: [{ id: "l", type: "live", at: iso(0), streamId: id }, ...presses],
     });
     await run(long);
@@ -531,6 +532,387 @@ describe("a match the platform has lost without anyone deleting it", () => {
   });
 });
 
+/** What is played, by where it comes from: ["p1001 x30", "pause1 x1", …]. */
+function playing(id: string): string[] {
+  const out: [string, number][] = [];
+  for (const line of index(id).split("\n").filter((l) => l && !l.startsWith("#"))) {
+    const from = line.split("_")[0] + (line.includes("_1f7c8a52_") ? "b" : "");
+    if (out.at(-1)?.[0] === from) out.at(-1)![1]++;
+    else out.push([from, 1]);
+  }
+  return out.map(([from, n]) => `${from} x${n}`);
+}
+const go = async (rec: Phone, scope = "all") => {
+  await send(rec);
+  upload(rec);
+  await complete(rec, scope);
+  await recordings.idle();
+  return (await status(rec)).body;
+};
+const lostSegments = (id: string) => index(id).split("\n").filter((l) => l && !l.startsWith("#") && !real.files.has(`${id}/${l}`));
+const live = (id: string) => [{ id: "l", type: "live", at: iso(0), streamId: id }];
+const second = { recordingId: "1f7c8a52-3b1d-4c6e-9a70-5d2e8b4f1c33" };
+
+describe("the network gone before a pause", () => {
+  it("gives one pause, where it was pressed, with the number it had", async () => {
+    const { id } = (await p.open({ name: "Läktaren", deviceId: "phone-1", team: "Hemmalaget", opponent: "Gästerna" }, phone)).body;
+    await p.film(id, 60);
+    p.wait(60);
+    await p.pause(id, { type: "period", at: iso(120) });
+    p.wait(60);
+    await p.resume(id, { at: iso(180) });
+    await p.film(id, 60);
+    await p.end(id);
+    const rec = phoneRecording(START, [part(0, 120, "pause"), part(180, 60)], {
+      streamIds: [id], liveQuality: "low",
+      events: [
+        { id: "l", type: "live", at: iso(0), streamId: id }, { id: "p", type: "pause", at: iso(120), pauseType: "period" },
+        { id: "r", type: "resume", at: iso(180) },
+      ],
+    });
+    expect(await go(rec)).toMatchObject({ state: "done" });
+    expect(playing(id)).toEqual(["p1001 x60", "pause1 x1", "p1002 x30"]);
+    expect(real.vod(id).pauses).toMatchObject([{ n: 1, type: "period", at: iso(120), resumedAt: iso(180) }]);
+    expect(real.vod(id).gaps).toBeUndefined();
+  });
+});
+
+describe("a match filmed on after its highlights were made", () => {
+  it("keeps the next recording in order, and touches only the one the phone has picture of", async () => {
+    const a = await broadcast();
+    const rec = recordingOf(a, { liveQuality: "low", events: [{ id: "l", type: "live", at: iso(0), streamId: a }, clip("press-0001", 30)] });
+    expect((await go(rec, "clips")).state).toBe("waiting");
+    expect(real.clips).toHaveLength(1);
+    p.wait(60);
+    const b = (await p.open({ name: "Läktaren", deviceId: "phone-1", team: "Hemmalaget", opponent: "Gästerna" }, phone)).body.id;
+    for (let i = 0; i < 3; i++) {
+      if (i > 0) {
+        await p.pause(b);
+        p.wait(20);
+        await p.resume(b);
+      }
+      await p.film(b, 20);
+    }
+    await p.end(b);
+    expect(real.vod(b).continues).toBe(a);
+    const before = { index: index(b), vod: real.vod(b) };
+    expect(playing(b)).toEqual(["p1 x10", "pause1 x1", "p2 x10", "pause2 x1", "p3 x10"]);
+    await complete(rec);
+    await recordings.idle();
+    expect((await status(rec)).body.state).toBe("done");
+    expect(playing(a)).toEqual(["p1001 x30"]);
+    expect(index(b)).toBe(before.index);
+    expect(real.vod(b)).toEqual(before.vod);
+  });
+
+  it("tells how little is missing between them, when the phone has filled some of it", async () => {
+    const a = await broadcast();
+    p.wait(60);
+    const b = (await p.open({ name: "Läktaren", deviceId: "phone-1", team: "Hemmalaget", opponent: "Gästerna" }, phone)).body.id;
+    await p.film(b, 60);
+    await p.end(b);
+    expect(real.vod(b).gaps).toMatchObject([{ before: "p1_seg_00000.ts", seconds: 60 }]);
+    // It filmed 40 s longer than it could send
+    const rec = phoneRecording(START, [part(0, 100)], { streamIds: [a], liveQuality: "low", events: [{ id: "l", type: "live", at: iso(0), streamId: a }] });
+    expect(await go(rec)).toMatchObject({ state: "done" });
+    expect(playing(b)).toEqual(["p1 x30"]);
+    expect(real.vod(b).gaps).toHaveLength(1);
+    expect(Math.abs(real.vod(b).gaps![0].seconds - 20)).toBeLessThanOrEqual(4);
+  });
+});
+
+describe("the ids a phone sends", () => {
+  const shared = () => [...real.files.keys()].filter((k) => /^(config|guest|clips)\//.test(k) && !/^config\/(recordings|delet|matches|teams)/.test(k)).sort();
+  const others = () => {
+    for (const k of ["config/pins.json", "guest/space1/x.mp4", "clips/ab12cd35/y.mp4", "ab12cd35/p1_seg_00000.ts"]) real.files.set(k, Buffer.from("x"));
+  };
+  const deletedWhileWorking = (id: string) => {
+    (recordings["services"] as { repack?: unknown }).repack = async (...args: Parameters<typeof repackPiece>) => {
+      if (repacked.length === 2) await p.call("DELETE", `/api/vod/${id}`);
+      return fakeRepack(...args);
+    };
+  };
+
+  it("never delete anything but the match that was deleted", async () => {
+    const id = await broadcast();
+    others();
+    const before = shared();
+    // Also one that looks right, but is nobody's deletion: it may be all there is of another match
+    const rec = recordingOf(id, { liveQuality: "low", streamIds: [id, "config", "guest", "clips", "ab12cd35"] });
+    await send(rec);
+    upload(rec);
+    deletedWhileWorking(id);
+    p.wait(400); // no replay will come for the last one
+    await complete(rec);
+    await recordings.idle();
+    expect((await status(rec)).body.state).toBe("deleted");
+    expect(shared()).toEqual(before);
+    expect(real.files.has("ab12cd35/p1_seg_00000.ts")).toBe(true);
+    expect([...real.files.keys()].filter((k) => k.startsWith(`${id}/`) || k.startsWith("uploads/"))).toEqual([]);
+  });
+
+  it("nor do those of a record that is already stored", async () => {
+    const id = await broadcast();
+    others();
+    const before = shared();
+    const rec = recordingOf(id, { liveQuality: "low" });
+    await send(rec);
+    upload(rec);
+    const list = JSON.parse(real.files.get("config/recordings.json")!.toString());
+    list[0].streamIds = [id, "config", "guest", "clips", ""];
+    list[0].streamId = "config";
+    real.files.set("config/recordings.json", Buffer.from(JSON.stringify(list)));
+    deletedWhileWorking(id);
+    p.wait(400);
+    await complete(rec);
+    await recordings.idle();
+    await p.call("DELETE", `/api/vod/${id}`);
+    await recordings.idle();
+    expect(shared()).toEqual(before);
+  });
+});
+
+describe("a stream that is in memory but not in the index", () => {
+  it("is not a deleted one: its files are kept and it gets its replay", async () => {
+    vi.spyOn(real, "addVodEntry").mockRejectedValueOnce(new Error("storage is away"));
+    const id = await broadcast();
+    expect(real.vods).toEqual([]);
+    const files = [...real.files.keys()].filter((k) => k.startsWith(`${id}/`));
+    expect(files.length).toBeGreaterThan(30);
+    expect(await go(recordingOf(id, { liveQuality: "low" }))).toMatchObject({ state: "done" });
+    for (const k of files) expect(real.files.has(k), k).toBe(true);
+    expect(playing(id)).toEqual(["p1001 x30"]);
+    expect(real.vod(id).localRecording).toBeDefined();
+  });
+});
+
+describe("two phones' recordings of one match", () => {
+  it.each([["at once", 0], ["when the old replay has been cleaned away", 8 * DAY]])("the one held up does not undo the other's, tried again %s", async (_when, later) => {
+    const id = await broadcast();
+    const A = recordingOf(id, { liveQuality: "low" });
+    const B = phoneRecording(START, [part(0, 20)], { streamIds: [id], liveQuality: "low", events: live(id), ...second });
+    // B has its plan, and is cut off before the swap
+    await send(B);
+    upload(B);
+    real.failing = (what, key) => { if (what === "write" && key === `${id}/index.m3u8`) throw new Error("storage is away"); };
+    await complete(B);
+    await recordings.idle();
+    real.failing = null;
+    expect(real.files.has(`uploads/${second.recordingId}/state/plan.json`)).toBe(true);
+    expect(await go(A)).toMatchObject({ state: "done" });
+    expect(playing(id)).toEqual(["p1001 x30"]);
+    p.wait(later);
+    await recordings.sweep();
+    await recordings.resume();
+    await recordings.idle();
+    expect((await status(B)).body.state).toBe("done");
+    // B's twenty seconds, and the rest still A's
+    expect(playing(id)).toEqual(["p1001b x10", "p1001 x20"]);
+    expect(lostSegments(id)).toEqual([]);
+    // And when all of it is cleaned, what is played is still there and nothing else is
+    p.wait(8 * DAY);
+    await recordings.sweep();
+    p.wait(8 * DAY);
+    await recordings.sweep();
+    expect(lostSegments(id)).toEqual([]);
+    expect([...real.files.keys()].filter((k) => k.startsWith(`${id}/p1_seg`))).toEqual([]);
+  });
+});
+
+describe("bad pieces", () => {
+  const long = (id: string) => phoneRecording(START, [part(0, 600)], { streamIds: [id], liveQuality: "low", events: live(id) });
+
+  it("are never answered `done` while nobody else has the picture, but the better replay is shown", async () => {
+    const id = await broadcast();
+    for (const s of [300, 310, 320, 330, 340]) bad.add(`${s} 10`);
+    const rec = long(id);
+    expect(await go(rec)).toMatchObject({ state: "failed", missing: [], error: "Reprisen är bytt, men 0:50 av matchen saknas i den: de delarna av inspelningen gick inte att läsa." });
+    expect(playing(id)).toEqual(["p1001 x275"]);
+    expect(real.vod(id).gaps).toMatchObject([{ seconds: 50 }]);
+    expect((await p.call("GET", "/api/admin/recordings")).body[0]).toMatchObject({ state: "failed", swapped: true });
+    // Asked again when the trouble is over: only those are done again, and now it is whole
+    const before = repacked.length;
+    bad.clear();
+    await complete(rec);
+    await recordings.idle();
+    expect((await status(rec)).body).toMatchObject({ state: "done", error: null });
+    expect(repacked.length - before).toBe(5);
+    expect(playing(id)).toEqual(["p1001 x300"]);
+    expect(real.vod(id)).toMatchObject({ durationSeconds: 600 });
+    expect(real.vod(id).gaps).toBeUndefined();
+    // The broadcast's, exchanged the first time, is cleaned away like after any swap
+    p.wait(8 * DAY);
+    await recordings.sweep();
+    expect([...real.files.keys()].filter((k) => /\/p1_seg|\/index\.before/.test(k) || k.startsWith("uploads/"))).toEqual([]);
+    expect(lostSegments(id)).toEqual([]);
+  });
+
+  it("do not make it `done` the next time either, if they are still bad", async () => {
+    const id = await broadcast();
+    bad.add("300 10");
+    const rec = long(id);
+    await go(rec);
+    await complete(rec);
+    await recordings.idle();
+    expect((await status(rec)).body.state).toBe("failed");
+    // After 30 days it is given up here: the old replay goes, the one that is shown stays
+    p.wait(31 * DAY);
+    await recordings.sweep();
+    expect(lostSegments(id)).toEqual([]);
+    expect([...real.files.keys()].filter((k) => k.includes("/p1_seg") || k.startsWith("uploads/"))).toEqual([]);
+  });
+
+  it("are tried again also when the whole was refused for them", async () => {
+    const id = await broadcast();
+    for (const d of ["0 10", "10 10", "20 10"]) bad.add(d);
+    const rec = recordingOf(id, { liveQuality: "low" });
+    expect((await go(rec)).state).toBe("failed");
+    const before = repacked.length;
+    bad.clear();
+    await complete(rec);
+    await recordings.idle();
+    expect((await status(rec)).body).toMatchObject({ state: "done", error: null });
+    expect(repacked.length - before).toBe(3);
+    expect(playing(id)).toEqual(["p1001 x30"]);
+  });
+
+  it("do not keep a match that was never broadcast from being shown", async () => {
+    for (const s of [0, 10, 20]) bad.add(`${s} 10`);
+    const rec = phoneRecording(START, [part(0, 100)], { mode: "local", liveQuality: null });
+    p.wait(200);
+    const answer = await go(rec);
+    expect(answer).toMatchObject({ state: "failed", error: expect.stringMatching(/0:30 av matchen saknas/) as never });
+    expect((await p.call("GET", "/api/vod")).body).toMatchObject([{ id: answer.streamId, durationSeconds: 70 }]);
+  });
+});
+
+describe("a server in trouble", () => {
+  it("only puts the work off: no room, and nothing is taken for broken", async () => {
+    const id = await broadcast();
+    const rec = recordingOf(id, { liveQuality: "low" });
+    (recordings["services"] as { repack?: unknown }).repack = async () => { throw new Error("för lite plats på servern"); };
+    expect((await go(rec)).state).toBe("processing");
+    useFakes();
+    await recordings.resume();
+    await recordings.idle();
+    expect((await status(rec)).body.state).toBe("done");
+  });
+
+  it("does not skip a highlight because ffmpeg was killed", async () => {
+    const id = await broadcast();
+    const { convertSegmentsToMp4 } = await import("../mp4-converter.js");
+    vi.mocked(convertSegmentsToMp4).mockRejectedValueOnce(Object.assign(new Error("Command failed"), { cmd: "ffmpeg", stderr: "", killed: false, signal: "SIGKILL" }));
+    const rec = recordingOf(id, { liveQuality: "low", events: [clip("press-0001", 30)] });
+    expect((await go(rec)).state).toBe("processing");
+    expect(real.clips).toEqual([]);
+    await recordings.resume();
+    await recordings.idle();
+    expect((await status(rec)).body.state).toBe("done");
+    expect(real.clips).toHaveLength(1);
+    // And all of it at the lowest priority
+    expect(vi.mocked(convertSegmentsToMp4).mock.lastCall![1]).toEqual({ background: true });
+  });
+
+  it("failing while the highlights are made early does not make the recording a failed one", async () => {
+    const id = await broadcast();
+    const rec = recordingOf(id, { liveQuality: "low", events: [clip("press-0001", 30)] });
+    (recordings["services"] as { repack?: unknown }).repack = async () => { throw new Error("no"); };
+    await go(rec, "clips");
+    for (let i = 0; i < 12; i++) {
+      recordings["enqueue"](rec.manifest.recordingId);
+      await recordings.idle();
+    }
+    expect((await status(rec)).body).toMatchObject({ state: "waiting", error: null });
+    useFakes();
+    await complete(rec);
+    await recordings.idle();
+    expect((await status(rec)).body.state).toBe("done");
+  });
+
+  it("is why the broadcast's word is not enough: the phone's is needed when a segment is not there", async () => {
+    const id = await broadcast();
+    real.files.delete(`${id}/p1_seg_00010.ts`);
+    expect((await send(recordingOf(id))).body).toMatchObject({ state: "waiting", need: "all" });
+  });
+});
+
+describe("a stop that could not be noted (#292)", () => {
+  const finalize = async (id: string) => {
+    // What finalizeOrphanedVods does an hour later (streams.ts)
+    await real.updateVodEntry(id, { stoppedAt: real.vod(id).createdAt });
+    const { finishRecording } = await import("../films.js");
+    await finishRecording(id, console as never);
+  };
+
+  it.each([["", false], [", also when the index cannot be read just then", true]])("does not bring the broadcast's replay back over the phone's%s", async (_how, away) => {
+    const { id } = (await p.open({ name: "Läktaren", deviceId: "phone-1" }, phone)).body;
+    await p.film(id, 60);
+    const update = real.updateVodEntry;
+    real.updateVodEntry = async (which, change) => {
+      if (change.stoppedAt) throw new Error("storage is away");
+      return update(which, change);
+    };
+    await p.end(id);
+    real.updateVodEntry = update;
+    expect(playing(id)).toEqual(["p1 x30"]);
+    expect((await go(recordingOf(id, { liveQuality: "low" }))).state).toBe("done");
+    await real.updateVodEntry(id, { stoppedAt: real.vod(id).createdAt });
+    if (away) vi.spyOn(real, "readVodIndex").mockRejectedValueOnce(new Error("storage is away"));
+    const { finishRecording } = await import("../films.js");
+    await finishRecording(id, console as never);
+    expect(playing(id)).toEqual(["p1001 x30"]);
+    await finalize(id);
+    expect(playing(id)).toEqual(["p1001 x30"]);
+  });
+});
+
+describe("deleted just as its manifest arrives", () => {
+  it("stays deleted, with nothing about the match left", async () => {
+    const id = await broadcast();
+    const rec = recordingOf(id, { liveQuality: "low" });
+    await send(rec);
+    const read = real.readVodIndex;
+    real.readVodIndex = async () => {
+      const index = await read();
+      real.readVodIndex = read;
+      await p.call("DELETE", `/api/vod/${id}`);
+      return index;
+    };
+    expect((await send(rec)).body).toMatchObject({ state: "deleted", need: "none" });
+    expect((await status(rec)).body.state).toBe("deleted");
+    expect((await p.call("GET", "/api/admin/recordings")).body).toEqual([]);
+    expect([...real.files.keys()].filter((k) => k.startsWith("uploads/"))).toEqual([]);
+    expect(real.files.get("config/recordings.json")!.toString()).not.toContain("Läktaren");
+  });
+});
+
+describe("while a match is being broadcast", () => {
+  it("rests between the pieces, three times as long as each took, and works on when it is over", async () => {
+    const id = await broadcast();
+    const rests: number[] = [];
+    let busy = true;
+    Object.assign(recordings["services"], {
+      busy: () => busy,
+      rest: async (ms: number) => { rests.push(ms); if (rests.length === 4) busy = false; },
+      repack: async (...args: Parameters<typeof repackPiece>) => {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        return fakeRepack(...args);
+      },
+    });
+    expect((await go(recordingOf(id, { liveQuality: "low" }))).state).toBe("done");
+    expect(rests).toHaveLength(4);
+    expect(Math.min(...rests)).toBeGreaterThan(25);
+    expect(Math.max(...rests)).toBeLessThanOrEqual(20_000);
+  });
+
+  it("is told by the streams that are on", async () => {
+    const services = recordings["services"];
+    const { id } = (await p.open({ name: "Läktaren", deviceId: "phone-1" }, phone)).body;
+    expect(services.busy!()).toBe(true);
+    await p.end(id);
+  });
+});
+
 describe("highlights that are not to come back", () => {
   it("are a deleted one of the opponent's, and any when the space has expired", async () => {
     const id = await broadcast();
@@ -605,6 +987,56 @@ describe("a match that was never broadcast (#298)", () => {
     const match = (await p.call("GET", "/api/matches")).body.find((m: { id: string }) => m.id === matchId);
     expect(match).toMatchObject({ status: "ended", recordingIds: [done.streamId] });
     expect(match.notLive).toBeUndefined();
+  });
+
+  describe("that the admin has removed from the schedule", () => {
+    const remove = (matchId: string) => p.call("DELETE", `/api/admin/matches/${matchId}`);
+
+    it.each([["before the manifest came", 0], ["before the upload", 1], ["while it was being made", 2]])("does not come back, removed %s", async (_when, step) => {
+      const matchId = await p.match();
+      p.wait(300);
+      const rec = local({ matchId });
+      if (step === 0) expect((await remove(matchId)).status).toBe(204);
+      await send(rec);
+      if (step === 1) expect((await remove(matchId)).status).toBe(204);
+      if (step < 2) expect((await status(rec)).body.state).toBe("deleted");
+      upload(rec);
+      if (step === 2) {
+        (recordings["services"] as { repack?: unknown }).repack = async (...args: Parameters<typeof repackPiece>) => {
+          if (repacked.length === 2) expect((await remove(matchId)).status).toBe(204);
+          return fakeRepack(...args);
+        };
+      }
+      await complete(rec);
+      await recordings.idle();
+      expect((await status(rec)).body.state).toBe("deleted");
+      expect(real.vods).toEqual([]);
+      expect(real.clips).toEqual([]);
+      expect((await p.call("GET", "/api/matches")).body).toEqual([]);
+      await recordings.sweep();
+      expect([...real.files.keys()].filter((k) => k.startsWith("uploads/") || /^[0-9a-f]{8}\//.test(k))).toEqual([]);
+    });
+
+    it("keeps its recording when it could not be removed after all", async () => {
+      const matchId = await p.match();
+      p.wait(300);
+      const rec = local({ matchId });
+      real.failing = (what, key) => { if (what === "write" && key === "config/matches.json") throw new Error("storage is away"); };
+      expect((await remove(matchId)).status).toBe(500);
+      real.failing = null;
+      expect((await make(rec)).state).toBe("done");
+      // And then it has a recording, which is what is deleted
+      expect((await remove(matchId)).status).toBe(409);
+    });
+
+    it("says nothing about one that was broadcast", async () => {
+      const matchId = await p.match();
+      const id = await broadcast();
+      real.vods = real.vods.map(({ matchId: _, ...v }) => v);
+      (await import("../state.js")).streamMeta.clear();
+      expect((await remove(matchId)).status).toBe(204);
+      expect(await go(recordingOf(id, { liveQuality: "low", matchId }))).toMatchObject({ state: "done" });
+    });
   });
 
   it("never overwrites the admin's result", async () => {

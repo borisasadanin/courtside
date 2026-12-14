@@ -1,6 +1,7 @@
 /**
  * Shared in-memory state — imported by route modules.
  */
+import { availableParallelism, loadavg } from "node:os";
 import { RestreamerClient } from "./restreamer.js";
 import { OscInstanceManager } from "./osc-manager.js";
 import { MinioClient } from "./minio.js";
@@ -133,5 +134,8 @@ export function initServices(r: RestreamerClient, m: MinioClient, o: OscInstance
   recordings = new Recordings({
     storage: m, pendingClips, deletedMarks, guestSpaces, matches,
     streams: streamMeta, liveClips: clipsByStream, log: console, now: () => Date.now(),
+    // A broadcast that is on, or a machine with more to do than it can: sponsor
+    // films, highlights being cut, or whatever else runs beside the platform.
+    busy: () => collectors.size > 0 || loadavg()[0] > availableParallelism(),
   });
 }

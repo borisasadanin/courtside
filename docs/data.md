@@ -26,7 +26,7 @@ det trycktes och ett slumpat id, så att samma tryck aldrig ger två klipp. Finn
 väntar trycket i `config/pending-clips.json`: tid, lag, eventuell text och vilken inspelning det gäller. Det syns
 aldrig för tittarna, och raderas när det blir ett klipp eller när matchen tas bort.
 
-När ni tar bort en match eller ett klipp sparas dess id i `config/deleted-marks.json`, så att en telefon som
+När ni tar bort en match, ett klipp eller en match ur spelschemat sparas dess id i `config/deleted-marks.json`, så att en telefon som
 skickar något senare inte kan ta tillbaka det. Där finns bara slumpade id:n och när de togs bort. Poster som är
 äldre än ett år rensas nästa gång något tas bort.
 
@@ -37,12 +37,15 @@ Telefonen raderar sin kopia när reprisen är klar, eller när plattformen säge
 ligger en lista över inspelningen: lag, datum, kamerans namn, och när någon tryckte på stjärnan, paus eller satte
 resultatet.
 
+- Går delar av inspelningen inte att läsa, och sändningen saknar bild där, behåller telefonen sin kopia även om
+  reprisen byts.
 - Den gamla reprisen och det uppladdade raderas sju dagar efter att reprisen byttes. Saknas reprisen då utan att
   ni har tagit bort den, ligger allt kvar.
 - En uppladdning som inte rörts på 30 dagar raderas.
 - Motståndarens klipp försvinner 14 dagar efter matchen som vanligt, även om de gjordes först efter uppladdningen.
 - Tar ni bort matchen raderas det uppladdade direkt, och telefonen får veta det om den försöker skicka mer. En
-  uppladdning som pågick just då rensas inom en timme.
+  uppladdning som pågick just då rensas inom en timme. Detsamma gäller en match som inte sändes och som ni tar
+  bort ur spelschemat innan inspelningen har kommit.
 
 Vilka inspelningar som är på väg står i `config/recordings.json`: kameran, lagen, datumet och hur långt den har
 kommit. Det kan bara admin se. När matchen tas bort finns bara slumpade id:n kvar där. Posten försvinner efter ett år.

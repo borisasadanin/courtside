@@ -11,7 +11,9 @@
  *   work.json      which pieces are repackaged, into which segments, and which
  *                  highlights are made
  *   plan.json      the new replay, once it has been checked. From then on the
- *                  run only carries the plan out.
+ *                  run only carries the plan out, as long as it is still about
+ *                  the replay there is: another camera's recording of the same
+ *                  match may have been swapped in meanwhile.
  *
  * The order is: repackage every piece into new segments beside the old ones
  * (nobody sees them), put the film together, check it, then swap each
@@ -19,6 +21,15 @@
  * seven days, so a viewer in the middle of the old replay goes on watching,
  * and so do clips that could not be remade. If the check fails nothing has
  * been changed.
+ *
+ * The phone deletes its files when the recording is `done`, and they may be the
+ * only copy. So nothing that can pass is taken for an answer: a server without
+ * room or memory is tried again (server-trouble.ts), and a piece that cannot be
+ * used, where the broadcast has no picture either, is told to the caller, who
+ * lets the phone keep its files although the replay is swapped.
+ *
+ * Other work goes first: every ffmpeg runs at the lowest priority, and while
+ * something is being broadcast the run rests between its steps.
  *
  * How a film of several recordings is divided is told in recording-timeline.ts.
  */
@@ -42,9 +53,10 @@ import type { PendingClips } from "./pending-clips.js";
 import { filesOf, initName, pieceName, placeOf, type ClipEvent, type Manifest, type ManifestPart, type ManifestPiece } from "./recording-manifest.js";
 import { BadPiece, repackPiece, type RepackedSegment } from "./recording-repack.js";
 import { measure } from "./recording-ts.js";
+import { isServerTrouble } from "./server-trouble.js";
 import {
   assembleFilm, clipWindow, gapsOf, layoutOf, pauseNumber, PHONE_PART, placeBroadcast, playlistOf, problemWith,
-  readPlaylist, recordingAt, secondsOf,
+  isPhoneSegment, readPlaylist, recordingAt, secondsOf, uncoveredSeconds,
   type Film, type FilmItem, type Layout, type PhonePause, type PhoneSegment, type PlacedSegment, type StoredRecording,
 } from "./recording-timeline.js";
 import type { StreamMeta } from "./state.js";
@@ -70,7 +82,10 @@ export interface RecordingServices {
   liveClips: Map<string, HighlightClip[]>;
   log: Log;
   now: () => number;
+  /** Whether something else needs the machine: a broadcast that is on, above all. */
+  busy?: () => boolean;
   repack?: typeof repackPiece;
+  rest?: (ms: number) => Promise<void>;
 }
 
 /** What the processing needs to know of the recording besides its manifest. */
@@ -83,6 +98,8 @@ export interface JobInfo {
   streamId: string;
   /** Server clock minus phone clock, ms. */
   skewMs: number;
+  /** Counts how many times the phone has asked. Pieces that could not be used are tried again each time. */
+  attempt: number;
 }
 
 /** The check said no, or the recording cannot be used. The message is for the admin, in Swedish. */
@@ -129,8 +146,8 @@ interface DoneSegment {
 
 interface Work {
   layout?: Layout;
-  /** By the piece's file name. `bytes` tells a piece that was filmed or sent anew. */
-  pieces: Record<string, { bytes: number; bad?: string; segments: DoneSegment[] }>;
+  /** By the piece's file name. `bytes` tells a piece that was filmed or sent anew, `attempt` when a bad one was tried. */
+  pieces: Record<string, { bytes: number; bad?: string; attempt?: number; segments: DoneSegment[] }>;
   /** What each highlight was last made from, so it is not made twice. */
   clips: Record<string, string>;
   /** Recordings that were not in the index, and are put there with the swap. */
@@ -140,6 +157,8 @@ interface Work {
 }
 
 interface Plan {
+  /** Made when the phone asked for this time: the next time, more of its pieces may be usable. */
+  attempt: number;
   film: Film;
   recordings: {
     id: string;
@@ -150,7 +169,11 @@ interface Plan {
     pauses: RecordedPause[];
     gaps: RecordingGap[];
     newPauses: number[];
+    /** Files of earlier plans for the same recording, to be deleted with those of `before`. */
+    old?: string[];
   }[];
+  /** Recordings of the film that the phone has nothing of. They are left as they are, but for a gap at their beginning that the phone has filled. */
+  gaps?: { id: string; gaps: RecordingGap[] }[];
 }
 
 async function readJson<T>(storage: RecordingStorage, key: string): Promise<T | null> {
@@ -165,8 +188,18 @@ function writeJson(storage: RecordingStorage, key: string, value: unknown): Prom
 /** Save work.json after this many pieces: at most so many are done again after a restart. */
 const SAVE_EVERY = 10;
 
+/**
+ * While something else needs the machine, rest this many times as long as each
+ * step took: a quarter of the time is spent working. A piece of 10 s takes a
+ * second or two, so a whole match is still ready within a few hours.
+ */
+const REST_FACTOR = 3;
+const MAX_REST_MS = 20_000;
+
 /** How long a request waits for a replay being put together. */
 const FINISH_MS = 10_000;
+
+const sleep = (ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms); });
 
 async function within(ms: number, done: Promise<unknown>): Promise<boolean> {
   let timer: NodeJS.Timeout | undefined;
@@ -356,6 +389,11 @@ export async function whyNeeded(services: RecordingServices, manifest: Manifest,
 
   const stored = await readFilm(services, film, manifest, skewMs);
   const { recordings, placed } = stored;
+  // The phone deletes its copy on the answer, so the playlist's word is not enough.
+  for (const r of recordings) {
+    const sizes = await services.storage.listSizes(`${r.id}/p`);
+    if (r.playlist.some((s) => !sizes.get(`${r.id}/${s.file}`))) return "some of the broadcast's picture is not in storage";
+  }
   if (recordings.some((r) => r.playlist.every((s) => pauseNumber(s.file) !== null || !r.savedAt.has(s.file)))) return "nothing tells when the broadcast was filmed";
   const { fresh, space } = await highlightsOf(services, film, manifest, skewMs, stored);
   const guestOpen = space ? deleteAfter(space).getTime() > services.now() : true;
@@ -381,9 +419,26 @@ export async function whyNeeded(services: RecordingServices, manifest: Manifest,
 // --- The run ---
 
 /**
+ * Whether the admin has removed this match from the schedule (#298). Only for a
+ * recording nothing was broadcast of: a match that was is deleted by its
+ * recordings. Both must say so, as a removal that failed may have been noted.
+ */
+export async function matchRemoved(
+  { deletedMarks, matches }: Pick<RecordingServices, "deletedMarks" | "matches">,
+  { matchId, streamIds }: { matchId?: string; streamIds: string[] },
+): Promise<boolean> {
+  if (!matchId || streamIds.length > 0) return false;
+  return (await deletedMarks.has("match", matchId)) && (await matches.summary(matchId)) === null;
+}
+
+/**
  * Do what is left for a recording. With "clips" only the highlights whose
  * pieces are there; with "all" the whole replay. `stillWanted` throws
  * MatchGone when the match was deleted; it is asked between all steps.
+ *
+ * Returns how many seconds of the match only the phone can have: pieces that
+ * could not be used, where the broadcast has no picture. While there are any,
+ * the phone must keep its files.
  */
 export async function processRecording(
   services: RecordingServices,
@@ -391,27 +446,27 @@ export async function processRecording(
   manifest: Manifest,
   scope: "clips" | "all",
   stillWanted: () => void,
-): Promise<void> {
+): Promise<{ unusableSeconds: number }> {
   const { storage, log } = services;
   const run = new Run(services, job, manifest, stillWanted);
   try {
     await run.prepare();
     // A match that was never broadcast, or that the platform has lost, has
     // nothing to put its clips on until its replay is ready.
-    if (scope === "clips" && run.restores) return;
     if (scope === "clips") {
-      await run.highlightsOnly();
-      return;
+      if (!run.restores) await run.highlightsOnly();
+      return { unusableSeconds: 0 };
     }
     let plan = await readJson<Plan>(storage, planKey(job.recordingId));
-    if (!plan) {
+    if (!plan || !(await run.stands(plan))) {
       await run.repackAll();
-      plan = await run.makePlan();
+      plan = await run.makePlan(plan);
     }
     await run.swap(plan);
     await run.remakeHighlights(plan.film.items, true);
     await run.renewCover(plan);
     log.info(`Recording ${job.recordingId}: the replay of ${plan.recordings.map((r) => r.id).join(", ")} is swapped`);
+    return { unusableSeconds: run.unusable(plan) };
   } finally {
     await run.cleanUp();
   }
@@ -470,19 +525,41 @@ class Run {
       this.stored = await readFilm(this.services, this.film, manifest, job.skewMs);
     }
     const restored = [...new Set([...(this.work.restored ?? []), ...missing])];
-    if (!this.work.layout || restored.length > (this.work.restored ?? []).length) {
-      // Decided once: a segment's folder must not change between two runs.
-      this.work.layout ??= layoutOf(this.stored.recordings, this.stored.placed);
+    // Kept between runs, as a segment's folder must not change. But a match can
+    // have been filmed on since its highlights were made.
+    this.layout = layoutOf(this.stored.recordings, this.stored.placed, this.work.layout);
+    const grown = !this.work.layout || this.layout.some((l) => !this.work.layout!.some((k) => k.recording === l.recording));
+    if (grown) this.moveHome();
+    if (grown || restored.length > (this.work.restored ?? []).length) {
+      this.work.layout = this.layout;
       this.work.restored = restored;
       await this.save();
     }
-    this.layout = this.work.layout;
+  }
+
+  /** Pieces whose segments now belong in another recording's folder are repackaged into it. */
+  private moveHome(): void {
+    for (const part of this.manifest.parts) {
+      for (const piece of part.pieces) {
+        const name = pieceName(part.n, piece.n);
+        const away = this.work.pieces[name]?.segments.some((s) =>
+          recordingAt(this.layout, this.phoneTime(part.startedAt) + (s.start + s.duration / 2) * 1000) !== s.recording);
+        if (away) delete this.work.pieces[name];
+      }
+    }
   }
 
   /** Throws MatchGone when the deletion of any of these is noted: the only thing that says a match is deleted. */
   private async notDeleted(ids: string[]): Promise<void> {
     this.stillWanted();
     for (const id of ids) if (await this.services.deletedMarks.has("stream", id)) throw new MatchGone();
+    if (await matchRemoved(this.services, { matchId: this.manifest.matchId, streamIds: this.job.streamIds })) throw new MatchGone();
+  }
+
+  /** Let others at the machine after something that took `ms`. */
+  private async rest(ms: number): Promise<void> {
+    if (!this.services.busy?.()) return;
+    await (this.services.rest ?? sleep)(Math.min(MAX_REST_MS, ms * REST_FACTOR));
   }
 
   /**
@@ -551,9 +628,11 @@ class Run {
   private async repack(part: ManifestPart, piece: ManifestPiece): Promise<void> {
     this.stillWanted();
     const name = pieceName(part.n, piece.n);
-    if (this.work.pieces[name]?.bytes === piece.bytes) return;
+    const done = this.work.pieces[name];
+    if (done?.bytes === piece.bytes && (!done.bad || done.attempt === this.job.attempt)) return;
 
-    const { recordingId } = this.job;
+    const began = performance.now();
+    const { recordingId, attempt } = this.job;
     this.dir ??= await mkdtemp(join(tmpdir(), "recording-"));
     if (this.header?.part !== part.n) {
       const path = join(this.dir, "init.mp4");
@@ -587,8 +666,9 @@ class Run {
       await rm(out, { recursive: true, force: true });
       await rm(path, { force: true });
     }
-    this.work.pieces[name] = { bytes: piece.bytes, ...(bad && { bad }), segments };
+    this.work.pieces[name] = { bytes: piece.bytes, ...(bad && { bad, attempt }), segments };
     if (++this.unsaved >= SAVE_EVERY) await this.save();
+    await this.rest(performance.now() - began);
   }
 
   private async fetch(name: string, bytes: number, path: string): Promise<void> {
@@ -614,23 +694,68 @@ class Run {
     return events.flatMap((e, i) => {
       if (e.type !== "pause") return [];
       const next = events.slice(i + 1).find((x) => x.type === "resume" || x.type === "pause");
-      return [{ type: e.pauseType, at: this.phoneTime(e.at), ...(next?.type === "resume" && { resumedAt: this.phoneTime(next.at) }) }];
+      return [{ type: e.pauseType, said: Date.parse(e.at), at: this.phoneTime(e.at), ...(next?.type === "resume" && { resumedAt: this.phoneTime(next.at) }) }];
     });
   }
 
   // --- The new replay ---
 
-  async makePlan(): Promise<Plan> {
+  /**
+   * Whether a plan is still about the replay there is. Another recording of the
+   * match may have been swapped in since, and its picture must not be undone,
+   * nor segments pointed at that have been deleted.
+   */
+  async stands(plan: Plan): Promise<boolean> {
+    if (plan.attempt !== this.job.attempt) return false;
+    for (const r of plan.recordings) {
+      const now = await this.storage.readFileIfExists(this.storage.vodPlaylistKey(r.id));
+      if (now !== r.before && now !== r.after) return false;
+      const sizes = await this.storage.listSizes(`${r.id}/p`);
+      if (readPlaylist(r.after).some((s) => isPhoneSegment(s.file) && !sizes.get(`${r.id}/${s.file}`))) return false;
+    }
+    return true;
+  }
+
+  /** Seconds of the match that are only in pieces that could not be used. */
+  unusable(plan: Plan): number {
+    return uncoveredSeconds(plan.film, this.manifest.parts.flatMap((part) =>
+      part.pieces
+        .filter((piece) => this.work.pieces[pieceName(part.n, piece.n)]?.bad)
+        .map((piece) => ({ start: this.phoneTime(part.startedAt) + piece.start * 1000, duration: piece.duration }))));
+  }
+
+  /** `earlier`: the plan this one takes the place of. */
+  async makePlan(earlier: Plan | null = null): Promise<Plan> {
     this.stillWanted();
     const { recordings, playlists, placed } = this.stored;
     const film = assembleFilm(recordings, placed, this.layout, this.phoneSegments(), this.phonePauses());
     await this.check(film);
 
     const gaps = gapsOf(film);
+    const itemsOf = (id: string) => film.items.filter((i) => i.recording === id);
+    // Only what the phone has something of is written, and what would otherwise be in no list.
+    const changed = recordings.filter((r) => {
+      const items = itemsOf(r.id);
+      return items.some((i) => i.from === "phone") || (items.length > 0 && !!this.work.restored?.includes(r.id));
+    });
+    const left = recordings.filter((r) => !changed.includes(r)).flatMap((r) => {
+      const noted = this.film.find((e) => e.id === r.id)?.gaps;
+      const first = itemsOf(r.id)[0]?.file;
+      if (!noted?.some((g) => g.before === first)) return [];
+      const still = gaps.get(r.id)?.filter((g) => g.before === first) ?? [];
+      return [{ id: r.id, gaps: [...still, ...noted.filter((g) => g.before !== first)] }];
+    });
+    const oldOf = (id: string): string[] => {
+      const r = earlier?.recordings.find((x) => x.id === id);
+      return r ? [...new Set([...(r.old ?? []), ...readPlaylist(r.before ?? "").map((e) => e.file), ...readPlaylist(r.after).map((e) => e.file)])] : [];
+    };
     const plan: Plan = {
+      attempt: this.job.attempt,
       film,
-      recordings: recordings.map((r) => {
-        const items = film.items.filter((i) => i.recording === r.id);
+      ...(left.length > 0 && { gaps: left }),
+      recordings: changed.map((r) => {
+        const items = itemsOf(r.id);
+        const old = oldOf(r.id);
         const pauses = film.pauses.filter((p) => p.recording === r.id);
         return {
           id: r.id,
@@ -642,6 +767,7 @@ class Run {
           gaps: gaps.get(r.id) ?? [],
           // Those noted but never put in the old replay may lack their marker too.
           newPauses: pauses.map((p) => p.n).filter((n) => !r.playlist.some((e) => pauseNumber(e.file) === n)),
+          ...(old.length > 0 && { old }),
         };
       }),
     };
@@ -704,7 +830,9 @@ class Run {
       for (const s of this.stored.placed.get(r.id) ?? []) filmed[s.file] ??= Math.round(s.start);
       for (const i of plan.film.items) if (i.recording === r.id && i.from !== "pause") filmed[i.file] = Math.round(i.start);
       await writeJson(storage, filmedKey(r.id), filmed);
-      if (r.before !== null) await storage.uploadBuffer(backupKey(r.id, job.recordingId), r.before, "application/vnd.apple.mpegurl");
+      // The first one is the replay as it was before this recording, also when it is swapped again.
+      const backup = backupKey(r.id, job.recordingId);
+      if (r.before !== null && (await storage.objectSize(backup)) === null) await storage.uploadBuffer(backup, r.before, "application/vnd.apple.mpegurl");
     }
     const ids = plan.recordings.map((r) => r.id);
     await this.notDeleted(ids);
@@ -717,6 +845,7 @@ class Run {
       const update: Partial<VodEntry> = { durationSeconds: r.durationSeconds, localRecording, gaps: r.gaps.length > 0 ? r.gaps : undefined, pauses: r.pauses.length > 0 ? r.pauses : undefined };
       if (!(await storage.updateVodEntry(r.id, update))) await this.addEntry(r.id, ids, update);
     }
+    for (const { id, gaps } of plan.gaps ?? []) await storage.updateVodEntry(id, { gaps: gaps.length > 0 ? gaps : undefined });
     if (this.restores) await this.joinFilm(ids);
     // Deleted between the look and the writing: then it has come back, and goes again.
     await this.notDeleted(ids);
@@ -843,22 +972,27 @@ class Run {
         await make();
         return true;
       } catch (err) {
-        if (!isFfmpegError(err) && !isMissing(err)) throw err;
+        if (isServerTrouble(err) || (!isFfmpegError(err) && !isMissing(err))) throw err;
         services.log.warn(err, `Recording ${job.recordingId}: highlight ${id} could not be made`);
         return false;
       }
     };
+    const thenRest = async (work: () => Promise<unknown>): Promise<void> => {
+      const began = performance.now();
+      await work();
+      await this.rest(performance.now() - began);
+    };
 
     for (const { clip, at, press } of own) {
       const window = clipWindow(items, at);
-      if (window?.some((i) => i.from === "phone")) await each(clip.id, () => this.makeOwn(clip.streamId, window, swapped, press, clip));
+      if (window?.some((i) => i.from === "phone")) await thenRest(() => each(clip.id, () => this.makeOwn(clip.streamId, window, swapped, press, clip)));
     }
     const guestEnds = space ? deleteAfter(space).getTime() : this.matchEnd() + GUEST_RETENTION_MS;
     const guestOpen = guestEnds > services.now();
     if (guestOpen && space) {
       for (const { clip, at, press } of guest) {
         const window = clipWindow(items, at);
-        if (window?.some((i) => i.from === "phone")) await each(clip.id, () => this.remakeGuest(space.id, clip, window, press));
+        if (window?.some((i) => i.from === "phone")) await thenRest(() => each(clip.id, () => this.remakeGuest(space.id, clip, window, press)));
       }
     }
     for (const press of fresh) {
@@ -866,12 +1000,12 @@ class Run {
       if (!window) continue;
       if (press.team === "opponent" && !guestOpen) continue;
       // The press itself may arrive at the same time (late-clips.ts): one of us makes the clip.
-      await pressLock(press.clientId, async () => {
+      await thenRest(() => pressLock(press.clientId, async () => {
         const made = await each(press.clientId, () => press.team === "own"
           ? this.makeOwn(recordingAt(this.layout, press.at), window, swapped, press)
           : this.makeGuest(window, press));
         if (made) await services.pendingClips.remove((p) => p.clientId === press.clientId);
-      });
+      }));
     }
     // A highlight for a guest space that is gone will never be made.
     if (!guestOpen) {
@@ -893,8 +1027,9 @@ class Run {
       const key = `${i.recording}/${i.file}`;
       segments.push({ key, data: await this.storage.downloadBuffer(key) });
     }
-    const mp4 = await convertSegmentsToMp4(segments);
-    const jpg = await extractThumbnail(mp4, 2).catch((err) => {
+    const mp4 = await convertSegmentsToMp4(segments, { background: true });
+    const jpg = await extractThumbnail(mp4, 2, { background: true }).catch((err) => {
+      if (isServerTrouble(err)) throw err;
       this.services.log.warn(err, "A highlight got no picture");
       return null;
     });
@@ -1053,7 +1188,8 @@ class Run {
       // Storage failing is worth another try: without a cover from the
       // broadcast there would be none. A frame that cannot be made is not.
       const data = await this.storage.downloadBuffer(`${r.id}/${seg.file}`);
-      const frame = await extractSegmentFrame(data, 1280).catch((err) => {
+      const frame = await extractSegmentFrame(data, 1280, { background: true }).catch((err) => {
+        if (isServerTrouble(err)) throw err;
         this.services.log.warn(err, `Could not renew the cover of ${r.id}`);
         return null;
       });
@@ -1127,15 +1263,15 @@ export async function deleteOldReplay(services: Pick<RecordingServices, "storage
   let deleted = 0;
   for (const r of plan.recordings) {
     const current = playlists.get(r.id);
-    if (r.before === null || current === undefined) continue;
+    if ((r.before === null && !r.old) || current === undefined) continue;
     const used = new Set(readPlaylist(current).map((e) => e.file));
     for (const key of (await storage.listSizes(`clips/${r.id}/`)).keys()) {
       if (!key.endsWith(".m3u8")) continue;
       for (const e of readPlaylist((await storage.readFileIfExists(key)) ?? "")) used.add(e.file);
     }
     // The pause markers are few and small, and films.ts puts them between recordings.
-    const old = readPlaylist(r.before).map((e) => e.file).filter((f) => !used.has(f) && pauseNumber(f) === null);
-    await storage.deleteKeys([...new Set(old)].map((f) => `${r.id}/${f}`).concat(backupKey(r.id, recordingId)));
+    const old = [...new Set([...(r.old ?? []), ...readPlaylist(r.before ?? "").map((e) => e.file)])].filter((f) => !used.has(f) && pauseNumber(f) === null);
+    await storage.deleteKeys(old.map((f) => `${r.id}/${f}`).concat(backupKey(r.id, recordingId)));
     deleted += old.length;
   }
   return deleted;

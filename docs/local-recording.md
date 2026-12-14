@@ -192,6 +192,14 @@ do not try again by itself) and `429 too_many` (100 unfinished recordings: later
 recording is only ever answered `deleted` when a deletion was noted. A stream the platform
 merely does not know is no reason for a phone to throw away what may be the only copy.
 
+A match removed from the schedule counts as deleted for a recording with its `matchId` and
+no `streamIds`. One that was broadcast is deleted by its recordings, as before.
+
+`failed` does not always mean that the old replay is still there. When pieces could not be
+read and the broadcast has no picture in their place, the new replay is shown if it has more
+of the match, and the answer is still `failed`, never `done`: the phone may have the only
+copy. A new `complete` tries those pieces again.
+
 `complete {scope: "clips"}` for a `local` recording answers `202`, but its highlights are
 made with the replay. `POST /clip` with a `clientId` answers `429 too_fast` for a press less
 than 5 s from another: it is refused for good.
@@ -207,7 +215,10 @@ replay consists of. A restart carries on where it was.
   deleted or has expired is never brought back.
 - The new replay is built beside the old one, checked (nothing missing, length, sound) and
   then swapped by writing one file. If the check fails the old one stays. Where the local
-  recording has a hole the broadcast's segments are used.
+  recording has a hole the broadcast's segments are used. A recording of the film that the
+  phone has nothing of is left as it is.
+- While something is being broadcast the work rests three quarters of the time, so a match
+  can take a few hours.
 - The old replay and the uploaded pieces are deleted 7 days after the swap. An upload
   nobody has touched for 30 days is deleted.
 - A `local` recording gets a `VodEntry` like any other when it is ready, dated by the
@@ -216,7 +227,8 @@ replay consists of. A restart carries on where it was.
 ### What the admin sees (#295)
 
 `GET /api/admin/recordings` (admin):
-`[{ recordingId, streamId, matchId, homeTeam, awayTeam, matchDate, cameraName, mode, state, need, receivedBytes, totalBytes, updatedAt, error }]`.
+`[{ recordingId, streamId, matchId, homeTeam, awayTeam, matchDate, cameraName, mode, state, need, receivedBytes, totalBytes, updatedAt, error, swapped? }]`.
+`swapped: true` comes with `failed` when the new replay is shown all the same.
 Ones that are `done` or `not_needed` are listed for 7 days.
 
 ## 4. "Läggs upp efteråt" (#300, #301)

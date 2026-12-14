@@ -357,7 +357,8 @@ export class MatchSchedule {
   }
 
   /** Remove a match that has no recordings. One that has must keep them: they are removed under Inspelningar. */
-  async remove(id: string): Promise<void> {
+  /** `noted` is run when nothing stands in the way, before the match goes; if it fails the match stays. */
+  async remove(id: string, noted?: () => Promise<void>): Promise<void> {
     const vods = await this.storage.readVodIndex();
     await this.exclusive(async (records) => {
       const record = records.find((m) => m.id === id);
@@ -365,6 +366,7 @@ export class MatchSchedule {
       if (this.allRecordingsOf(id, vods).length > 0) {
         throw new MatchError("Matchen har inspelningar. Ta bort dem under Inspelningar först.", 409);
       }
+      await noted?.();
       return { records: records.filter((m) => m.id !== id), result: undefined };
     });
   }

@@ -11,7 +11,8 @@ export const DELETED_MARKS_KEY = "config/deleted-marks.json";
 /** Longer than an upload can wait on a phone, in practice. */
 export const DELETED_MARK_MS = 365 * 24 * 60 * 60 * 1000;
 
-export type DeletedKind = "stream" | "clip";
+/** "match": one removed from the schedule. It may have been removed before its only recording arrived. */
+export type DeletedKind = "stream" | "clip" | "match";
 
 export class DeletedMarks {
   private readonly file: JsonFile<Record<string, string>>;

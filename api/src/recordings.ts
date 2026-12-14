@@ -16,9 +16,10 @@ import { defaultAwayTeam, defaultHomeTeam } from "./club-config.js";
 import { JsonFile } from "./pending-clips.js";
 import { filesOf, highlightFiles, totalBytes, type Manifest } from "./recording-manifest.js";
 import {
-  deleteOldReplay, filmsWith, manifestKey, MatchGone, NotUploaded, NotYet, processRecording, RecordingFailed, uploadPrefix, whyNeeded,
+  deleteOldReplay, filmsWith, manifestKey, MatchGone, matchRemoved, NotUploaded, NotYet, processRecording, RecordingFailed, uploadPrefix, whyNeeded,
   type RecordingServices,
 } from "./recording-job.js";
+import { clock } from "./recording-timeline.js";
 import type { VodEntry } from "./types.js";
 
 export const RECORDINGS_KEY = "config/recordings.json";
@@ -75,6 +76,10 @@ export interface RecordingRecord {
   settledAt?: string;
   /** Its files are gone from storage. */
   cleaned?: boolean;
+  /** How many times the phone has asked for something to be made of it. */
+  attempt?: number;
+  /** Its replay is shown, though the phone must keep its files: `failed`, with some of its pieces unusable. */
+  swapped?: boolean;
 }
 
 /** What the phone is told. */
@@ -96,8 +101,12 @@ export class RecordingError extends Error {
   }
 }
 
-/** A stream's id as the platform makes them (streams.ts). */
+/**
+ * A stream's id as the platform makes them (streams.ts). What a phone sends, and
+ * what is stored of it, is a folder's name only if it looks like this.
+ */
 const STREAM_ID = /^[0-9a-f]{8}$/;
+const isStreamId = (id: string | null | undefined): id is string => typeof id === "string" && STREAM_ID.test(id);
 
 const unknown = () => new RecordingError(404, "not_found", "Inspelningen finns inte på plattformen.");
 const settled = (state: RecordingState) => state === "done" || state === "not_needed" || state === "deleted";
@@ -140,7 +149,8 @@ export class Recordings {
       const i = all.findIndex((r) => r.recordingId === recordingId);
       if (i === -1) return false;
       const update = typeof change === "function" ? change(all[i]) : change;
-      if (!update) return false;
+      // What the admin deleted stays deleted, whatever was under way.
+      if (!update || (all[i].state === "deleted" && update.state && update.state !== "deleted")) return false;
       const next = { ...all[i], ...update };
       return { value: all.map((r, j) => (j === i ? next : r)), result: next };
     });
@@ -154,7 +164,12 @@ export class Recordings {
 
   /** POST /api/recordings. The same manifest again changes nothing. */
   submit(owner: string, manifest: Manifest): Promise<RecordingStatus> {
-    const run = this.arriving.then(() => this.receive(owner, manifest));
+    return this.inTurn(() => this.receive(owner, manifest));
+  }
+
+  /** One request at a time, so that work never begins on a manifest that is being exchanged. */
+  private inTurn<T>(work: () => Promise<T>): Promise<T> {
+    const run = this.arriving.then(work);
     this.arriving = run.catch(() => {});
     return run;
   }
@@ -180,7 +195,9 @@ export class Recordings {
     // Off by the phone's clock, and by the time the request took: the shortest seen is nearest.
     const seen = services.now() - Date.parse(manifest.sentAt);
     const skewMs = before && Math.abs(before.skewMs - seen) < 60_000 ? Math.min(before.skewMs, seen) : seen;
-    const record: RecordingRecord = {
+    // Built on the record as it is when it is written: while this was found out
+    // the admin may have deleted the match, or the work on it have got further.
+    const recordOn = (before: RecordingRecord | undefined): RecordingRecord => ({
       recordingId,
       owner,
       mode: manifest.mode,
@@ -199,25 +216,36 @@ export class Recordings {
       totalBytes: totalBytes(manifest),
       skewMs,
       error: before?.error ?? null,
+      ...(before?.attempt && { attempt: before.attempt }),
+      ...(before?.swapped && { swapped: true }),
       createdAt: before?.createdAt ?? this.timestamp(),
       updatedAt: this.timestamp(),
-    };
+    });
     if (gone) {
-      await this.put(record);
+      await this.put(recordingId, recordOn);
       return this.statusOf((await this.markDeleted(recordingId))!);
     }
     await storage.uploadBuffer(manifestKey(recordingId), JSON.stringify(manifest), "application/json");
-    await this.put(record);
-    return this.statusOf(await this.decide(record, manifest, film), manifest);
+    const { record, written } = await this.put(recordingId, recordOn);
+    if (written) return this.statusOf(await this.decide(record, manifest, film), manifest);
+    // Deleted meanwhile: what was just stored says which match it was.
+    if (record.state === "deleted") await storage.deletePrefix(uploadPrefix(recordingId));
+    return this.statusOf(record);
   }
 
-  private async put(record: RecordingRecord): Promise<void> {
-    await this.file.update((all) => ({
-      value: all.some((r) => r.recordingId === record.recordingId)
-        ? all.map((r) => (r.recordingId === record.recordingId ? record : r))
-        : [...all, record],
-      result: undefined,
-    }));
+  /** Store what `build` makes of the record, unless it has been settled or work has begun on it since it was read. */
+  private async put(recordingId: string, build: (before: RecordingRecord | undefined) => RecordingRecord): Promise<{ record: RecordingRecord; written: boolean }> {
+    let kept: RecordingRecord | undefined;
+    const record = await this.file.update((all) => {
+      const before = all.find((r) => r.recordingId === recordingId);
+      if (before && (settled(before.state) || before.state === "processing")) {
+        kept = before;
+        return false;
+      }
+      const next = build(before);
+      return { value: before ? all.map((r) => (r === before ? next : r)) : [...all, next], result: next };
+    });
+    return record ? { record, written: true } : { record: kept!, written: false };
   }
 
   /**
@@ -229,10 +257,11 @@ export class Recordings {
   private async matchOf(owner: string, manifest: Manifest): Promise<{ gone: boolean; film: VodEntry[]; streamIds: string[] }> {
     const { storage, streams, deletedMarks, log } = this.services;
     // An unknown one becomes a folder in storage, so it must be an id the platform makes.
-    const streamIds = manifest.streamIds.filter((id) => STREAM_ID.test(id));
+    const streamIds = manifest.streamIds.filter(isStreamId);
     for (const id of [manifest.recordingId, ...streamIds]) {
       if (await deletedMarks.has("stream", id)) return { gone: true, film: [], streamIds };
     }
+    if (await matchRemoved(this.services, { matchId: manifest.matchId, streamIds })) return { gone: true, film: [], streamIds };
     if (streamIds.length === 0) return { gone: false, film: [], streamIds };
 
     const entries = await storage.readVodIndex();
@@ -275,7 +304,9 @@ export class Recordings {
       return record;
     }
     services.log.info(`Recording ${record.recordingId} is not needed: the broadcast was whole and as good`);
-    return (await this.patch(record.recordingId, { state: "not_needed", need: "none", settledAt: this.timestamp() })) ?? record;
+    return (await this.patch(record.recordingId, (r) =>
+      // Asked to work on it after all, or deleted, while this was found out
+      r.state === "waiting" && !r.wants ? { state: "not_needed", need: "none", settledAt: this.timestamp() } : null)) ?? (await this.find(record.recordingId)) ?? record;
   }
 
   /** GET /api/recordings/:id */
@@ -322,7 +353,7 @@ export class Recordings {
       need: record.need,
       missing,
       // Until the replay of a match that was never broadcast can be opened, it has none.
-      streamId: record.streamIds.length > 0 || record.state === "done" ? record.streamId : null,
+      streamId: record.streamIds.length > 0 || record.state === "done" || record.swapped ? record.streamId : null,
       receivedBytes,
       totalBytes: record.totalBytes,
       error: record.error,
@@ -350,6 +381,12 @@ export class Recordings {
   async complete(owner: string, recordingId: string, scope: "clips" | "all"): Promise<{ accepted: boolean; status: RecordingStatus }> {
     const record = await this.own(owner, recordingId);
     if (record.state !== "waiting" && record.state !== "failed") return { accepted: true, status: await this.statusOf(record) };
+    return this.inTurn(() => this.begin(owner, recordingId, scope));
+  }
+
+  private async begin(owner: string, recordingId: string, scope: "clips" | "all"): Promise<{ accepted: boolean; status: RecordingStatus }> {
+    const record = await this.own(owner, recordingId);
+    if (record.state !== "waiting" && record.state !== "failed") return { accepted: true, status: await this.statusOf(record) };
     const manifest = await this.manifest(recordingId);
     if (!manifest.final) throw new RecordingError(409, "not_final", "Matchen filmas fortfarande.");
     const status = await this.statusOf(record, manifest);
@@ -360,9 +397,11 @@ export class Recordings {
     const next = await this.patch(recordingId, (r) => {
       // Another request, or the admin, was quicker.
       if (r.state !== "waiting" && r.state !== "failed") return null;
+      // Asked anew: what could not be used the last time is tried again.
+      const attempt = (r.attempt ?? 0) + 1;
       return scope === "all"
-        ? { state: "processing", wants: "all", error: null, receivedBytes: r.totalBytes, updatedAt: this.timestamp() }
-        : { wants: r.wants ?? "clips", updatedAt: this.timestamp() };
+        ? { state: "processing", wants: "all", attempt, error: null, receivedBytes: r.totalBytes, updatedAt: this.timestamp() }
+        : { wants: r.wants ?? "clips", attempt, updatedAt: this.timestamp() };
     });
     if (next) this.enqueue(recordingId);
     return { accepted: true, status: await this.statusOf(next ?? (await this.own(owner, recordingId)), manifest) };
@@ -378,7 +417,7 @@ export class Recordings {
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
       .map((r) => ({
         recordingId: r.recordingId,
-        streamId: r.streamIds.length > 0 || r.state === "done" ? r.streamId : null,
+        streamId: r.streamIds.length > 0 || r.state === "done" || r.swapped ? r.streamId : null,
         matchId: r.matchId ?? null,
         homeTeam: r.homeTeam,
         awayTeam: r.awayTeam,
@@ -391,6 +430,8 @@ export class Recordings {
         totalBytes: r.totalBytes,
         updatedAt: r.updatedAt,
         error: r.error,
+        // `failed`, and yet shown: the old replay is not the one viewers get
+        ...(r.state === "failed" && r.swapped && { swapped: true }),
       }));
   }
 
@@ -401,6 +442,16 @@ export class Recordings {
   async matchDeleted(streamIds: string[]): Promise<void> {
     for (const r of await this.file.read()) {
       if (r.state !== "deleted" && [r.streamId, ...r.streamIds].some((id) => id !== null && streamIds.includes(id))) await this.markDeleted(r.recordingId);
+    }
+  }
+
+  /**
+   * The admin removed a match from the schedule. What a camera filmed of it
+   * without broadcasting, and has not finished sending, must not bring it back.
+   */
+  async matchRemoved(matchId: string): Promise<void> {
+    for (const r of await this.file.read()) {
+      if (r.matchId === matchId && r.mode === "local" && r.streamIds.length === 0 && !settled(r.state)) await this.markDeleted(r.recordingId);
     }
   }
 
@@ -467,14 +518,22 @@ export class Recordings {
     const { services } = this;
     let record = await this.find(recordingId);
     if (!record?.wants || settled(record.state)) return;
-    if (!record.streamId) {
+    if (!isStreamId(record.streamId) || !record.streamIds.every(isStreamId)) {
       // A match that was never broadcast: its replay's id, chosen once.
-      record = (await this.patch(recordingId, (r) => ({ streamId: r.streamId ?? crypto.randomUUID().slice(0, 8) })))!;
+      record = await this.patch(recordingId, (r) => {
+        const streamIds = r.streamIds.filter(isStreamId);
+        return { streamIds, streamId: isStreamId(r.streamId) ? r.streamId : streamIds[0] ?? crypto.randomUUID().slice(0, 8) };
+      });
+      if (!record) return;
     }
     const scope = record.wants!;
     const started = services.now();
+    // The highlights are only made early: that failing says nothing about the
+    // recording, and the whole of it may have been asked for since.
+    const stop = (update: Partial<RecordingRecord>) => this.patch(recordingId, (r) =>
+      r.wants !== scope ? null : { wants: undefined, ...(scope === "all" && update) });
     try {
-      await processRecording(
+      const { unusableSeconds } = await processRecording(
         services,
         {
           recordingId,
@@ -482,6 +541,7 @@ export class Recordings {
           streamIds: record.streamIds,
           streamId: record.streamId!,
           skewMs: record.skewMs,
+          attempt: record.attempt ?? 0,
         },
         await this.manifest(recordingId),
         scope,
@@ -494,6 +554,12 @@ export class Recordings {
         if (r.state === "deleted") return null;
         // The rest may have come while the highlights were made: then it is in line already.
         if (scope === "clips") return r.wants === "clips" ? { wants: undefined } : null;
+        if (unusableSeconds > 0) {
+          // The new replay is shown, as it has more of the match. But what is
+          // missing from it may be on the phone, which deletes its files on `done`.
+          const error = `Reprisen är bytt, men ${clock(Math.max(1, unusableSeconds))} av matchen saknas i den: de delarna av inspelningen gick inte att läsa.`;
+          return { state: "failed", swapped: true, wants: undefined, error };
+        }
         return { state: "done", need: "none", wants: undefined, error: null, settledAt: this.timestamp() };
       });
       services.log.info(`Recording ${recordingId}: ${scope} ready in ${Math.round((services.now() - started) / 1000)} s`);
@@ -506,28 +572,29 @@ export class Recordings {
         this.later(recordingId, NOT_YET_MS);
       } else if (err instanceof NotUploaded) {
         services.log.warn(`Recording ${recordingId}: ${err.message} is not in storage any more`);
-        await this.patch(recordingId, { state: "waiting", wants: undefined });
+        await stop({ state: "waiting" });
       } else if (err instanceof RecordingFailed) {
         services.log.warn(`Recording ${recordingId} failed: ${err.message}`);
-        await this.patch(recordingId, { state: "failed", wants: undefined, error: err.message });
+        await stop({ state: "failed", error: err.message });
       } else {
         services.log.warn(err, `Recording ${recordingId}: trouble while processing`);
         if (!this.retry(recordingId)) {
-          await this.patch(recordingId, { state: "failed", wants: undefined, error: "Något gick fel på servern. Den gamla reprisen ligger kvar." });
+          await stop({ state: "failed", error: "Något gick fel på servern." });
         }
       }
     }
   }
 
   /**
-   * What a run had time to write for a match whose deletion is noted. One of
-   * its recordings that is in the index and not marked itself is left alone.
+   * What a run had time to write for a match whose deletion is noted. Only what
+   * is deleted itself, or was made by the run: a recording whose own deletion is
+   * not noted is left alone, whether the index has it or not.
    */
   private async removeTraces(record: RecordingRecord): Promise<void> {
     const { storage, services } = this;
-    const there = new Set((await storage.readVodIndex()).map((e) => e.id));
-    for (const id of new Set([...record.streamIds, ...(record.streamId ? [record.streamId] : [])])) {
-      if (there.has(id) && !(await services.deletedMarks.has("stream", id))) continue;
+    const made = record.streamIds.filter(isStreamId).length === 0 ? record.streamId : null;
+    for (const id of new Set([...record.streamIds, record.streamId].filter(isStreamId))) {
+      if (id !== made && !(await services.deletedMarks.has("stream", id))) continue;
       await storage.removeVodEntry(id);
       await storage.removeClipEntries((c) => c.streamId === id);
       services.liveClips.delete(id);
@@ -545,7 +612,9 @@ export class Recordings {
     const age = (iso: string | undefined) => (iso ? now - Date.parse(iso) : 0);
     for (const r of await this.file.read()) {
       try {
-        if (settled(r.state)) {
+        if (!settled(r.state) && (await matchRemoved(services, r))) {
+          await this.markDeleted(r.recordingId);
+        } else if (settled(r.state)) {
           if (!r.cleaned && r.state === "deleted") {
             // An address handed out before the deletion works for a day: what came by it goes too.
             await storage.deletePrefix(uploadPrefix(r.recordingId));
@@ -564,6 +633,8 @@ export class Recordings {
             await this.forget(r.recordingId);
           }
         } else if (r.state !== "processing" && age(r.updatedAt) > ABANDONED_MS) {
+          // With some of it unusable its replay was swapped all the same: the old one goes as after any swap.
+          if (r.swapped && (await deleteOldReplay(services, r.recordingId)) === null) continue;
           const files = await storage.deletePrefix(uploadPrefix(r.recordingId));
           await this.forget(r.recordingId);
           services.log.info(`Recording ${r.recordingId}: not touched for 30 days, deleted ${files} files`);

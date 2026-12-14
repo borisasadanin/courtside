@@ -24,7 +24,7 @@
  * asked, and for a clip not even its label: a label like "Ella's three" is
  * exactly what the request was about.
  */
-import { clipsByStream, deletedMarks, pendingClips, recordings, streamMeta } from "./state.js";
+import { clipsByStream, deletedMarks, matches, pendingClips, recordings, streamMeta } from "./state.js";
 import { forgetLivePicture } from "./match-images.js";
 import type { MinioClient } from "./minio.js";
 import type { HighlightClip } from "./types.js";
@@ -72,6 +72,17 @@ export async function deleteFilm(minio: MinioClient, recordingIds: string[]): Pr
     all.files += one.files;
   }
   return all;
+}
+
+/**
+ * Remove a match from the schedule. Only one without recordings can be removed,
+ * but a camera may have one that has not arrived yet (#298): it is answered
+ * `deleted`, and the match does not come back with it.
+ */
+export async function removeScheduledMatch(matchId: string): Promise<void> {
+  await matches.remove(matchId, () => deletedMarks.mark("match", [matchId]));
+  // What is missed here is found when the recording is asked about, worked on or cleaned.
+  await recordings.matchRemoved(matchId).catch((err) => console.warn("Could not delete what cameras have uploaded of a removed match:", err));
 }
 
 /** Delete one clip. Its match, and the segments the match plays from, stay. */
