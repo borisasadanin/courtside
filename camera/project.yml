@@ -38,8 +38,8 @@ targets:
         SWIFT_EMIT_LOC_STRINGS: true
         GENERATE_INFOPLIST_FILE: true
         INFOPLIST_FILE: CourtsideCamera/Info.plist
-        CURRENT_PROJECT_VERSION: 10
-        MARKETING_VERSION: 1.7.0
+        CURRENT_PROJECT_VERSION: 11
+        MARKETING_VERSION: 1.8.0
         PRODUCT_BUNDLE_IDENTIFIER: $(COURTSIDE_BUNDLE_ID)
         INFOPLIST_KEY_UISupportedInterfaceOrientations: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
         DEVELOPMENT_TEAM: ""
