@@ -14,6 +14,8 @@ import crypto from "node:crypto";
 // ffmpeg-static exports the path to the ffmpeg binary
 import { createRequire } from "node:module";
 import { absoluteLogoUrl } from "./club-config.js";
+import { measure } from "./recording-ts.js";
+import { isPhoneSegment } from "./recording-timeline.js";
 import { giveWay } from "./server-trouble.js";
 const require = createRequire(import.meta.url);
 const ffmpegPath: string = require("ffmpeg-static");
@@ -178,6 +180,30 @@ export async function extractSegmentFrame(segment: Buffer, maxWidth = 1280, opti
 }
 
 /**
+ * Put together the segments of a phone's recording that run on from one another.
+ *
+ * ffmpeg's concat places each file where it thinks that the one before it ended,
+ * which leaves a hole of some 20 ms in the sound at every seam. The phone's
+ * segments have one clock and unbroken counters (recording-ts.ts), so joined they
+ * are one stream. The broadcast's are left to concat, as before.
+ */
+function joinPhoneSegments(segments: SegmentInput[]): Buffer[] {
+  const out: Buffer[][] = [];
+  let before: { videoEnd: number; audioEnd: number } | null = null;
+  for (const { key, data } of segments) {
+    let m: ReturnType<typeof measure> = null;
+    if (isPhoneSegment(key.split("/").at(-1)!)) {
+      try { m = measure(data); } catch { /* concat may still make something of it */ }
+    }
+    const runsOn = m && before && Math.abs(m.videoStart - before.videoEnd) < 0.005 && Math.abs(m.audioStart - before.audioEnd) < 0.005;
+    if (runsOn) out.at(-1)!.push(data);
+    else out.push([data]);
+    before = m;
+  }
+  return out.map((run) => (run.length === 1 ? run[0] : Buffer.concat(run)));
+}
+
+/**
  * Convert an ordered list of .ts segment buffers into a single MP4 buffer.
  * Uses ffmpeg concat demuxer with -c copy (remux, no re-encoding).
  */
@@ -196,9 +222,9 @@ export async function convertSegmentsToMp4(
   try {
     // Write segments to temp files
     const segFiles: string[] = [];
-    for (let i = 0; i < segments.length; i++) {
+    for (const [i, data] of joinPhoneSegments(segments).entries()) {
       const segPath = join(workDir, `seg${i}.ts`);
-      await writeFile(segPath, segments[i].data);
+      await writeFile(segPath, data);
       segFiles.push(segPath);
     }
 
