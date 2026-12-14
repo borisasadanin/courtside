@@ -52,7 +52,7 @@ import type { HighlightClip, MatchResult, RecordedPause, RecordingGap, VodEntry 
 
 export type RecordingStorage = Pick<MinioClient,
   | "readFileIfExists" | "uploadBuffer" | "downloadBuffer" | "downloadToFile" | "objectSize" | "listSizes" | "deleteKeys" | "deletePrefix"
-  | "presignPut" | "readVodIndex" | "addVodEntry" | "updateVodEntry" | "readClipsIndex" | "addClipEntry" | "updateClipEntry"
+  | "presignPut" | "readVodIndex" | "addVodEntry" | "updateVodEntry" | "removeVodEntry" | "removeClipEntries" | "readClipsIndex" | "addClipEntry" | "updateClipEntry"
   | "vodPlaylistKey" | "clipManifestKey" | "clipMp4Key" | "clipThumbnailKey">;
 
 export type Log = Pick<FastifyBaseLogger, "info" | "warn" | "error">;
@@ -87,7 +87,12 @@ export interface JobInfo {
 
 /** The check said no, or the recording cannot be used. The message is for the admin, in Swedish. */
 export class RecordingFailed extends Error {}
-/** The match has been deleted: stop, and leave nothing behind. */
+/**
+ * The match has been deleted, and that was noted (deleted-marks.ts): stop, and
+ * leave nothing behind. Never thrown because an entry is missing from the index:
+ * it is written without waiting when a broadcast starts and can fail, and the
+ * phone's recording may then be the only copy of the match.
+ */
 export class MatchGone extends Error {}
 /** A file that was there is not any more, or has another size: the phone must send it again. */
 export class NotUploaded extends Error {}
@@ -128,6 +133,8 @@ interface Work {
   pieces: Record<string, { bytes: number; bad?: string; segments: DoneSegment[] }>;
   /** What each highlight was last made from, so it is not made twice. */
   clips: Record<string, string>;
+  /** Recordings that were not in the index, and are put there with the swap. */
+  restored?: string[];
   /** The id the opponent's space gets, when the first clip in it is made here. */
   guestSpace?: string;
 }
@@ -338,6 +345,7 @@ const END_SLACK_MS = 15_000;
  */
 export async function whyNeeded(services: RecordingServices, manifest: Manifest, film: VodEntry[], skewMs: number): Promise<string | null> {
   if (film.length === 0) return "nothing was broadcast";
+  if (manifest.streamIds.some((id) => !film.some((e) => e.id === id))) return "a recording of the broadcast is not known";
   if (manifest.events.some((e) => e.type === "drop" || e.type === "reduced")) return "the broadcast was interrupted or reduced";
   const rank = { low: 1, medium: 2, high: 3 };
   if (!manifest.liveQuality) return "the broadcast's quality is not known";
@@ -388,9 +396,9 @@ export async function processRecording(
   const run = new Run(services, job, manifest, stillWanted);
   try {
     await run.prepare();
-    // A recording of a match that was never broadcast has no match to put its
-    // clips on until its replay is ready.
-    if (scope === "clips" && run.local) return;
+    // A match that was never broadcast, or that the platform has lost, has
+    // nothing to put its clips on until its replay is ready.
+    if (scope === "clips" && run.restores) return;
     if (scope === "clips") {
       await run.highlightsOnly();
       return;
@@ -433,11 +441,24 @@ class Run {
     return this.services.storage;
   }
 
+  /** Whether some of the film is not in the index (yet). */
+  get restores(): boolean {
+    return (this.work.restored ?? []).length > 0;
+  }
+
   async prepare(): Promise<void> {
     const { job, manifest, storage } = this;
+    this.work = (await readJson<Work>(storage, workKey(job.recordingId))) ?? this.work;
     const entries = await storage.readVodIndex();
-    this.film = this.local ? entries.filter((e) => e.id === job.streamId) : filmsWith(entries, job.streamIds);
-    if (!this.local && this.film.length === 0) throw new MatchGone();
+    // Also those the film was divided among before a restart: their folders have its picture.
+    const ids = this.local ? [job.streamId] : [...new Set([...job.streamIds, ...(this.work.layout ?? []).map((l) => l.recording)])];
+    await this.notDeleted(ids);
+    this.film = this.local ? entries.filter((e) => e.id === job.streamId) : filmsWith(entries, ids);
+    const missing = ids.filter((id) => !this.film.some((e) => e.id === id));
+    this.film = [...this.film, ...missing.map((id) => this.entryOf(id))].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    if (missing.length > 0 && !this.local) {
+      this.services.log.warn(`Recording ${job.recordingId}: ${missing.join(", ")} not among the recordings, and not deleted. Made again from the phone's`);
+    }
     if (this.local) {
       this.stored = {
         recordings: [{ id: job.streamId, createdAt: this.phoneTime(manifest.startedAt), playlist: [], savedAt: new Map(), filmedAt: new Map(), pauses: [] }],
@@ -445,15 +466,63 @@ class Run {
         placed: new Map([[job.streamId, []]]),
       };
     } else {
+      // What the broadcast left in storage is used also when its entry is gone.
       this.stored = await readFilm(this.services, this.film, manifest, job.skewMs);
     }
-    this.work = (await readJson<Work>(storage, workKey(job.recordingId))) ?? this.work;
-    // Decided once: a segment's folder must not change between two runs.
-    if (!this.work.layout) {
-      this.work.layout = layoutOf(this.stored.recordings, this.stored.placed);
+    const restored = [...new Set([...(this.work.restored ?? []), ...missing])];
+    if (!this.work.layout || restored.length > (this.work.restored ?? []).length) {
+      // Decided once: a segment's folder must not change between two runs.
+      this.work.layout ??= layoutOf(this.stored.recordings, this.stored.placed);
+      this.work.restored = restored;
       await this.save();
     }
     this.layout = this.work.layout;
+  }
+
+  /** Throws MatchGone when the deletion of any of these is noted: the only thing that says a match is deleted. */
+  private async notDeleted(ids: string[]): Promise<void> {
+    this.stillWanted();
+    for (const id of ids) if (await this.services.deletedMarks.has("stream", id)) throw new MatchGone();
+  }
+
+  /**
+   * The entry of a recording that has none: from the stream if it is still in
+   * memory, else from the rest of its film and the phone. Its match is looked
+   * up when it is stored.
+   */
+  private entryOf(id: string): VodEntry {
+    const { job, manifest } = this;
+    const meta = this.services.streams.get(id);
+    const [rest] = this.film;
+    const began = (): number => {
+      const start = this.phoneTime(manifest.startedAt);
+      const from = this.work.layout?.find((l) => l.recording === id)?.from;
+      if (from) return from;
+      const nth = job.streamIds.indexOf(id);
+      if (nth <= 0) return start;
+      const live = manifest.events.find((e) => e.type === "live" && e.streamId === id);
+      return live ? this.phoneTime(live.at) : start + nth;
+    };
+    const homeTeam = meta?.homeTeam ?? rest?.homeTeam ?? (manifest.team || defaultHomeTeam);
+    const awayTeam = meta?.awayTeam ?? rest?.awayTeam ?? (manifest.opponent || defaultAwayTeam);
+    const matchId = meta?.matchId ?? rest?.matchId ?? manifest.matchId;
+    const cameraId = meta?.cameraId ?? rest?.cameraId ?? job.cameraId;
+    const stoppedAt = meta ? meta.stoppedAt : new Date(this.endedAt()).toISOString();
+    return {
+      id,
+      matchTitle: `${homeTeam} vs ${awayTeam}`,
+      location: rest?.location ?? clubManifest.venue,
+      homeTeam,
+      awayTeam,
+      matchDate: rest?.matchDate ?? manifest.matchDate,
+      cameraName: rest?.cameraName ?? manifest.cameraName,
+      hlsUrl: `/api/vod/${id}/playlist.m3u8`,
+      createdAt: meta?.createdAt ?? new Date(began()).toISOString(),
+      ...(stoppedAt && { stoppedAt }),
+      ...(meta?.pauses && { pauses: meta.pauses }),
+      ...(matchId && { matchId }),
+      ...(cameraId && { cameraId }),
+    };
   }
 
   async cleanUp(): Promise<void> {
@@ -637,10 +706,8 @@ class Run {
       await writeJson(storage, filmedKey(r.id), filmed);
       if (r.before !== null) await storage.uploadBuffer(backupKey(r.id, job.recordingId), r.before, "application/vnd.apple.mpegurl");
     }
-    if (!this.local) {
-      const there = new Set((await storage.readVodIndex()).map((e) => e.id));
-      if (plan.recordings.some((r) => !there.has(r.id))) throw new MatchGone();
-    }
+    const ids = plan.recordings.map((r) => r.id);
+    await this.notDeleted(ids);
     for (const r of plan.recordings) {
       this.stillWanted();
       await storage.uploadBuffer(storage.vodPlaylistKey(r.id), r.after, "application/vnd.apple.mpegurl");
@@ -648,62 +715,66 @@ class Run {
     const localRecording = { id: job.recordingId, at: new Date(this.services.now()).toISOString() };
     for (const r of plan.recordings) {
       const update: Partial<VodEntry> = { durationSeconds: r.durationSeconds, localRecording, gaps: r.gaps.length > 0 ? r.gaps : undefined, pauses: r.pauses.length > 0 ? r.pauses : undefined };
-      if (this.local) await this.addMatch(r.id, update);
-      else if (!(await storage.updateVodEntry(r.id, update))) throw new MatchGone();
+      if (!(await storage.updateVodEntry(r.id, update))) await this.addEntry(r.id, ids, update);
     }
+    if (this.restores) await this.joinFilm(ids);
+    // Deleted between the look and the writing: then it has come back, and goes again.
+    await this.notDeleted(ids);
   }
 
-  // --- A match that was never broadcast (#298) ---
+  // --- A match that is not in the index: never broadcast (#298), or lost ---
 
-  private async addMatch(streamId: string, replay: Partial<VodEntry>): Promise<void> {
-    const { storage, services, manifest, job } = this;
-    let entries: VodEntry[] = await storage.readVodIndex();
-    if (!entries.some((e) => e.id === streamId)) {
-      const match = await this.findMatch();
-      const homeTeam = match?.ownTeam.name ?? (manifest.team || defaultHomeTeam);
-      const awayTeam = match?.opponent.name ?? (manifest.opponent || defaultAwayTeam);
-      const entry: VodEntry = {
-        id: streamId,
-        matchTitle: `${homeTeam} vs ${awayTeam}`,
-        location: match ? match.venue ?? "" : clubManifest.venue,
-        homeTeam,
-        awayTeam,
-        matchDate: match?.date ?? manifest.matchDate,
-        cameraName: manifest.cameraName,
-        hlsUrl: `/api/vod/${streamId}/playlist.m3u8`,
-        createdAt: new Date(this.phoneTime(manifest.startedAt)).toISOString(),
-        stoppedAt: new Date(this.endedAt()).toISOString(),
-        ...(match && { matchId: match.id }),
-        ...(job.cameraId && { cameraId: job.cameraId }),
-        ...replay,
-      };
-      const result = this.resultFor(entry, entries);
-      if (result) entry.result = result;
-      const first = firstOfFilm(entry, entries);
-      if (first) entry.continues = first;
-      this.stillWanted();
-      await storage.addVodEntry(entry);
-      entries = [...entries, entry];
-      services.log.info(`Recording ${job.recordingId}: replay ${streamId} made for ${entry.matchTitle} ${entry.matchDate}`);
+  private async addEntry(id: string, ids: string[], replay: Partial<VodEntry>): Promise<void> {
+    const { storage, services, job } = this;
+    await this.notDeleted(ids);
+    if (!this.work.restored?.includes(id)) {
+      // Lost while this was going on
+      this.work.restored = [...(this.work.restored ?? []), id];
+      await this.save();
     }
-    // Filmed before one that is there already (uploaded in the other order):
-    // the film then begins with this one.
-    const entry = entries.find((e) => e.id === streamId)!;
-    for (const later of entries) {
-      if (later.id !== streamId && !entry.continues && sameFilm(entry, later) && later.createdAt > entry.createdAt && later.continues !== streamId) {
-        await storage.updateVodEntry(later.id, { continues: streamId });
-        // The admin's choice of cover is kept on the film's first.
-        if (later.coverClipId && !entry.coverClipId) await storage.updateVodEntry(streamId, { coverClipId: later.coverClipId });
-      }
+    const entries = await storage.readVodIndex();
+    const entry: VodEntry = { ...(this.film.find((e) => e.id === id) ?? this.entryOf(id)), ...replay };
+    const match = await this.findMatch(entry.matchId);
+    if (match) {
+      entry.matchId = match.id;
+      entry.homeTeam = match.ownTeam.name;
+      entry.awayTeam = match.opponent.name;
+      entry.matchTitle = `${entry.homeTeam} vs ${entry.awayTeam}`;
+      entry.location = match.venue ?? "";
+      entry.matchDate = match.date;
+    } else {
+      delete entry.matchId;
     }
-    this.film = [entry];
+    const result = this.resultFor(entry, entries, ids);
+    if (result) entry.result ??= result;
+    await storage.addVodEntry(entry);
+    services.log.info(`Recording ${job.recordingId}: replay ${id} made for ${entry.matchTitle} ${entry.matchDate}`);
+  }
+
+  /**
+   * Make one film of the entries just added and what the camera filmed of the
+   * match besides, whatever order it all arrived in. Safe to repeat.
+   */
+  private async joinFilm(ids: string[]): Promise<void> {
+    const { storage } = this;
+    const entries = await storage.readVodIndex();
+    const made = entries.filter((e) => this.work.restored!.includes(e.id));
+    const keys = new Set(entries.filter((e) => ids.includes(e.id) || made.some((m) => sameFilm(m, e))).map(filmKey));
+    const film = entries.filter((e) => keys.has(filmKey(e))).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    const [first, ...rest] = film;
+    if (!first) return;
+    // The admin's choice of cover is kept on the film's first.
+    const coverClipId = first.coverClipId ?? rest.find((e) => e.coverClipId)?.coverClipId;
+    if (first.continues || coverClipId !== first.coverClipId) await storage.updateVodEntry(first.id, { continues: undefined, coverClipId });
+    for (const e of rest) if (e.continues !== first.id) await storage.updateVodEntry(e.id, { continues: first.id });
+    this.film = (await storage.readVodIndex()).filter((e) => ids.includes(e.id)).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   }
 
   /** The match picked on the phone, or the day's match between those teams, made when there is none. */
-  private async findMatch(): Promise<MatchSummary | null> {
+  private async findMatch(known: string | undefined): Promise<MatchSummary | null> {
     const { matches, log } = this.services;
-    const { matchId, matchDate, team, opponent } = this.manifest;
-    const picked = matchId ? await matches.summary(matchId) : null;
+    const { matchDate, team, opponent } = this.manifest;
+    const picked = known ? await matches.summary(known) : null;
     if (picked) return picked;
     try {
       return await matches.forRecording(matchDate, team || defaultHomeTeam, opponent || defaultAwayTeam, { own: !!team, opponent: !!opponent });
@@ -717,9 +788,10 @@ class Run {
    * The result reported on the phone, unless the admin has already set one for
    * the match: a match shows its newest recording's, which would be this one.
    */
-  private resultFor(entry: VodEntry, entries: VodEntry[]): MatchResult | undefined {
+  private resultFor(entry: VodEntry, entries: VodEntry[], ids: string[]): MatchResult | undefined {
     const last = this.manifest.events.filter((e) => e.type === "result").at(-1);
     if (!last) return undefined;
+    if (entries.some((e) => ids.includes(e.id) && e.result)) return undefined;
     if (entry.matchId && entries.some((e) => e.matchId === entry.matchId && e.result?.setBy === "admin")) return undefined;
     return { home: last.home, away: last.away, setBy: "camera", setAt: new Date(this.phoneTime(last.at)).toISOString() };
   }
@@ -852,7 +924,10 @@ class Run {
     }
     this.stillWanted();
     const clips = await storage.readClipsIndex();
-    if (existing ? !clips.some((c) => c.id === id) : press && (await services.deletedMarks.has("clip", press.clientId))) return;
+    const clientId = existing ? existing.clientId : press!.clientId;
+    if (clientId && (await services.deletedMarks.has("clip", clientId))) return;
+    // One without a press of its own leaves no mark when it is deleted.
+    if (existing && !clientId && !clips.some((c) => c.id === id)) return;
     if (!existing && clips.some((c) => c.clientId === press!.clientId && c.id !== id)) return;
 
     await storage.uploadBuffer(storage.clipMp4Key(streamId, id), mp4, "video/mp4");
@@ -867,13 +942,13 @@ class Run {
       startSegment,
       ...(press && { clientId: press.clientId, pressedAt: press.pressedAt }),
     };
-    if (existing || clips.some((c) => c.id === id)) {
+    if (clips.some((c) => c.id === id)) {
       await this.updateClip({ id, streamId }, made);
     } else {
       const clip: HighlightClip = {
-        id, streamId, hlsUrl: `/api/clips/${id}/playlist.m3u8`, durationSeconds: 0,
-        createdAt: new Date(press!.at).toISOString(),
-        ...(press!.label && { label: press!.label }),
+        // One that is there but not in the index, and not deleted, is put back as it was.
+        ...(existing ?? { createdAt: new Date(press!.at).toISOString(), ...(press!.label && { label: press!.label }), durationSeconds: 0 }),
+        id, streamId, hlsUrl: `/api/clips/${id}/playlist.m3u8`,
         ...made,
       };
       await storage.addClipEntry(clip);
@@ -975,13 +1050,16 @@ class Run {
       this.stillWanted();
       const seg = pickCoverSegment(plan.film.items.filter((i) => i.recording === r.id && i.from === "phone"));
       if (!seg) continue;
-      try {
-        const frame = await extractSegmentFrame(await this.storage.downloadBuffer(`${r.id}/${seg.file}`), 1280);
-        await this.storage.uploadBuffer(coverKey(r.id), frame, "image/jpeg");
-        await this.storage.updateVodEntry(r.id, { frameCover: true });
-      } catch (err) {
+      // Storage failing is worth another try: without a cover from the
+      // broadcast there would be none. A frame that cannot be made is not.
+      const data = await this.storage.downloadBuffer(`${r.id}/${seg.file}`);
+      const frame = await extractSegmentFrame(data, 1280).catch((err) => {
         this.services.log.warn(err, `Could not renew the cover of ${r.id}`);
-      }
+        return null;
+      });
+      if (!frame) continue;
+      await this.storage.uploadBuffer(coverKey(r.id), frame, "image/jpeg");
+      await this.storage.updateVodEntry(r.id, { frameCover: true });
     }
   }
 }
@@ -1025,30 +1103,31 @@ function sameFilm(a: VodEntry, b: VodEntry): boolean {
     Math.abs(Date.parse(a.createdAt) - Date.parse(b.createdAt)) <= CHAIN_WINDOW_MS;
 }
 
-/** The first recording of the film this one continues, or undefined when it is the first. */
-function firstOfFilm(entry: VodEntry, entries: VodEntry[]): string | undefined {
-  const earlier = entries
-    .filter((e) => e.id !== entry.id && sameFilm(entry, e) && e.createdAt <= entry.createdAt)
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
-  return earlier && filmKey(earlier);
-}
-
 // --- Cleaning up ---
 
 /**
  * Seven days after the swap: the old replay goes, but not what is still
  * played. A clip that could not be remade keeps its segments. Anything that
  * cannot be read stops the cleaning, so a hiccup never deletes a clip's picture.
+ * Null when a recording or its playlist is missing without having been deleted:
+ * then nothing is, for what is left may be all there is of the match.
  */
-export async function deleteOldReplay(storage: RecordingStorage, recordingId: string): Promise<number> {
+export async function deleteOldReplay(services: Pick<RecordingServices, "storage" | "deletedMarks">, recordingId: string): Promise<number | null> {
+  const { storage, deletedMarks } = services;
   const plan = await readJson<Plan>(storage, planKey(recordingId));
   if (!plan) return 0;
   const there = new Set((await storage.readVodIndex()).map((e) => e.id));
+  const playlists = new Map<string, string>();
+  for (const r of plan.recordings) {
+    if (await deletedMarks.has("stream", r.id)) continue;
+    const current = there.has(r.id) ? await storage.readFileIfExists(storage.vodPlaylistKey(r.id)) : null;
+    if (current === null) return null;
+    playlists.set(r.id, current);
+  }
   let deleted = 0;
   for (const r of plan.recordings) {
-    if (r.before === null || !there.has(r.id)) continue;
-    const current = await storage.readFileIfExists(storage.vodPlaylistKey(r.id));
-    if (current === null) continue;
+    const current = playlists.get(r.id);
+    if (r.before === null || current === undefined) continue;
     const used = new Set(readPlaylist(current).map((e) => e.file));
     for (const key of (await storage.listSizes(`clips/${r.id}/`)).keys()) {
       if (!key.endsWith(".m3u8")) continue;

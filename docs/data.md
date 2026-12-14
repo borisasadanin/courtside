@@ -37,7 +37,8 @@ Telefonen raderar sin kopia när reprisen är klar, eller när plattformen säge
 ligger en lista över inspelningen: lag, datum, kamerans namn, och när någon tryckte på stjärnan, paus eller satte
 resultatet.
 
-- Den gamla reprisen och det uppladdade raderas sju dagar efter att reprisen byttes.
+- Den gamla reprisen och det uppladdade raderas sju dagar efter att reprisen byttes. Saknas reprisen då utan att
+  ni har tagit bort den, ligger allt kvar.
 - En uppladdning som inte rörts på 30 dagar raderas.
 - Motståndarens klipp försvinner 14 dagar efter matchen som vanligt, även om de gjordes först efter uppladdningen.
 - Tar ni bort matchen raderas det uppladdade direkt, och telefonen får veta det om den försöker skicka mer. En

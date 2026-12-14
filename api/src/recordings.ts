@@ -96,6 +96,9 @@ export class RecordingError extends Error {
   }
 }
 
+/** A stream's id as the platform makes them (streams.ts). */
+const STREAM_ID = /^[0-9a-f]{8}$/;
+
 const unknown = () => new RecordingError(404, "not_found", "Inspelningen finns inte på plattformen.");
 const settled = (state: RecordingState) => state === "done" || state === "not_needed" || state === "deleted";
 
@@ -107,6 +110,8 @@ export class Recordings {
   private running: Promise<void> | null = null;
   /** Deleted while being processed: the run stops at its next step. */
   private readonly gone = new Set<string>();
+  /** Not cleaned because the replay is missing; told once. */
+  private readonly kept = new Set<string>();
   private readonly tries = new Map<string, number>();
   private readonly timers = new Map<string, NodeJS.Timeout>();
 
@@ -171,7 +176,7 @@ export class Recordings {
       throw new RecordingError(400, "invalid_manifest", "Matchens datum ligger i framtiden. Kontrollera telefonens klocka.");
     }
 
-    const { gone, film } = await this.matchOf(owner, manifest);
+    const { gone, film, streamIds } = await this.matchOf(owner, manifest);
     // Off by the phone's clock, and by the time the request took: the shortest seen is nearest.
     const seen = services.now() - Date.parse(manifest.sentAt);
     const skewMs = before && Math.abs(before.skewMs - seen) < 60_000 ? Math.min(before.skewMs, seen) : seen;
@@ -179,8 +184,8 @@ export class Recordings {
       recordingId,
       owner,
       mode: manifest.mode,
-      streamIds: manifest.streamIds,
-      streamId: film.find((e) => manifest.streamIds.includes(e.id))?.id ?? manifest.streamIds[0] ?? before?.streamId ?? null,
+      streamIds,
+      streamId: film.find((e) => streamIds.includes(e.id))?.id ?? streamIds[0] ?? before?.streamId ?? null,
       ...((manifest.matchId ?? film[0]?.matchId) && { matchId: manifest.matchId ?? film[0]?.matchId }),
       homeTeam: film[0]?.homeTeam ?? (manifest.team || defaultHomeTeam),
       awayTeam: film[0]?.awayTeam ?? (manifest.opponent || defaultAwayTeam),
@@ -217,38 +222,37 @@ export class Recordings {
 
   /**
    * The broadcast recordings the phone says are its match. Refused when they
-   * are another camera's. `gone` when the match has been deleted.
+   * are another camera's. `gone` only when their deletion is noted: one that is
+   * merely unknown has lost its entry, and the phone's recording may be all
+   * there is of the match. `streamIds` are those that can have been a stream.
    */
-  private async matchOf(owner: string, manifest: Manifest): Promise<{ gone: boolean; film: VodEntry[] }> {
+  private async matchOf(owner: string, manifest: Manifest): Promise<{ gone: boolean; film: VodEntry[]; streamIds: string[] }> {
     const { storage, streams, deletedMarks, log } = this.services;
-    if (await deletedMarks.has("stream", manifest.recordingId)) return { gone: true, film: [] };
-    if (manifest.streamIds.length === 0) return { gone: false, film: [] };
+    // An unknown one becomes a folder in storage, so it must be an id the platform makes.
+    const streamIds = manifest.streamIds.filter((id) => STREAM_ID.test(id));
+    for (const id of [manifest.recordingId, ...streamIds]) {
+      if (await deletedMarks.has("stream", id)) return { gone: true, film: [], streamIds };
+    }
+    if (streamIds.length === 0) return { gone: false, film: [], streamIds };
 
     const entries = await storage.readVodIndex();
-    const named = entries.filter((e) => manifest.streamIds.includes(e.id));
-    for (const id of manifest.streamIds) {
-      if (named.some((e) => e.id === id) || streams.has(id)) continue;
-      if (await deletedMarks.has("stream", id)) return { gone: true, film: [] };
-      log.warn(`Recording ${manifest.recordingId} names stream ${id}, which is not known`);
-    }
-    // A stream just started may not be in the index yet, but is in memory.
-    const known = manifest.streamIds.filter((id) => named.some((e) => e.id === id) || streams.has(id));
-    // None is left: deleted before deletions were noted.
-    if (known.length === 0) return { gone: true, film: [] };
-
-    if (owner.startsWith("device:")) {
-      const camera = owner.slice("device:".length);
-      for (const e of named) {
+    for (const id of streamIds) {
+      const known = entries.find((e) => e.id === id) ?? streams.get(id);
+      if (!known) {
+        log.warn(`Recording ${manifest.recordingId} names stream ${id}, which is not known`);
+      } else if (owner.startsWith("device:")) {
         // Filmed before cameras were noted, or before the phone was paired: at
         // least it must be the same time.
-        const here = e.cameraId && !e.cameraId.startsWith("app:") ? e.cameraId === camera : this.sameTime(e, manifest);
+        const here = known.cameraId && !known.cameraId.startsWith("app:")
+          ? known.cameraId === owner.slice("device:".length)
+          : this.sameTime(known, manifest);
         if (!here) throw new RecordingError(403, "not_yours", "Matchen filmades med en annan kamera.");
       }
     }
-    return { gone: false, film: filmsWith(entries, known) };
+    return { gone: false, film: filmsWith(entries, streamIds), streamIds };
   }
 
-  private sameTime(entry: VodEntry, manifest: Manifest): boolean {
+  private sameTime(entry: Pick<VodEntry, "createdAt">, manifest: Manifest): boolean {
     const skew = this.services.now() - Date.parse(manifest.sentAt);
     const started = Date.parse(entry.createdAt);
     const hour = 60 * 60 * 1000;
@@ -515,13 +519,20 @@ export class Recordings {
     }
   }
 
-  /** What a run had time to write for a match that is deleted. */
+  /**
+   * What a run had time to write for a match whose deletion is noted. One of
+   * its recordings that is in the index and not marked itself is left alone.
+   */
   private async removeTraces(record: RecordingRecord): Promise<void> {
-    const left = new Set((await this.storage.readVodIndex()).map((e) => e.id));
+    const { storage, services } = this;
+    const there = new Set((await storage.readVodIndex()).map((e) => e.id));
     for (const id of new Set([...record.streamIds, ...(record.streamId ? [record.streamId] : [])])) {
-      if (left.has(id)) continue;
-      await this.storage.deletePrefix(`${id}/`);
-      await this.storage.deletePrefix(`clips/${id}/`);
+      if (there.has(id) && !(await services.deletedMarks.has("stream", id))) continue;
+      await storage.removeVodEntry(id);
+      await storage.removeClipEntries((c) => c.streamId === id);
+      services.liveClips.delete(id);
+      await storage.deletePrefix(`${id}/`);
+      await storage.deletePrefix(`clips/${id}/`);
     }
   }
 
@@ -540,7 +551,12 @@ export class Recordings {
             await storage.deletePrefix(uploadPrefix(r.recordingId));
             if (age(r.settledAt) > 2 * DAY_MS) await this.patch(r.recordingId, { cleaned: true });
           } else if (!r.cleaned && age(r.settledAt) > KEEP_AFTER_SWAP_MS) {
-            const segments = r.state === "done" ? await deleteOldReplay(storage, r.recordingId) : 0;
+            const segments = r.state === "done" ? await deleteOldReplay(services, r.recordingId) : 0;
+            if (segments === null) {
+              if (!this.kept.has(r.recordingId)) services.log.warn(`Recording ${r.recordingId}: its replay is missing without having been deleted, so its files are kept`);
+              this.kept.add(r.recordingId);
+              continue;
+            }
             const files = await storage.deletePrefix(uploadPrefix(r.recordingId));
             await this.patch(r.recordingId, { cleaned: true });
             services.log.info(`Recording ${r.recordingId}: deleted ${files} uploaded files and ${segments} segments of the old replay`);
