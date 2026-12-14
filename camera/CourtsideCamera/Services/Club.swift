@@ -72,7 +72,9 @@ final class Club: ObservableObject {
 
     /// Whether to ask for the result after a match. An older platform has nowhere to keep it.
     var supportsMatchResult: Bool {
-        Self.supports(platformVersion: platformVersion, minimum: Self.matchResultPlatformVersion)
+        // The version is not known without a network, where a match can be filmed
+        // all the same. Every platform that takes a recording takes a result.
+        supportsRecordings || Self.supports(platformVersion: platformVersion, minimum: Self.matchResultPlatformVersion)
     }
 
     private let cacheKey = "courtside_club_manifest"
