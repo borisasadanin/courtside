@@ -269,6 +269,21 @@ export class MinioClient {
     });
   }
 
+  /**
+   * Change one clip and persist (mutex-protected). Returns false when there is
+   * no such clip, so one deleted meanwhile is never brought back (#290).
+   */
+  async updateClipEntry(id: string, update: Partial<HighlightClip>): Promise<boolean> {
+    return this.withLock(async () => {
+      const entries = await this.readClipsIndex();
+      const idx = entries.findIndex((c) => c.id === id);
+      if (idx === -1) return false;
+      entries[idx] = { ...entries[idx], ...update };
+      await this.writeClipsIndex(entries);
+      return true;
+    });
+  }
+
   // ============================
   // Live stream metadata
   // ============================
@@ -501,6 +516,32 @@ export class MinioClient {
       continuationToken = listRes.NextContinuationToken;
     } while (continuationToken);
     return keys;
+  }
+
+  /** Every object whose key starts with prefix, with its size in bytes. */
+  async listSizes(prefix: string): Promise<Map<string, number>> {
+    const sizes = new Map<string, number>();
+    let continuationToken: string | undefined;
+    do {
+      const res = await this.s3.send(
+        new ListObjectsV2Command({ Bucket: BUCKET, Prefix: prefix, ContinuationToken: continuationToken })
+      );
+      for (const o of res.Contents || []) if (o.Key) sizes.set(o.Key, o.Size ?? 0);
+      continuationToken = res.NextContinuationToken;
+    } while (continuationToken);
+    return sizes;
+  }
+
+  /** Delete these objects, a thousand at a time as S3 allows. */
+  async deleteKeys(keys: string[]): Promise<void> {
+    for (let i = 0; i < keys.length; i += 1000) {
+      await this.s3.send(
+        new DeleteObjectsCommand({
+          Bucket: BUCKET,
+          Delete: { Objects: keys.slice(i, i + 1000).map((Key) => ({ Key })), Quiet: true },
+        })
+      );
+    }
   }
 
   /** Delete every object whose key starts with prefix. Returns how many. */

@@ -5,7 +5,7 @@ import rateLimit from "@fastify/rate-limit";
 
 import { config, validateConfig } from "./config.js";
 import { clubManifest, defaultHomeTeam, defaultAwayTeam } from "./club-config.js";
-import { initServices, streamMeta, collectors, teams, guestSpaces, sponsors, sponsorQueue, sponsorStats, coupons } from "./state.js";
+import { initServices, streamMeta, collectors, teams, guestSpaces, sponsors, sponsorQueue, sponsorStats, coupons, recordings } from "./state.js";
 import { sweepCoupons } from "./coupon-log.js";
 import { clubDate } from "./matches.js";
 import { startGuestCleanup } from "./guest-cleanup.js";
@@ -36,6 +36,7 @@ import { checkShareFilters } from "./share-image.js";
 import guestAdminRoutes from "./routes/guest-admin-routes.js";
 import guestRoutes from "./routes/guest-routes.js";
 import offerRoutes from "./routes/offer-routes.js";
+import recordingRoutes from "./routes/recording-routes.js";
 import sponsorRoutes from "./routes/sponsor-routes.js";
 import { Setup } from "./setup.js";
 import { Branding } from "./club-branding.js";
@@ -120,6 +121,7 @@ await app.register(guestAdminRoutes);
 await app.register(guestRoutes);
 await app.register(sponsorRoutes);
 await app.register(offerRoutes);
+await app.register(recordingRoutes);
 
 const webRoot = webDistDir();
 await app.register(shareRoutes, { branding, webRoot });
@@ -145,7 +147,8 @@ app.get("/health", async () => {
     version: VERSION,
     // What this backend can do, so a newer camera app knows what to offer.
     // "guest-spaces": a clip can go to the opponent's guest space (#50).
-    features: ["guest-spaces"],
+    // "recordings": a camera's local recording can be uploaded (#285).
+    features: ["guest-spaces", "recordings"],
     components: {
       restreamer: restreamerState,
       minio: minioReachable ? "ok" : "unreachable",
@@ -230,6 +233,10 @@ sponsorStats.start();
 // A sponsor clip cut off by the last restart is marked failed; queued ones are
 // transcoded now (#92). In the background, like the rest of start-up's chores.
 sponsorQueue.resume().catch((err) => console.error("Could not resume sponsor clips:", err));
+
+// The cameras' local recordings: go on where the last process stopped, and
+// delete what has been kept long enough, now and every hour (#289, #295).
+recordings.start();
 
 // Start background health polling for Restreamer
 oscManager.startBackgroundPolling();

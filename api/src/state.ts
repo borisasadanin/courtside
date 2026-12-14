@@ -15,6 +15,7 @@ import { SponsorStats } from "./sponsor-stats.js";
 import { CouponStore } from "./coupons.js";
 import { PendingClips } from "./pending-clips.js";
 import { DeletedMarks } from "./deleted-marks.js";
+import { Recordings } from "./recordings.js";
 import type { SegmentCollector } from "./segment-collector.js";
 import type { HighlightClip, RecordedPause } from "./types.js";
 
@@ -101,6 +102,8 @@ export let coupons: CouponStore;
 export let pendingClips: PendingClips;
 /** Matches and clips deleted on purpose — see deleted-marks.ts. */
 export let deletedMarks: DeletedMarks;
+/** The cameras' local recordings, on their way to becoming replays — see recordings.ts (#285). */
+export let recordings: Recordings;
 
 export function initServices(r: RestreamerClient, m: MinioClient, o: OscInstanceManager): void {
   restreamer = r;
@@ -123,4 +126,8 @@ export function initServices(r: RestreamerClient, m: MinioClient, o: OscInstance
   coupons = new CouponStore(m);
   pendingClips = new PendingClips(m);
   deletedMarks = new DeletedMarks(m);
+  recordings = new Recordings({
+    storage: m, pendingClips, deletedMarks, guestSpaces, matches,
+    streams: streamMeta, liveClips: clipsByStream, log: console, now: Date.now,
+  });
 }

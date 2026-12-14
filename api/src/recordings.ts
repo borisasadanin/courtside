@@ -1,0 +1,573 @@
+/**
+ * Local recordings from the cameras: which there are, how far each has come,
+ * and one of them at a time being made into a replay (#285–#292, #295, #298).
+ *
+ * The phone sends a manifest, asks what is missing, uploads that straight to
+ * storage and says when it is done (docs/local-recording.md, section 3). What
+ * is told here survives a restart: the list of recordings is in
+ * config/recordings.json, everything about one of them under uploads/<id>/.
+ *
+ * Nothing here may disturb a broadcast. Processing runs in the background, one
+ * recording and one piece at a time, and whatever goes wrong ends in the log
+ * and on the recording's own status.
+ */
+import crypto from "node:crypto";
+import { defaultAwayTeam, defaultHomeTeam } from "./club-config.js";
+import { JsonFile } from "./pending-clips.js";
+import { filesOf, highlightFiles, totalBytes, type Manifest } from "./recording-manifest.js";
+import {
+  deleteOldReplay, manifestKey, MatchGone, NotUploaded, NotYet, processRecording, RecordingFailed, uploadPrefix, whyNeeded,
+  type RecordingServices,
+} from "./recording-job.js";
+import { filmRecordings } from "./recording-timeline.js";
+import type { VodEntry } from "./types.js";
+
+export const RECORDINGS_KEY = "config/recordings.json";
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+/** The old replay and the uploaded pieces are kept this long after the swap, and the recording is listed as long. */
+export const KEEP_AFTER_SWAP_MS = 7 * DAY_MS;
+/** An upload nobody has touched for this long is deleted. */
+export const ABANDONED_MS = 30 * DAY_MS;
+/** A finished recording is remembered this long, so that a phone that comes back late is told to delete its files. */
+const FORGET_MS = 365 * DAY_MS;
+export const UPLOAD_URL_SECONDS = 24 * 60 * 60;
+/** Most files one request gets addresses for. */
+export const MAX_URLS = 200;
+/** Far more than a camera ever has waiting; a stop for one gone wrong. */
+export const MAX_OPEN_PER_CAMERA = 100;
+
+/** While a broadcast is being finished, look again this often. */
+const NOT_YET_MS = 30_000;
+/** After trouble with storage: 30 s, then twice as long each time, at most this. */
+const MAX_RETRY_MS = 10 * 60_000;
+/** Then it is given up, until the phone asks again. About an hour. */
+const MAX_TRIES = 10;
+
+export type RecordingState = "waiting" | "processing" | "done" | "not_needed" | "failed" | "deleted";
+
+/** A recording in config/recordings.json. */
+export interface RecordingRecord {
+  recordingId: string;
+  /** Who sent it first: "device:<id>", or "api-key". Nobody else may touch it. */
+  owner: string;
+  mode: "live" | "local";
+  streamIds: string[];
+  /** The replay it becomes. For a match that was never broadcast it is chosen when the work begins. */
+  streamId: string | null;
+  matchId?: string;
+  homeTeam: string;
+  awayTeam: string;
+  matchDate: string;
+  cameraName: string;
+  state: RecordingState;
+  need: "all" | "none";
+  final: boolean;
+  /** What the phone has asked for and is not done. */
+  wants?: "clips" | "all";
+  receivedBytes: number;
+  totalBytes: number;
+  skewMs: number;
+  error: string | null;
+  createdAt: string;
+  /** Last touched by the phone. */
+  updatedAt: string;
+  /** When it became done, not_needed or deleted. */
+  settledAt?: string;
+  /** Its files are gone from storage. */
+  cleaned?: boolean;
+}
+
+/** What the phone is told. */
+export interface RecordingStatus {
+  recordingId: string;
+  state: RecordingState;
+  need: "all" | "none";
+  missing: string[];
+  streamId: string | null;
+  receivedBytes: number;
+  totalBytes: number;
+  error: string | null;
+}
+
+/** A refused request, with the HTTP status, a code and a text for the photographer. */
+export class RecordingError extends Error {
+  constructor(readonly status: number, readonly code: string, message: string) {
+    super(message);
+  }
+}
+
+const unknown = () => new RecordingError(404, "not_found", "Inspelningen finns inte på plattformen.");
+const settled = (state: RecordingState) => state === "done" || state === "not_needed" || state === "deleted";
+
+export class Recordings {
+  private readonly file: JsonFile<RecordingRecord[]>;
+  /** Manifests arrive one at a time, so the first camera to send one is the only first. */
+  private arriving: Promise<unknown> = Promise.resolve();
+  private queue: string[] = [];
+  private running: Promise<void> | null = null;
+  /** Deleted while being processed: the run stops at its next step. */
+  private readonly gone = new Set<string>();
+  private readonly tries = new Map<string, number>();
+  private readonly timers = new Map<string, NodeJS.Timeout>();
+
+  constructor(private readonly services: RecordingServices) {
+    this.file = new JsonFile(services.storage, RECORDINGS_KEY, () => []);
+  }
+
+  private get storage() {
+    return this.services.storage;
+  }
+
+  private async find(recordingId: string): Promise<RecordingRecord | undefined> {
+    return (await this.file.read()).find((r) => r.recordingId === recordingId);
+  }
+
+  private async own(owner: string, recordingId: string): Promise<RecordingRecord> {
+    const record = await this.find(recordingId);
+    if (!record) throw unknown();
+    if (record.owner !== owner) throw new RecordingError(403, "not_yours", "Inspelningen hör till en annan kamera.");
+    return record;
+  }
+
+  /** Change one record. Nothing happens when it is gone. */
+  private async patch(recordingId: string, change: Partial<RecordingRecord> | ((r: RecordingRecord) => Partial<RecordingRecord> | null)): Promise<RecordingRecord | undefined> {
+    return this.file.update((all) => {
+      const i = all.findIndex((r) => r.recordingId === recordingId);
+      if (i === -1) return false;
+      const update = typeof change === "function" ? change(all[i]) : change;
+      if (!update) return false;
+      const next = { ...all[i], ...update };
+      return { value: all.map((r, j) => (j === i ? next : r)), result: next };
+    });
+  }
+
+  private timestamp(): string {
+    return new Date(this.services.now()).toISOString();
+  }
+
+  // --- From the phone ---
+
+  /** POST /api/recordings. The same manifest again changes nothing. */
+  submit(owner: string, manifest: Manifest): Promise<RecordingStatus> {
+    const run = this.arriving.then(() => this.receive(owner, manifest));
+    this.arriving = run.catch(() => {});
+    return run;
+  }
+
+  private async receive(owner: string, manifest: Manifest): Promise<RecordingStatus> {
+    const { storage, services } = this;
+    const { recordingId } = manifest;
+    const all = await this.file.read();
+    const before = all.find((r) => r.recordingId === recordingId);
+    if (before && before.owner !== owner) throw new RecordingError(403, "not_yours", "Inspelningen hör till en annan kamera.");
+    // Decided already, or being worked on from the manifest it has.
+    if (before && (settled(before.state) || before.state === "processing")) return this.statusOf(before);
+    // An older one that was held up on the way.
+    if (before?.final && !manifest.final) return this.statusOf(before);
+    if (!before && all.filter((r) => r.owner === owner && !settled(r.state)).length >= MAX_OPEN_PER_CAMERA) {
+      throw new RecordingError(429, "too_many", "Kameran har för många inspelningar som inte är klara.");
+    }
+    if (Date.parse(manifest.matchDate) > services.now() + 2 * DAY_MS) {
+      throw new RecordingError(400, "invalid_manifest", "Matchens datum ligger i framtiden. Kontrollera telefonens klocka.");
+    }
+
+    const { gone, film } = await this.matchOf(owner, manifest);
+    // Off by the phone's clock, and by the time the request took: the shortest seen is nearest.
+    const seen = services.now() - Date.parse(manifest.sentAt);
+    const skewMs = before && Math.abs(before.skewMs - seen) < 60_000 ? Math.min(before.skewMs, seen) : seen;
+    const record: RecordingRecord = {
+      recordingId,
+      owner,
+      mode: manifest.mode,
+      streamIds: manifest.streamIds,
+      streamId: film.find((e) => manifest.streamIds.includes(e.id))?.id ?? manifest.streamIds[0] ?? before?.streamId ?? null,
+      ...((manifest.matchId ?? film[0]?.matchId) && { matchId: manifest.matchId ?? film[0]?.matchId }),
+      homeTeam: film[0]?.homeTeam ?? (manifest.team || defaultHomeTeam),
+      awayTeam: film[0]?.awayTeam ?? (manifest.opponent || defaultAwayTeam),
+      matchDate: film[0]?.matchDate ?? manifest.matchDate,
+      cameraName: manifest.cameraName,
+      state: before?.state ?? "waiting",
+      need: "all",
+      final: manifest.final,
+      ...(before?.wants && { wants: before.wants }),
+      receivedBytes: before?.receivedBytes ?? 0,
+      totalBytes: totalBytes(manifest),
+      skewMs,
+      error: before?.error ?? null,
+      createdAt: before?.createdAt ?? this.timestamp(),
+      updatedAt: this.timestamp(),
+    };
+    if (gone) {
+      await this.put(record);
+      return this.statusOf((await this.markDeleted(recordingId))!);
+    }
+    await storage.uploadBuffer(manifestKey(recordingId), JSON.stringify(manifest), "application/json");
+    await this.put(record);
+    return this.statusOf(await this.decide(record, manifest, film), manifest);
+  }
+
+  private async put(record: RecordingRecord): Promise<void> {
+    await this.file.update((all) => ({
+      value: all.some((r) => r.recordingId === record.recordingId)
+        ? all.map((r) => (r.recordingId === record.recordingId ? record : r))
+        : [...all, record],
+      result: undefined,
+    }));
+  }
+
+  /**
+   * The broadcast recordings the phone says are its match. Refused when they
+   * are another camera's. `gone` when the match has been deleted.
+   */
+  private async matchOf(owner: string, manifest: Manifest): Promise<{ gone: boolean; film: VodEntry[] }> {
+    const { storage, streams, deletedMarks, log } = this.services;
+    if (await deletedMarks.has("stream", manifest.recordingId)) return { gone: true, film: [] };
+    if (manifest.streamIds.length === 0) return { gone: false, film: [] };
+
+    const entries = await storage.readVodIndex();
+    const named = entries.filter((e) => manifest.streamIds.includes(e.id));
+    for (const id of manifest.streamIds) {
+      if (named.some((e) => e.id === id) || streams.has(id)) continue;
+      if (await deletedMarks.has("stream", id)) return { gone: true, film: [] };
+      log.warn(`Recording ${manifest.recordingId} names stream ${id}, which is not known`);
+    }
+    // A stream just started may not be in the index yet, but is in memory.
+    const known = manifest.streamIds.filter((id) => named.some((e) => e.id === id) || streams.has(id));
+    // None is left: deleted before deletions were noted.
+    if (known.length === 0) return { gone: true, film: [] };
+
+    if (owner.startsWith("device:")) {
+      const camera = owner.slice("device:".length);
+      for (const e of named) {
+        // Recordings from before cameras were noted: at least it must be the same time.
+        const here = e.cameraId ? e.cameraId === camera : this.sameTime(e, manifest);
+        if (!here) throw new RecordingError(403, "not_yours", "Matchen filmades med en annan kamera.");
+      }
+    }
+    return { gone: false, film: filmRecordings(entries, known) };
+  }
+
+  private sameTime(entry: VodEntry, manifest: Manifest): boolean {
+    const skew = this.services.now() - Date.parse(manifest.sentAt);
+    const started = Date.parse(entry.createdAt);
+    const hour = 60 * 60 * 1000;
+    return started > Date.parse(manifest.startedAt) + skew - hour && started < Date.parse(manifest.endedAt ?? manifest.sentAt) + skew + hour;
+  }
+
+  /** Whether the upload is needed (#288). Only a whole recording can be found not to be. */
+  private async decide(record: RecordingRecord, manifest: Manifest, film: VodEntry[]): Promise<RecordingRecord> {
+    const { services } = this;
+    if (!manifest.final || record.state !== "waiting" || record.wants) return record;
+    let why: string | null;
+    try {
+      why = await whyNeeded(services, manifest, film, record.skewMs);
+    } catch (err) {
+      why = err instanceof NotYet ? err.message : "it could not be told";
+      if (!(err instanceof NotYet)) services.log.warn(err, `Recording ${record.recordingId}: could not tell whether it is needed`);
+    }
+    if (why) {
+      services.log.info(`Recording ${record.recordingId} is needed: ${why}`);
+      return record;
+    }
+    services.log.info(`Recording ${record.recordingId} is not needed: the broadcast was whole and as good`);
+    return (await this.patch(record.recordingId, { state: "not_needed", need: "none", settledAt: this.timestamp() })) ?? record;
+  }
+
+  /** GET /api/recordings/:id */
+  async status(owner: string, recordingId: string): Promise<RecordingStatus> {
+    const record = await this.own(owner, recordingId);
+    if (record.state !== "waiting") return this.statusOf(record);
+    const manifest = await this.manifest(recordingId);
+    // Asked again while nothing has been sent: the broadcast may have been finished since.
+    if (record.final && record.receivedBytes === 0) {
+      const { gone, film } = await this.matchOf(owner, manifest);
+      if (gone) return this.statusOf((await this.markDeleted(recordingId)) ?? record);
+      return this.statusOf(await this.decide(record, manifest, film), manifest);
+    }
+    return this.statusOf(record, manifest);
+  }
+
+  private async manifest(recordingId: string): Promise<Manifest> {
+    const raw = await this.storage.readFileIfExists(manifestKey(recordingId));
+    // Cut off between the two writes, or cleaned away: the phone sends it again.
+    if (raw === null) throw unknown();
+    return JSON.parse(raw) as Manifest;
+  }
+
+  private async statusOf(record: RecordingRecord, known?: Manifest): Promise<RecordingStatus> {
+    let missing: string[] = [];
+    let { receivedBytes } = record;
+    if (record.state === "waiting" || record.state === "failed") {
+      const manifest = known ?? (await this.manifest(record.recordingId));
+      const sizes = await this.storage.listSizes(`${uploadPrefix(record.recordingId)}p`);
+      const files = filesOf(manifest);
+      receivedBytes = 0;
+      const left = new Set<string>();
+      for (const [name, bytes] of files) {
+        if (sizes.get(uploadPrefix(record.recordingId) + name) === bytes) receivedBytes += bytes;
+        else left.add(name);
+      }
+      missing = [...new Set([...highlightFiles(manifest), ...files.keys()])].filter((name) => left.has(name));
+      // Files that keep coming are a sign of life; the list in the admin view shows them too.
+      if (receivedBytes !== record.receivedBytes) await this.patch(record.recordingId, { receivedBytes, updatedAt: this.timestamp() });
+    }
+    return {
+      recordingId: record.recordingId,
+      state: record.state,
+      need: record.need,
+      missing,
+      // Until the replay of a match that was never broadcast can be opened, it has none.
+      streamId: record.streamIds.length > 0 || record.state === "done" ? record.streamId : null,
+      receivedBytes,
+      totalBytes: record.totalBytes,
+      error: record.error,
+    };
+  }
+
+  /** POST /api/recordings/:id/upload-urls */
+  async uploadUrls(owner: string, recordingId: string, names: string[]): Promise<{ contentType: string; expiresAt: string; urls: Record<string, string> }> {
+    const record = await this.own(owner, recordingId);
+    if (record.state !== "waiting" && record.state !== "failed") {
+      throw new RecordingError(409, "not_waiting", "Inspelningen behöver inte laddas upp.");
+    }
+    const files = filesOf(await this.manifest(recordingId));
+    const urls: Record<string, string> = {};
+    for (const name of names) {
+      // Only names the manifest gives are ever made into a key.
+      if (!files.has(name)) throw new RecordingError(400, "unknown_file", "Filen hör inte till inspelningen.");
+      urls[name] = await this.storage.presignPut(uploadPrefix(recordingId) + name, "video/mp4", UPLOAD_URL_SECONDS);
+    }
+    await this.patch(recordingId, { updatedAt: this.timestamp() });
+    return { contentType: "video/mp4", expiresAt: new Date(this.services.now() + UPLOAD_URL_SECONDS * 1000).toISOString(), urls };
+  }
+
+  /** POST /api/recordings/:id/complete. `accepted` is false when something is missing. */
+  async complete(owner: string, recordingId: string, scope: "clips" | "all"): Promise<{ accepted: boolean; status: RecordingStatus }> {
+    const record = await this.own(owner, recordingId);
+    if (record.state !== "waiting" && record.state !== "failed") return { accepted: true, status: await this.statusOf(record) };
+    const manifest = await this.manifest(recordingId);
+    if (!manifest.final) throw new RecordingError(409, "not_final", "Matchen filmas fortfarande.");
+    const status = await this.statusOf(record, manifest);
+    const wanted = scope === "all" ? status.missing : highlightFiles(manifest).filter((name) => status.missing.includes(name));
+    if (wanted.length > 0) return { accepted: false, status: { ...status, missing: wanted } };
+
+    this.tries.delete(recordingId);
+    const next = await this.patch(recordingId, (r) => {
+      // Another request, or the admin, was quicker.
+      if (r.state !== "waiting" && r.state !== "failed") return null;
+      return scope === "all"
+        ? { state: "processing", wants: "all", error: null, receivedBytes: r.totalBytes, updatedAt: this.timestamp() }
+        : { wants: r.wants ?? "clips", updatedAt: this.timestamp() };
+    });
+    if (next) this.enqueue(recordingId);
+    return { accepted: true, status: await this.statusOf(next ?? (await this.own(owner, recordingId)), manifest) };
+  }
+
+  // --- For the admin ---
+
+  /** GET /api/admin/recordings, newest first. */
+  async list(): Promise<Record<string, unknown>[]> {
+    const now = this.services.now();
+    return (await this.file.read())
+      .filter((r) => r.state !== "deleted" && !(r.settledAt && now - Date.parse(r.settledAt) > KEEP_AFTER_SWAP_MS))
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .map((r) => ({
+        recordingId: r.recordingId,
+        streamId: r.streamIds.length > 0 || r.state === "done" ? r.streamId : null,
+        matchId: r.matchId ?? null,
+        homeTeam: r.homeTeam,
+        awayTeam: r.awayTeam,
+        matchDate: r.matchDate,
+        cameraName: r.cameraName,
+        mode: r.mode,
+        state: r.state,
+        need: r.need,
+        receivedBytes: r.receivedBytes,
+        totalBytes: r.totalBytes,
+        updatedAt: r.updatedAt,
+        error: r.error,
+      }));
+  }
+
+  /**
+   * The admin deleted a match: its uploads go too, and one still coming is
+   * answered `deleted`. Called before the match's own files are deleted.
+   */
+  async matchDeleted(streamId: string): Promise<void> {
+    for (const r of await this.file.read()) {
+      if (r.state !== "deleted" && (r.streamId === streamId || r.streamIds.includes(streamId))) await this.markDeleted(r.recordingId);
+    }
+  }
+
+  /** Only the id and the owner are kept, to answer the phone with: nothing about the match. */
+  private async markDeleted(recordingId: string): Promise<RecordingRecord | undefined> {
+    this.gone.add(recordingId);
+    const record = await this.patch(recordingId, {
+      state: "deleted", need: "none", error: null, wants: undefined, matchId: undefined,
+      homeTeam: "", awayTeam: "", matchDate: "", cameraName: "", receivedBytes: 0, settledAt: this.timestamp(),
+    });
+    // Remembered also when the list one day has forgotten it.
+    await this.services.deletedMarks.mark("stream", [recordingId], this.services.now());
+    await this.storage.deletePrefix(uploadPrefix(recordingId));
+    return record;
+  }
+
+  // --- Processing ---
+
+  /** At start-up: go on with what was asked for before the restart. */
+  async resume(): Promise<void> {
+    for (const r of await this.file.read()) if (r.wants) this.enqueue(r.recordingId);
+  }
+
+  private enqueue(recordingId: string): void {
+    clearTimeout(this.timers.get(recordingId));
+    this.timers.delete(recordingId);
+    if (!this.queue.includes(recordingId)) this.queue.push(recordingId);
+    this.running ??= this.drain().finally(() => { this.running = null; });
+  }
+
+  private later(recordingId: string, ms: number): void {
+    const timer = setTimeout(() => this.enqueue(recordingId), ms);
+    timer.unref?.();
+    this.timers.set(recordingId, timer);
+  }
+
+  /** Resolves when nothing is being processed. For the tests. */
+  async idle(): Promise<void> {
+    while (this.running) await this.running;
+  }
+
+  private async drain(): Promise<void> {
+    for (let id = this.queue.shift(); id; id = this.queue.shift()) {
+      try {
+        await this.process(id);
+      } catch (err) {
+        // Not even its status could be written: storage is away.
+        this.services.log.error(err, `Recording ${id}: processing stopped`);
+        this.retry(id);
+      }
+    }
+  }
+
+  /** Try again later. False when it has been tried enough. */
+  private retry(recordingId: string): boolean {
+    const tries = (this.tries.get(recordingId) ?? 0) + 1;
+    this.tries.set(recordingId, tries);
+    if (tries >= MAX_TRIES) return false;
+    this.later(recordingId, Math.min(MAX_RETRY_MS, 30_000 * 2 ** (tries - 1)));
+    return true;
+  }
+
+  private async process(recordingId: string): Promise<void> {
+    const { services } = this;
+    let record = await this.find(recordingId);
+    if (!record?.wants || settled(record.state)) return;
+    if (!record.streamId) {
+      // A match that was never broadcast: its replay's id, chosen once.
+      record = (await this.patch(recordingId, (r) => ({ streamId: r.streamId ?? crypto.randomUUID().slice(0, 8) })))!;
+    }
+    const scope = record.wants!;
+    const started = services.now();
+    try {
+      await processRecording(
+        services,
+        {
+          recordingId,
+          ...(record.owner.startsWith("device:") && { cameraId: record.owner.slice("device:".length) }),
+          streamIds: record.streamIds,
+          streamId: record.streamId!,
+          skewMs: record.skewMs,
+        },
+        await this.manifest(recordingId),
+        scope,
+        () => { if (this.gone.has(recordingId)) throw new MatchGone(); },
+      );
+      // Deleted in the very last moment: what the run wrote goes as well.
+      if (this.gone.has(recordingId)) throw new MatchGone();
+      this.tries.delete(recordingId);
+      await this.patch(recordingId, (r) => {
+        if (r.state === "deleted") return null;
+        // The rest may have come while the highlights were made: then it is in line already.
+        if (scope === "clips") return r.wants === "clips" ? { wants: undefined } : null;
+        return { state: "done", need: "none", wants: undefined, error: null, settledAt: this.timestamp() };
+      });
+      services.log.info(`Recording ${recordingId}: ${scope} ready in ${Math.round((services.now() - started) / 1000)} s`);
+    } catch (err) {
+      if (err instanceof MatchGone) {
+        await this.markDeleted(recordingId);
+        await this.removeTraces(record);
+        services.log.info(`Recording ${recordingId}: the match is deleted, so nothing is made of it`);
+      } else if (err instanceof NotYet) {
+        this.later(recordingId, NOT_YET_MS);
+      } else if (err instanceof NotUploaded) {
+        services.log.warn(`Recording ${recordingId}: ${err.message} is not in storage any more`);
+        await this.patch(recordingId, { state: "waiting", wants: undefined });
+      } else if (err instanceof RecordingFailed) {
+        services.log.warn(`Recording ${recordingId} failed: ${err.message}`);
+        await this.patch(recordingId, { state: "failed", wants: undefined, error: err.message });
+      } else {
+        services.log.warn(err, `Recording ${recordingId}: trouble while processing`);
+        if (!this.retry(recordingId)) {
+          await this.patch(recordingId, { state: "failed", wants: undefined, error: "Något gick fel på servern. Den gamla reprisen ligger kvar." });
+        }
+      }
+    }
+  }
+
+  /** What a run had time to write for a match that is deleted. */
+  private async removeTraces(record: RecordingRecord): Promise<void> {
+    const left = new Set((await this.storage.readVodIndex()).map((e) => e.id));
+    for (const id of new Set([...record.streamIds, ...(record.streamId ? [record.streamId] : [])])) {
+      if (left.has(id)) continue;
+      await this.storage.deletePrefix(`${id}/`);
+      await this.storage.deletePrefix(`clips/${id}/`);
+    }
+  }
+
+  // --- Cleaning ---
+
+  /** Delete what has been kept long enough. Run at start-up and every hour. */
+  async sweep(): Promise<void> {
+    const { storage, services } = this;
+    const now = services.now();
+    const age = (iso: string | undefined) => (iso ? now - Date.parse(iso) : 0);
+    for (const r of await this.file.read()) {
+      try {
+        if (settled(r.state)) {
+          if (!r.cleaned && r.state === "deleted") {
+            // An address handed out before the deletion works for a day: what came by it goes too.
+            await storage.deletePrefix(uploadPrefix(r.recordingId));
+            if (age(r.settledAt) > 2 * DAY_MS) await this.patch(r.recordingId, { cleaned: true });
+          } else if (!r.cleaned && age(r.settledAt) > KEEP_AFTER_SWAP_MS) {
+            const segments = r.state === "done" ? await deleteOldReplay(storage, r.recordingId) : 0;
+            const files = await storage.deletePrefix(uploadPrefix(r.recordingId));
+            await this.patch(r.recordingId, { cleaned: true });
+            services.log.info(`Recording ${r.recordingId}: deleted ${files} uploaded files and ${segments} segments of the old replay`);
+          } else if (age(r.settledAt) > FORGET_MS) {
+            await this.forget(r.recordingId);
+          }
+        } else if (r.state !== "processing" && age(r.updatedAt) > ABANDONED_MS) {
+          const files = await storage.deletePrefix(uploadPrefix(r.recordingId));
+          await this.forget(r.recordingId);
+          services.log.info(`Recording ${r.recordingId}: not touched for 30 days, deleted ${files} files`);
+        }
+      } catch (err) {
+        services.log.warn(err, `Recording ${r.recordingId}: could not clean up, trying again in an hour`);
+      }
+    }
+  }
+
+  private async forget(recordingId: string): Promise<void> {
+    await this.file.update((all) => ({ value: all.filter((r) => r.recordingId !== recordingId), result: undefined }));
+  }
+
+  /** Go on after a restart, then clean now and every hour. Never throws, never keeps the process alive. */
+  start(): void {
+    const { log } = this.services;
+    this.resume().catch((err) => log.error(err, "Could not resume the local recordings"));
+    const sweep = () => void this.sweep().catch((err) => log.error(err, "Could not clean up the local recordings"));
+    sweep();
+    setInterval(sweep, 60 * 60 * 1000).unref();
+  }
+}

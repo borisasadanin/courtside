@@ -8,7 +8,8 @@
  *
  * A match's cover frame and live picture (ABL-045) are stored with its video,
  * under <streamId>/, so they go with the video's files.  Its other cover is a
- * clip's thumbnail, which goes with the clip.
+ * clip's thumbnail, which goes with the clip.  What a camera has uploaded of
+ * the match afterwards (recordings.ts) goes too.
  *
  * The index entry goes first: once it is gone, nothing serves the clip, even if
  * removing its files then fails.  Deleting again finishes the job.
@@ -18,7 +19,7 @@
  * asked, and for a clip not even its label: a label like "Ella's three" is
  * exactly what the request was about.
  */
-import { clipsByStream } from "./state.js";
+import { clipsByStream, recordings } from "./state.js";
 import { forgetLivePicture } from "./match-images.js";
 import type { MinioClient } from "./minio.js";
 import type { HighlightClip } from "./types.js";
@@ -32,6 +33,10 @@ export interface Erased {
 
 /** Delete a match, its files and every clip made from it. */
 export async function deleteMatch(minio: MinioClient, streamId: string): Promise<Erased> {
+  // The phone's uploads first, so that nothing is made from them while the
+  // rest goes (#295). Trouble there must not keep the match from being deleted.
+  await recordings.matchDeleted(streamId).catch((err) => console.error(`Could not delete the uploads of ${streamId}:`, err));
+
   const clips = await minio.removeClipEntries((c) => c.streamId === streamId);
   clipsByStream.delete(streamId);
   forgetLivePicture(streamId);
