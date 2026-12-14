@@ -9,6 +9,8 @@ import AVFoundation
 struct PairingView: View {
     @StateObject private var pairing = Pairing.shared
 
+    @ObservedObject private var store = RecordingStore.shared
+    @State private var showRecordings = false
     @State private var showManualEntry = false
     @State private var manualUrl = PairingStore.shared.lastApiUrl ?? ""
     /// A camera that has paired before already knows its club's address, so
@@ -61,6 +63,13 @@ struct PairingView: View {
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
 
+                // Left from a club this camera was disconnected from. They can
+                // still be seen and deleted, and are uploaded when it is back.
+                if store.recordings.contains(where: \.hasFiles) {
+                    Button("Inspelningar på telefonen") { showRecordings = true }
+                        .font(.subheadline)
+                }
+
                 Spacer(minLength: 0)
             }
             .padding(.top, 48)
@@ -70,6 +79,7 @@ struct PairingView: View {
                 ProgressView("Parar…").tint(.white).foregroundStyle(.white)
             }
         }
+        .sheet(isPresented: $showRecordings) { RecordingsView() }
         // A link from the phone's camera, whether it launched the app or
         // arrived while this screen was already open.
         .onReceive(pairing.$incoming) { link in
