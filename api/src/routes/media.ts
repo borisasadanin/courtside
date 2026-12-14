@@ -30,6 +30,8 @@ export function isSafeKey(key: string): boolean {
   if (!key || key.length > 512) return false;
   if (key.startsWith("/") || key.includes("..")) return false;
   if (key.includes("//") || key.includes("\\")) return false;
+  // "./config/x" is another key but may be the same file once a proxy has tidied the address.
+  if (key.split("/").includes(".")) return false;
   // Only the characters our own keys actually use.
   return /^[A-Za-z0-9._\-/]+$/.test(key);
 }
@@ -37,9 +39,13 @@ export function isSafeKey(key: string): boolean {
 /**
  * What /api/media/* will sign: video, audio and images.  The bucket also holds
  * the installation's own state (indexes, the camera registry, the PINs chosen
- * at setup), and a viewer PIN must never be a way to read any of it.
+ * at setup), and a viewer PIN must never be a way to read any of it.  Nor what
+ * is video but not the club's match footage: a phone's recording on its way in,
+ * which may be of a match that is about to be deleted, and the opponent's
+ * highlights, which have an address and a retention of their own (#48).
  */
 export function isMediaKey(key: string): boolean {
+  if (/^(uploads|config|guest)\//i.test(key)) return false;
   return /\.(ts|m4s|mp4|aac|jpe?g|png|vtt)$/i.test(key);
 }
 

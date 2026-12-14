@@ -25,6 +25,27 @@ const DEVICE_INDEX_KEY = "devices.json";
 const INVITE_INDEX_KEY = "device-invites.json";
 const STREAM_META_KEY = "active-streams.json";
 
+/** Folders that hold everyone's, and how much of a path names one thing in them. */
+const SHARED_FOLDERS: Record<string, number> = { config: 3, clips: 2, guest: 2, uploads: 2, sponsors: 2 };
+
+/**
+ * Throws unless this prefix names one thing: a recording, a clip, an upload. An
+ * id that is empty, or that is the name of one of the platform's own folders,
+ * would otherwise delete every match, clip or setting there is. Whoever builds
+ * the prefix checks the id; this is for the day one of them does not.
+ */
+export function assertOneThing(prefix: string): void {
+  const parts = prefix.split("/");
+  const last = parts.pop()!;
+  // "<folder>/" or "<folder>/<id>.", never half a name: "clips/ab" is also "clips/abc/"
+  const whole = last === "" || /^[^.].*\.$/.test(last);
+  const named = [...parts, ...(last ? [last] : [])];
+  const odd = parts.length === 0 || named.some((part) => part === "" || /^\.+$/.test(part));
+  if (!whole || odd || named.length < (Object.hasOwn(SHARED_FOLDERS, named[0]) ? SHARED_FOLDERS[named[0]] : 1)) {
+    throw new Error(`Refusing to delete everything under "${prefix}"`);
+  }
+}
+
 export class MinioClient {
   private s3: S3Client;
   private endpoint: string;
@@ -546,6 +567,7 @@ export class MinioClient {
 
   /** Delete every object whose key starts with prefix. Returns how many. */
   async deletePrefix(prefix: string): Promise<number> {
+    assertOneThing(prefix);
     let deleted = 0;
     let continuationToken: string | undefined;
 

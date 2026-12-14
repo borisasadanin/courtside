@@ -15,6 +15,7 @@ import { createRequire } from "node:module";
 import type { HighlightClip, VodEntry } from "../types.js";
 import type { Device } from "../devices.js";
 import { hashToken } from "../devices.js";
+import { assertOneThing } from "../minio.js";
 
 const ffmpeg: string = createRequire(import.meta.url)("ffmpeg-static");
 
@@ -66,6 +67,7 @@ export function recordingStorage() {
     deleteObject: async (key: string) => void files.delete(key),
     deleteKeys: async (keys: string[]) => { for (const k of keys) files.delete(k); },
     deletePrefix: async (prefix: string) => {
+      assertOneThing(prefix);
       let n = 0;
       for (const k of [...files.keys()]) if (k.startsWith(prefix) && files.delete(k)) n++;
       return n;

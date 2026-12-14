@@ -8,7 +8,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import Fastify, { type FastifyInstance } from "fastify";
-import { isSafeKey, keysReferencedBy } from "../routes/media.js";
+import { isMediaKey, isSafeKey, keysReferencedBy } from "../routes/media.js";
 import { rewriteSegmentUris } from "../playlist-rewrite.js";
 import { initServices } from "../state.js";
 import { config } from "../config.js";
@@ -67,6 +67,29 @@ describe("key validation", () => {
     ]) {
       expect(isSafeKey(bad), bad).toBe(false);
     }
+  });
+});
+
+describe("what is not match footage", () => {
+  const PIECE = "uploads/0f7c8a52-3b1d-4c6e-9a70-5d2e8b4f1c33/p1/00001.m4s";
+
+  it("is refused, though it is video or a picture", async () => {
+    expect(isMediaKey("stream01/p1_seg41.ts")).toBe(true);
+    expect(isMediaKey("clips/stream01/a1b2.mp4")).toBe(true);
+    for (const key of [PIECE, "guest/space1/a1b2.mp4", "guest/space1/a1b2.jpg", "config/sponsor-pages/s1/picture.png", "config/team.jpg"]) {
+      expect(isMediaKey(key), key).toBe(false);
+    }
+    for (const key of [`./${PIECE}`, `stream01/./p1.ts`]) expect(isSafeKey(key), key).toBe(false);
+  });
+
+  it("is not signed for a viewer with the code", async () => {
+    const app = await buildApp();
+    const headers = { "x-api-key": config.API_KEY };
+    expect((await app.inject({ url: "/api/media/stream01/p1_seg41.ts", headers })).statusCode).toBe(302);
+    for (const key of [PIECE, `./${PIECE}`, "guest/space1/a1b2.mp4", "config/x.png"]) {
+      expect((await app.inject({ url: `/api/media/${key}`, headers })).statusCode, key).not.toBe(302);
+    }
+    await app.close();
   });
 });
 
