@@ -76,6 +76,13 @@ export function recordingStorage() {
     readDeviceIndex: async () => devices,
     writeDeviceIndex: async () => {},
     readInviteIndex: async () => [],
+    readStreamMetaIndex: async () => json<Record<string, unknown>>("stream-meta.json", {}),
+    writeStreamMetaIndex: async (m: Record<string, unknown>) => put("stream-meta.json", m),
+    get vods() { return json<VodEntry[]>("vod-index.json", []); },
+    get clips() { return json<HighlightClip[]>("clips-index.json", []); },
+    /** The recordings as they are, for a test that starts in the middle. */
+    set vods(v: VodEntry[]) { put("vod-index.json", v); },
+    vod: (id: string) => json<VodEntry[]>("vod-index.json", []).find((v) => v.id === id)!,
     readVodIndex: async () => json<VodEntry[]>("vod-index.json", []),
     addVodEntry: async (e: VodEntry) => put("vod-index.json", [...(await s.readVodIndex()), e]),
     updateVodEntry: async (id: string, update: Partial<VodEntry>) => {
@@ -263,4 +270,36 @@ export function watchPlaylist(storage: FakeStorage, folder: string, playlist: st
     }),
     ["index.m3u8", playlist],
   ]);
+}
+
+// --- The phone ---
+
+export interface PhonePart { from: number; seconds: number; ended?: string; data: Awaited<ReturnType<typeof filmPart>> }
+
+export async function phonePart(shot: Omit<Shot, "by">, ended = "stop"): Promise<PhonePart> {
+  return { from: shot.from, seconds: shot.seconds, ended, data: await filmPart(shot) };
+}
+
+/** What the phone has of a match that began at `t0` (ms, by its own clock): the manifest, and the files in it. */
+export function phoneRecording(t0: number, parts: PhonePart[], more: Record<string, unknown>) {
+  const files = new Map<string, Buffer>();
+  const iso = (s: number) => new Date(t0 + s * 1000).toISOString();
+  const last = parts.at(-1)!;
+  const manifest: Record<string, unknown> & { recordingId: string } = {
+    version: 1, recordingId: "0f7c8a52-3b1d-4c6e-9a70-5d2e8b4f1c33", sentAt: new Date().toISOString(), final: true, mode: "live",
+    streamIds: [], cameraName: "Läktaren", team: "Hemmalaget", opponent: "Gästerna", matchDate: "2026-12-12",
+    startedAt: iso(parts[0].from), endedAt: iso(last.from + last.seconds), events: [], liveQuality: "low",
+    parts: parts.map((p, i) => {
+      files.set(`p${i + 1}/init.mp4`, p.data.init);
+      return {
+        n: i + 1, startedAt: iso(p.from), quality: "high", bitrate: 5_000_000, initBytes: p.data.init.length, ended: p.ended,
+        pieces: p.data.pieces.map((piece, j) => {
+          files.set(`p${i + 1}/${String(j + 1).padStart(5, "0")}.m4s`, piece.data);
+          return { n: j + 1, start: piece.start, duration: piece.duration, bytes: piece.data.length };
+        }),
+      };
+    }),
+    ...more,
+  };
+  return { manifest, files };
 }

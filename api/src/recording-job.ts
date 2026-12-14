@@ -128,6 +128,8 @@ interface Work {
   pieces: Record<string, { bytes: number; bad?: string; segments: DoneSegment[] }>;
   /** What each highlight was last made from, so it is not made twice. */
   clips: Record<string, string>;
+  /** The id the opponent's space gets, when the first clip in it is made here. */
+  guestSpace?: string;
 }
 
 interface Plan {
@@ -925,7 +927,20 @@ class Run {
     if (await services.deletedMarks.has("clip", press.clientId)) return;
     if (await services.guestSpaces.findPress(press.clientId)) return;
     const before = await guestSpaceOf(services, this.film);
-    const spaceId = before?.id ?? (await services.guestSpaces.spaceIdFor(entry.id, entry.matchId));
+    let spaceId = before?.id;
+    if (!spaceId) {
+      // Noted before anything is stored under it: after a cut-off here, files in
+      // a space that never came to be would be left for good.
+      if (!this.work.guestSpace) {
+        this.work.guestSpace = await services.guestSpaces.spaceIdFor(entry.id, entry.matchId);
+        await this.save();
+      }
+      spaceId = this.work.guestSpace;
+    } else if (this.work.guestSpace && this.work.guestSpace !== spaceId) {
+      // A press that arrived meanwhile made the space under another id.
+      await storage.deletePrefix(`guest/${this.work.guestSpace}/`);
+      delete this.work.guestSpace;
+    }
     await storage.uploadBuffer(guestMp4Key(spaceId, id), mp4, "video/mp4");
     if (jpg) await storage.uploadBuffer(guestThumbnailKey(spaceId, id), jpg, "image/jpeg");
     const clip: GuestClip = {

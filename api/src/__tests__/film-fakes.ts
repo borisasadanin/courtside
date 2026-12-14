@@ -16,6 +16,7 @@ import matchRoutes from "../routes/match-routes.js";
 import guestAdminRoutes from "../routes/guest-admin-routes.js";
 import broadcastRoutes from "../routes/broadcast-routes.js";
 import deviceRoutes from "../routes/device-routes.js";
+import recordingRoutes from "../routes/recording-routes.js";
 import { config } from "../config.js";
 import type { HighlightClip, VodEntry } from "../types.js";
 
@@ -103,7 +104,7 @@ export class Platform {
   /** Streams counted as active and as paused, like the instance manager does. */
   count = { active: 0, paused: 0 };
   processes = new Set<string>();
-  private feeds = new Map<string, Feed>();
+  protected feeds = new Map<string, Feed>();
 
   async start(at = "2026-12-12T12:00:00.000Z"): Promise<void> {
     vi.useFakeTimers({ toFake: ["Date"] });
@@ -141,7 +142,7 @@ export class Platform {
     initServices(restreamer as never, this.storage as never, osc as never);
 
     this.app = Fastify({ logger: false });
-    for (const routes of [streamRoutes, vodRoutes, adminRoutes, matchRoutes, guestAdminRoutes, broadcastRoutes, deviceRoutes]) {
+    for (const routes of [streamRoutes, vodRoutes, adminRoutes, matchRoutes, guestAdminRoutes, broadcastRoutes, deviceRoutes, recordingRoutes]) {
       await this.app.register(routes);
     }
     await this.app.register(clipRoutes);
@@ -158,9 +159,14 @@ export class Platform {
     vi.useRealTimers();
   }
 
+  /** A segment as Restreamer has it. */
+  protected picture(file: string): BodyInit {
+    return `picture ${file}`;
+  }
+
   private serve(url: string): Response {
     const file = url.replace(`${BASE}/memfs/`, "");
-    if (file.endsWith(".ts")) return new Response(`picture ${file}`);
+    if (file.endsWith(".ts")) return new Response(this.picture(file));
     const feed = this.feeds.get(file.replace(".m3u8", ""));
     if (!feed) return new Response("", { status: 404 });
     const first = Math.max(0, feed.names.length - 6);
