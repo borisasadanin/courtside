@@ -19,6 +19,7 @@ import {
   deleteOldReplay, filmsWith, manifestKey, MatchGone, matchRemoved, NotUploaded, NotYet, processRecording, RecordingFailed, uploadPrefix, whyNeeded,
   type RecordingServices,
 } from "./recording-job.js";
+import { filmedIn, follow, sameMatch, sameTold, toldIn, withTold, type Told } from "./recording-told.js";
 import { clock } from "./recording-timeline.js";
 import type { VodEntry } from "./types.js";
 
@@ -43,6 +44,8 @@ const NOT_YET_MS = 30_000;
 const MAX_RETRY_MS = 10 * 60_000;
 /** Then it is given up, until the phone asks again. About an hour. */
 const MAX_TRIES = 10;
+/** A manifest older than the newest by less than this was held up on the way. By more, the phone's clock has been set. */
+const HELD_UP_MS = 10 * 60_000;
 
 export type RecordingState = "waiting" | "processing" | "done" | "not_needed" | "failed" | "deleted";
 
@@ -80,6 +83,13 @@ export interface RecordingRecord {
   attempt?: number;
   /** Its replay is the one viewers get, also when the state is `failed`: the old one is to be cleaned away. */
   swapped?: boolean;
+  /** What the newest manifest says of which match it was and how it ended, and when that was sent. */
+  told?: Told;
+  toldAt?: string;
+  /** What the replay follows of that. */
+  followed?: Told;
+  /** The rest of the manifest, as a checksum: the pictures cannot change when they are being made into a replay. */
+  filmed?: string;
 }
 
 /** What the phone is told. */
@@ -92,6 +102,8 @@ export interface RecordingStatus {
   receivedBytes: number;
   totalBytes: number;
   error: string | null;
+  /** In the answer to a manifest: whether the platform has what it says. */
+  manifestAccepted?: boolean;
 }
 
 /** A refused request, with the HTTP status, a code and a text for the photographer. */
@@ -108,6 +120,7 @@ export class RecordingError extends Error {
 const STREAM_ID = /^[0-9a-f]{8}$/;
 const isStreamId = (id: string | null | undefined): id is string => typeof id === "string" && STREAM_ID.test(id);
 
+const futureDate = () => new RecordingError(400, "invalid_manifest", "Matchens datum ligger i framtiden. Kontrollera telefonens klocka.");
 const unknown = () => new RecordingError(404, "not_found", "Inspelningen finns inte på plattformen.");
 const settled = (state: RecordingState) => state === "done" || state === "not_needed" || state === "deleted";
 
@@ -182,21 +195,31 @@ export class Recordings {
     const all = await this.file.read();
     const before = all.find((r) => r.recordingId === recordingId);
     if (before && before.owner !== owner) throw new RecordingError(403, "not_yours", "Inspelningen hör till en annan kamera.");
-    // Decided already, or being worked on from the manifest it has.
-    if (before && (settled(before.state) || before.state === "processing")) return this.statusOf(before);
-    // An older one that was held up on the way.
-    if (before?.final && !manifest.final) return this.statusOf(before);
+    const answer = async (record: RecordingRecord, accepted: boolean, known?: Manifest): Promise<RecordingStatus> =>
+      ({ ...(await this.statusOf(record, known)), manifestAccepted: accepted });
+    // Off by the phone's clock, and by the time the request took: the shortest seen is nearest.
+    const seen = services.now() - Date.parse(manifest.sentAt);
+    const skewMs = before && Math.abs(before.skewMs - seen) < 60_000 ? Math.min(before.skewMs, seen) : seen;
+    const told = toldIn(manifest, skewMs, services.now());
+    const filmed = filmedIn(manifest);
+    if (before) {
+      const same = manifest.final && before.filmed === filmed && !!before.told && sameTold(before.told, told);
+      if (before.state === "deleted") return answer(before, false);
+      // An older one that was held up on the way.
+      const behind = Date.parse(before.toldAt ?? "") - Date.parse(manifest.sentAt);
+      if (before.final && (!manifest.final || (behind > 0 && behind < HELD_UP_MS))) return answer(before, same);
+      // Decided already, or being worked on: only which match it was and the result can still change.
+      if (settled(before.state) || before.state === "processing") return this.retold(owner, before, manifest, told, filmed, answer);
+    }
     if (!before && all.filter((r) => r.owner === owner && !settled(r.state)).length >= MAX_OPEN_PER_CAMERA) {
       throw new RecordingError(429, "too_many", "Kameran har för många inspelningar som inte är klara.");
     }
     if (Date.parse(manifest.matchDate) > services.now() + 2 * DAY_MS) {
-      throw new RecordingError(400, "invalid_manifest", "Matchens datum ligger i framtiden. Kontrollera telefonens klocka.");
+      throw futureDate();
     }
 
     const { gone, film, streamIds } = await this.matchOf(owner, manifest);
-    // Off by the phone's clock, and by the time the request took: the shortest seen is nearest.
-    const seen = services.now() - Date.parse(manifest.sentAt);
-    const skewMs = before && Math.abs(before.skewMs - seen) < 60_000 ? Math.min(before.skewMs, seen) : seen;
+    const matchId = streamIds.length > 0 ? film[0]?.matchId ?? manifest.matchId : manifest.matchId;
     // Built on the record as it is when it is written: while this was found out
     // the admin may have deleted the match, or the work on it have got further.
     const recordOn = (before: RecordingRecord | undefined): RecordingRecord => ({
@@ -205,7 +228,7 @@ export class Recordings {
       mode: manifest.mode,
       streamIds,
       streamId: film.find((e) => streamIds.includes(e.id))?.id ?? streamIds[0] ?? before?.streamId ?? null,
-      ...((manifest.matchId ?? film[0]?.matchId) && { matchId: manifest.matchId ?? film[0]?.matchId }),
+      ...(matchId && { matchId }),
       homeTeam: film[0]?.homeTeam ?? (manifest.team || defaultHomeTeam),
       awayTeam: film[0]?.awayTeam ?? (manifest.opponent || defaultAwayTeam),
       matchDate: film[0]?.matchDate ?? manifest.matchDate,
@@ -220,19 +243,88 @@ export class Recordings {
       error: before?.error ?? null,
       ...(before?.attempt && { attempt: before.attempt }),
       ...(before?.swapped && { swapped: true }),
+      told, toldAt: manifest.sentAt, filmed, followed: before?.followed ?? told,
       createdAt: before?.createdAt ?? this.timestamp(),
       updatedAt: this.timestamp(),
     });
     if (gone) {
       await this.put(recordingId, recordOn);
-      return this.statusOf((await this.markDeleted(recordingId))!);
+      return answer((await this.markDeleted(recordingId))!, false);
     }
     await storage.uploadBuffer(manifestKey(recordingId), JSON.stringify(manifest), "application/json");
     const { record, written } = await this.put(recordingId, recordOn);
-    if (written) return this.statusOf(await this.decide(record, manifest, film), manifest);
+    if (written) {
+      // A replay that is there although not all of it could be used, or the result of the broadcast's.
+      await this.catchUp(recordingId);
+      return answer(await this.decide((await this.find(recordingId)) ?? record, manifest, film), true, manifest);
+    }
+    // Settled meanwhile, so only some of it may change.
+    if (record.state !== "deleted") return this.receive(owner, manifest);
     // Deleted meanwhile: what was just stored says which match it was.
-    if (record.state === "deleted") await storage.deletePrefix(uploadPrefix(recordingId));
-    return this.statusOf(record);
+    await storage.deletePrefix(uploadPrefix(recordingId));
+    return answer(record, false);
+  }
+
+  /**
+   * The photographer has said which match it was, or how it ended, when the
+   * recording is already a replay or becoming one (#298). While it is becoming
+   * one, the work looks at what was said just before it is ready, and again after.
+   */
+  private async retold(
+    owner: string, before: RecordingRecord, manifest: Manifest, told: Told, filmed: string,
+    answer: (record: RecordingRecord, accepted: boolean) => Promise<RecordingStatus>,
+  ): Promise<RecordingStatus> {
+    const { recordingId, state } = before;
+    if (!before.told || !before.followed || before.filmed !== filmed) return answer(before, false);
+    // Of one that was broadcast, the stream says which match it is.
+    const local = before.streamIds.length === 0;
+    if (local && !sameMatch(before.told, told)) {
+      // A match the admin has removed does not come back, and the replay stays where it is.
+      if (await matchRemoved(this.services, { matchId: told.matchId, streamIds: [] })) return answer(before, false);
+      if (Date.parse(told.matchDate) > this.services.now() + 2 * DAY_MS) throw futureDate();
+    }
+    const next = await this.patch(recordingId, (r) => (r.state !== state ? null : {
+      told, toldAt: manifest.sentAt,
+      ...(local && !sameMatch(before.told!, told) && {
+        matchId: told.matchId, homeTeam: told.team || defaultHomeTeam, awayTeam: told.opponent || defaultAwayTeam, matchDate: told.matchDate,
+      }),
+    }));
+    // It has become ready, or been deleted, in this moment.
+    if (!next) return this.receive(owner, manifest);
+    if (state !== "processing") await this.catchUp(recordingId);
+    return answer((await this.find(recordingId)) ?? next, true);
+  }
+
+  /** Make the replay follow what the phone has said since it was made. */
+  private async catchUp(recordingId: string): Promise<void> {
+    for (;;) {
+      const r = await this.find(recordingId);
+      if (!r || r.state === "deleted" || !r.told || !r.followed || sameTold(r.told, r.followed)) return;
+      const { told } = r;
+      const match = await follow(this.services, {
+        recordingId, streamId: r.streamId, streamIds: r.streamIds.filter(isStreamId), before: r.followed, now: told,
+        awaited: async (m) => (await this.file.read()).some((o) =>
+          o.recordingId !== recordingId && o.streamIds.length === 0 && !settled(o.state) &&
+          (o.matchId ? o.matchId === m.id : o.matchDate === m.date && o.homeTeam === m.ownTeam.name && o.awayTeam === m.opponent.name)),
+      });
+      await this.patch(recordingId, (now) => (now.state === "deleted" ? null : {
+        followed: told,
+        ...(match && sameTold(now.told, told) && { matchId: match.id, homeTeam: match.ownTeam.name, awayTeam: match.opponent.name, matchDate: match.date }),
+      }));
+    }
+  }
+
+  /** Write down how the work ended, once the replay follows all that has been said: nobody would look again. */
+  private async finish(recordingId: string, update: (r: RecordingRecord) => Partial<RecordingRecord> | null): Promise<void> {
+    for (let late = true; late; ) {
+      await this.catchUp(recordingId);
+      late = false;
+      await this.patch(recordingId, (r) => {
+        if (r.state === "deleted" || sameTold(r.told, r.followed)) return update(r);
+        late = true;
+        return null;
+      });
+    }
   }
 
   /** Store what `build` makes of the record, unless it has been settled or work has begun on it since it was read. */
@@ -306,6 +398,12 @@ export class Recordings {
       return record;
     }
     services.log.info(`Recording ${record.recordingId} is not needed: the broadcast was whole and as good`);
+    // Should viewers have been told that more of it comes (#300), it does not.
+    const matchId = film[0]?.matchId ?? record.matchId;
+    if (matchId) {
+      await services.matches.recordingOnlyOver(matchId, record.owner)
+        .catch((err) => services.log.warn(err, `Recording ${record.recordingId}: could not take back that the match comes later`));
+    }
     return (await this.patch(record.recordingId, (r) =>
       // Asked to work on it after all, or deleted, while this was found out
       r.state === "waiting" && !r.wants ? { state: "not_needed", need: "none", settledAt: this.timestamp() } : null)) ?? (await this.find(record.recordingId)) ?? record;
@@ -466,6 +564,7 @@ export class Recordings {
     const record = await this.patch(recordingId, {
       state: "deleted", need: "none", error: null, wants: undefined, matchId: undefined,
       homeTeam: "", awayTeam: "", matchDate: "", cameraName: "", receivedBytes: 0, settledAt: this.timestamp(),
+      told: undefined, toldAt: undefined, followed: undefined, filmed: undefined,
     });
     // Remembered also when the list one day has forgotten it.
     await this.services.deletedMarks.mark("stream", [recordingId], this.services.now());
@@ -551,8 +650,8 @@ export class Recordings {
     const started = services.now();
     // The highlights are only made early: that failing says nothing about the
     // recording, and the whole of it may have been asked for since.
-    const stop = (update: Partial<RecordingRecord>) => this.patch(recordingId, (r) =>
-      r.wants !== scope ? null : { wants: undefined, ...(scope === "all" && update) });
+    const stopped = (update: Partial<RecordingRecord>) => (r: RecordingRecord) =>
+      (r.wants !== scope ? null : { wants: undefined, ...(scope === "all" && update) });
     try {
       const { unusableSeconds } = await processRecording(
         services,
@@ -564,15 +663,19 @@ export class Recordings {
           skewMs: record.skewMs,
           attempt: record.attempt ?? 0,
         },
-        await this.manifest(recordingId),
+        withTold(await this.manifest(recordingId), record.told),
         scope,
         () => { if (this.gone.has(recordingId)) throw new MatchGone(); },
         () => this.patch(recordingId, (r) => (r.swapped || r.state === "deleted" ? null : { swapped: true })),
+        async (manifest) => {
+          await this.catchUp(recordingId);
+          return withTold(manifest, (await this.find(recordingId))?.followed);
+        },
       );
       // Deleted in the very last moment: what the run wrote goes as well.
       if (this.gone.has(recordingId)) throw new MatchGone();
       this.tries.delete(recordingId);
-      await this.patch(recordingId, (r) => {
+      await this.finish(recordingId, (r) => {
         if (r.state === "deleted") return null;
         // The rest may have come while the highlights were made: then it is in line already.
         if (scope === "clips") return r.wants === "clips" ? { wants: undefined } : null;
@@ -594,14 +697,14 @@ export class Recordings {
         this.later(recordingId, NOT_YET_MS);
       } else if (err instanceof NotUploaded) {
         services.log.warn(`Recording ${recordingId}: ${err.message} is not in storage any more`);
-        await stop({ state: "waiting" });
+        await this.finish(recordingId, stopped({ state: "waiting" }));
       } else if (err instanceof RecordingFailed) {
         services.log.warn(`Recording ${recordingId} failed: ${err.message}`);
-        await stop({ state: "failed", error: err.message });
+        await this.finish(recordingId, stopped({ state: "failed", error: err.message }));
       } else {
         services.log.warn(err, `Recording ${recordingId}: trouble while processing`);
         if (!this.retry(recordingId)) {
-          await stop({ state: "failed", error: "Något gick fel på servern." });
+          await this.patch(recordingId, stopped({ state: "failed", error: "Något gick fel på servern." }));
         }
       }
     }
