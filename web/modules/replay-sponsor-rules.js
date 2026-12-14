@@ -12,12 +12,14 @@
 //   - where the replay stands after its end clips: at its end. (#170)
 //
 // Live has its own rules in sponsors.js and player.js; these are not used there.
+// A replay can be a film out of several recordings: see replay-film.js (#265).
+
+import { MAX_PLAY_STEP_S, fileName, filmFragments } from "./replay-film.js";
+
+export { MAX_PLAY_STEP_S, fileName };
 
 /** In a replay, "Hoppa över" shows this far into each clip (#167). */
 export const SKIP_AFTER_S = 3;
-
-/** Two timeupdates further apart than this were a jump, not playback (#169). */
-export const MAX_PLAY_STEP_S = 2;
 
 /** A replay opened this close to its beginning counts as played from the start (#168). */
 const START_SLACK_S = 0.5;
@@ -46,31 +48,35 @@ export function replayEndPosition(duration) {
   return Number.isFinite(duration) && duration > 0 ? Math.max(0, duration - 0.25) : 0;
 }
 
-/** The file name of a playlist URI, without its folder or query. */
-export function fileName(uri) {
-  return String(uri).split("?")[0].split("/").pop();
-}
-
 /**
- * The replay's pauses, in seconds into it, in order: [{ n, start, end, type }].
+ * The replay's pauses, in seconds into it, in order:
+ * [{ n, recording, start, end, type, key }].
  * Pause segments are named pause{n}_…; the recording's `pauses` say which
  * pause was a timeout. Recordings from before pause types have no type, and
- * every pause counts as a period break, as the API does.
+ * every pause counts as a period break, as the API does. Each recording of a
+ * film counts its pauses from 1, so they are told apart by recording too (#266).
  *
  * @param {{ start: number, duration: number, uri?: string, file?: string }[]} frags
- * @param {{ n: number, type?: string }[]} pauses
+ * @param {{ n: number, type?: string, recording?: string }[]} pauses
+ * @param {string} [first] the film's first recording, which a pause that names none is in
  */
-export function pauseSpans(frags, pauses) {
-  const typeOf = new Map((Array.isArray(pauses) ? pauses : []).map((p) => [Number(p.n), p.type]));
+export function pauseSpans(frags, pauses, first) {
+  const film = filmFragments(frags, first);
+  // The first recording's keep the plain number, as before there were films
+  const keyOf = (recording, n) => (recording === film.home ? String(n) : `${recording}:${n}`);
+  const typeOf = new Map((Array.isArray(pauses) ? pauses : [])
+    .map((p) => [keyOf(p.recording ?? film.home, Number(p.n)), p.type]));
   const spans = new Map();
-  for (const f of frags ?? []) {
-    const m = /^pause(\d+)_/.exec(f.file ?? fileName(f.uri ?? ""));
+  for (const f of film.frags) {
+    const m = /^pause(\d+)_/.exec(f.file);
     if (!m) continue;
     const n = Number(m[1]);
-    const span = spans.get(n) ?? { n, start: f.start, end: f.start, type: typeOf.get(n) ?? "period" };
+    const key = keyOf(f.recording, n);
+    const span = spans.get(key)
+      ?? { n, recording: f.recording, start: f.start, end: f.start, type: typeOf.get(key) ?? "period", key };
     span.start = Math.min(span.start, f.start);
     span.end = Math.max(span.end, f.start + f.duration);
-    spans.set(n, span);
+    spans.set(key, span);
   }
   return [...spans.values()].sort((a, b) => a.start - b.start);
 }
@@ -84,10 +90,10 @@ export function breakSurface(index) {
  * The replay's period breaks, timeouts left out: [{ n, start, end, surface, key }].
  * The fourth break and later are overtime, each its own `key`.
  */
-export function periodBreakSpans(frags, pauses) {
-  return pauseSpans(frags, pauses)
+export function periodBreakSpans(frags, pauses, first) {
+  return pauseSpans(frags, pauses, first)
     .filter((s) => s.type !== "timeout")
-    .map((s, i) => ({ n: s.n, start: s.start, end: s.end, surface: breakSurface(i), key: `break:${s.n}` }));
+    .map((s, i) => ({ n: s.n, start: s.start, end: s.end, surface: breakSurface(i), key: `break:${s.key}` }));
 }
 
 /**

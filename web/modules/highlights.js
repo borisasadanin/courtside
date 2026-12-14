@@ -7,6 +7,7 @@ import { mediaUrl } from "./utils.js";
 import { state, dom } from "./state.js";
 import { authHeaders } from "./auth.js";
 import { clearHash } from "./deeplink.js";
+import { byClipTime } from "./replay-film.js";
 
 let clipHls = null; // separate HLS.js instance for clip playback
 
@@ -31,62 +32,45 @@ export async function fetchAllClips() {
   }
 }
 
+/** A list from the API, or an empty one when it cannot be had. */
+async function fetchList(path) {
+  try {
+    const res = await fetch(`${CONFIG.API_URL}${path}`, { headers: authHeaders() });
+    if (res.ok) return await res.json();
+    console.warn(`[highlights] GET ${path} → ${res.status}`);
+  } catch (err) {
+    console.warn(`[highlights] GET ${path} failed:`, err);
+  }
+  return [];
+}
+
 /**
- * Fetch clips for the carousel during pause.
+ * Fetch the clips of one stream, for the carousel during a pause, or of every
+ * recording a film is made of (#266).
  * Merges persistent index (GET /api/clips) with in-memory live clips
  * (GET /api/streams/:id/clips) and deduplicates by clip ID.
- * Falls back gracefully if either endpoint fails.
+ * Falls back gracefully if either endpoint fails. Newest first.
+ * @param {string | string[]} streamIds
  */
-export async function fetchClipsForStream(streamId) {
-  const headers = authHeaders();
-
-  const [persistent, live] = await Promise.allSettled([
-    fetch(`${CONFIG.API_URL}/api/clips`, { headers })
-      .then((r) => {
-        if (!r.ok) {
-          console.warn(`[highlights] GET /api/clips → ${r.status}`);
-          return [];
-        }
-        return r.json();
-      })
-      .catch((err) => {
-        console.warn("[highlights] GET /api/clips failed:", err);
-        return [];
-      }),
-
-    fetch(`${CONFIG.API_URL}/api/streams/${streamId}/clips`, { headers })
-      .then((r) => {
-        if (!r.ok) {
-          console.warn(`[highlights] GET /api/streams/${streamId}/clips → ${r.status}`);
-          return [];
-        }
-        return r.json();
-      })
-      .catch((err) => {
-        console.warn(`[highlights] GET /api/streams/${streamId}/clips failed:`, err);
-        return [];
-      }),
+export async function fetchClipsForStream(streamIds) {
+  const ids = [].concat(streamIds);
+  const lists = await Promise.all([
+    fetchList("/api/clips"),
+    ...ids.map((id) => fetchList(`/api/streams/${encodeURIComponent(id)}/clips`)),
   ]);
 
-  const persistentClips = persistent.status === "fulfilled" ? persistent.value : [];
-  const liveClips = live.status === "fulfilled" ? live.value : [];
-
-  // Merge and deduplicate by clip ID, filter to this stream
+  // Merge and deduplicate by clip ID, filter to these streams
   const seen = new Set();
-  const merged = [...persistentClips, ...liveClips]
+  const merged = lists.flat()
     .filter((c) => {
-      if (c.streamId !== streamId) return false;
+      if (!ids.includes(c.streamId)) return false;
       if (seen.has(c.id)) return false;
       seen.add(c.id);
       return true;
     })
-    // Sort newest first
-    .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+    .sort((a, b) => byClipTime(b, a));
 
-  console.info(
-    `[highlights] fetchClipsForStream(${streamId}): ` +
-    `${persistentClips.length} persistent + ${liveClips.length} live → ${merged.length} unique`
-  );
+  console.info(`[highlights] fetchClipsForStream(${ids.join(", ")}): ${merged.length} unique`);
 
   return merged;
 }
