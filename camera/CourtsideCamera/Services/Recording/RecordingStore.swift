@@ -13,6 +13,8 @@ struct StoredRecording: Codable, Identifiable, Equatable {
     var isFinished = false
     /// What the uploader remembers. Nil until it has begun.
     var upload: UploadProgress?
+    /// Whether the club allowed copies outside the app when it was filmed (#283).
+    var allowsCopies: Bool?
 
     var id: String { manifest.recordingId }
     var uploadedBytes: Int { manifest.files.reduce(0) { $0 + (uploaded.contains($1.name) ? $1.bytes : 0) } }
@@ -115,5 +117,6 @@ final class RecordingStore: ObservableObject {
             guard let data = try? Data(contentsOf: folder.appendingPathComponent("recording.json")) else { return nil }
             return try? RecordingManifest.decoder.decode(StoredRecording.self, from: data)
         }.sorted { $0.manifest.startedAt > $1.manifest.startedAt }
+        recoverAfterCrash()
     }
 }

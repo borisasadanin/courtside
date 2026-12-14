@@ -28,8 +28,12 @@ enum MatchResult {
                 $0.manifest.events.append(.init(id: id, type: .result, at: now, home: home, away: away))
             }
         }
-        if recording?.id == matchId { return .sent(clipTeamName: nil) }
-        return await outbox.send(.result(home: home, away: away), streamId: matchId, id: id, at: now)
+        // A match that was broadcast at first has a stream to give the result to,
+        // also when it was asked for by the recording.
+        guard let streamId = recording?.id == matchId ? recording?.manifest.streamIds.last : matchId else {
+            return .sent(clipTeamName: nil)
+        }
+        return await outbox.send(.result(home: home, away: away), streamId: streamId, id: id, at: now)
     }
 }
 

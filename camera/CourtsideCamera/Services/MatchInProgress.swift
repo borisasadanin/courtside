@@ -60,6 +60,9 @@ final class MatchInProgress: ObservableObject {
             opponent: session.opponent,
             matchDate: session.matchDate,
             startedAt: old?.startedAt ?? now,
+            // The platform resumes a broadcast that comes back. A match that is
+            // only recorded goes on in its pause.
+            pauseType: session.isRecordingOnly ? old?.pauseType : nil,
             recordingId: session.continuesRecordingId
         ))
     }
@@ -69,6 +72,10 @@ final class MatchInProgress: ObservableObject {
 
     /// Follows the buttons: `EventOutbox` calls it for a broadcast match.
     func setPaused(_ type: PauseType?) { change { $0.pauseType = type } }
+
+    /// "Sluta sända, fortsätt spela in" (#301): the match goes on without its
+    /// stream. Before the stop is sent, which otherwise ends the match here too.
+    func leaveBroadcast() { change { $0.streamId = nil } }
 
     /// The match is over.
     func clear() { save(nil) }

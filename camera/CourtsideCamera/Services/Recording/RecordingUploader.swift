@@ -114,7 +114,7 @@ final class RecordingUploader: NSObject, ObservableObject {
         _ = session
         // A match that has just ended, or a change to one, such as its result.
         store.$recordings
-            .map { $0.filter(\.isFinished).map { [$0.id, $0.manifest.matchId ?? "", "\($0.manifest.events.count)"] } }
+            .map { $0.filter(\.isFinished).map { [$0.id, $0.manifest.matchId ?? "", $0.manifest.events.last?.id ?? ""] } }
             .removeDuplicates()
             .dropFirst()
             .receive(on: RunLoop.main)
@@ -123,6 +123,10 @@ final class RecordingUploader: NSObject, ObservableObject {
         store.$recordings
             .receive(on: RunLoop.main)
             .sink { [weak self] in self?.reminders.sync($0) }
+            .store(in: &observers)
+        NotificationCenter.default.publisher(for: .recordingFinished)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.kick() }
             .store(in: &observers)
         NetworkStatus.shared.$isOnline.combineLatest(NetworkStatus.shared.$isWifi)
             .dropFirst()
@@ -189,11 +193,7 @@ final class RecordingUploader: NSObject, ObservableObject {
     func finishLeftOver(except goesOn: String?) {
         for id in leftUnfinished where id != goesOn {
             leftUnfinished.remove(id)
-            store.update(id) { recording in
-                guard !recording.isFinished else { return }
-                recording.manifest = UploadPlan.final(recording.manifest) { [store] in Self.size($0, of: id, in: store) }
-                recording.isFinished = true
-            }
+            store.finishLeftOver(id)
         }
     }
 

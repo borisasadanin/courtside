@@ -663,7 +663,13 @@ struct StartView: View {
     private func goOnRecordingOnly(_ match: MatchInProgress.Match) {
         resumeTask?.cancel()
         resumeTask = nil
-        session = matchSession(match, stream: nil)
+        let next = matchSession(match, stream: nil)
+        if let streamId = match.streamId {
+            // As "Sluta sända, fortsätt spela in": the broadcast is over, the match is not.
+            inProgress.leaveBroadcast()
+            Task { await EventOutbox.shared.send(.stop, streamId: streamId) }
+        }
+        session = next
     }
 
     private func matchSession(_ match: MatchInProgress.Match, stream: StreamInfo?) -> MatchSession {
@@ -892,6 +898,12 @@ struct StartView: View {
         } else if !Club.supports(platformVersion: health?.version) {
             backendStatus = .unhealthy("Behöver uppdateras")
         } else {
+            if backendStatus != .healthy {
+                // A phone can have a network and still not reach the platform, so
+                // nothing else says that what waits can go now (#262, #286).
+                Task { await EventOutbox.shared.flush() }
+                RecordingUploader.shared.kick()
+            }
             backendStatus = .healthy
         }
     }
@@ -930,7 +942,8 @@ struct StartView: View {
     /// Fill in the club's default home team, unless the user has one of their own.
     private func adoptHomeTeam() {
         guard UserDefaults.standard.string(forKey: "courtside_last_team") == nil else { return }
-        team = club.homeTeam
+        // A chosen match has its own home team, whenever the club's name arrives.
+        if selectedMatchId == nil { team = club.homeTeam } else { manualTeam = club.homeTeam }
     }
 
     /// Reads the sändningsmotor's state from the backend. Never starts it.
@@ -1098,7 +1111,8 @@ struct StartView: View {
                 remember()
                 session = MatchSession(
                     stream: info,
-                    matchId: matchId,
+                    // Typed teams get a match too, made by the platform.
+                    matchId: info.matchId ?? matchId,
                     cameraName: trimmed,
                     team: info.homeTeam ?? team.trimmingCharacters(in: .whitespaces),
                     opponent: info.awayTeam ?? opponent.trimmingCharacters(in: .whitespaces),

@@ -52,11 +52,27 @@ struct CameraPreview: UIViewRepresentable {
 }
 
 struct StreamView: View {
-    let streamInfo: StreamInfo
-    /// Called once the broadcast has ended, with the match when its result should be asked for.
+    /// Called once filming has ended, with the match when its result should be asked for.
     let onStop: (FinishedMatch?) -> Void
+    /// What others need to know while the match goes on.
+    enum Change {
+        /// There is a recording of the match on the phone, with this id.
+        case recording(String)
+        /// Paused, or going on again.
+        case paused(PauseType?)
+        /// The broadcast is being switched off, and the match goes on being
+        /// recorded (#301). Told before the platform is.
+        case broadcastEnded
+        /// The platform has been asked to end it, so the viewers can be told
+        /// that the rest comes afterwards.
+        case recordingOnly(MatchSession)
+    }
+    let onChange: (Change) -> Void
 
-    @StateObject private var service = StreamService()
+    @StateObject private var service: StreamService
+    /// Also holds the match: `session`.
+    @StateObject private var recording: MatchRecording
+    @StateObject private var conditions: FilmingConditions
     @State private var isStopping = false
     /// The pause being requested, while the request is in flight.
     @State private var pausing: PauseType?
@@ -78,6 +94,32 @@ struct StreamView: View {
 
     private var isCompact: Bool { verticalSizeClass == .compact }
 
+    /// A match to broadcast or only record, new or gone on with. Needs no
+    /// network when the session has no stream. What follows the session is for tests.
+    init(
+        session: MatchSession,
+        service: StreamService? = nil,
+        recording: MatchRecording? = nil,
+        conditions: FilmingConditions? = nil,
+        showsPanel: Bool = false,
+        onChange: @escaping (Change) -> Void = { _ in },
+        onStop: @escaping (FinishedMatch?) -> Void
+    ) {
+        _service = StateObject(wrappedValue: service ?? StreamService())
+        _recording = StateObject(wrappedValue: recording ?? MatchRecording(
+            // A platform that cannot take a recording would only leave it here.
+            session: session, choice: Club.shared.supportsRecordings ? RecordingSettings.choice : .off
+        ))
+        _conditions = StateObject(wrappedValue: conditions ?? FilmingConditions())
+        _showPicturePanel = State(initialValue: showsPanel)
+        self.onChange = onChange
+        self.onStop = onStop
+    }
+
+    private var isLive: Bool { !recording.session.isRecordingOnly }
+    /// Whether what happens on the court reaches anyone, now or later.
+    private var isFilming: Bool { service.isConnected || recording.isRecording }
+
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
@@ -91,18 +133,18 @@ struct StreamView: View {
                 // Top bar: LIVE badge + viewers + camera switch
                 HStack {
                     // LIVE badge
-                    Text(service.isPaused ? (service.pauseType?.label(in: club.sport).uppercased() ?? "PAUS") : "LIVE")
+                    Text(service.isPaused ? (service.pauseType?.label(in: club.sport).uppercased() ?? "PAUS") : (isLive ? "LIVE" : "SPELAR IN"))
                         .font(.caption.bold())
                         .tracking(1)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 5)
-                        .background(service.isPaused ? pauseColor(service.pauseType ?? .period) : (service.isConnected ? Color.red : Color.gray))
+                        .background(service.isPaused ? pauseColor(service.pauseType ?? .period) : (isOnAir ? Color.red : Color.gray))
                         .foregroundColor(service.isPaused ? pauseTextColor(service.pauseType ?? .period) : .white)
                         .cornerRadius(4)
-                        .opacity(service.isConnected || service.isPaused ? 1 : 0.6)
+                        .opacity(isOnAir || service.isPaused ? 1 : 0.6)
 
                     // Broadcast timer
-                    if service.isConnected || service.isPaused {
+                    if isFilming || service.isPaused {
                         Text(formatElapsed(elapsedTime))
                             .font(.caption.monospacedDigit())
                             .foregroundColor(.white.opacity(0.8))
@@ -145,7 +187,9 @@ struct StreamView: View {
                         .cornerRadius(4)
                     }
 
-                    if !service.isConnected && !service.isPaused && service.error == nil && !isStopping {
+                    if isLive { recordingBadge }
+
+                    if isLive && !service.isConnected && !service.isPaused && service.error == nil && !isStopping {
                         Text("Ansluter...")
                             .font(.caption)
                             .foregroundColor(.white.opacity(0.7))
@@ -154,7 +198,7 @@ struct StreamView: View {
                     Spacer()
 
                     // Highlight clip button
-                    if service.isConnected && !service.isPaused {
+                    if isFilming && !service.isPaused {
                         Button {
                             createHighlight()
                         } label: {
@@ -195,7 +239,7 @@ struct StreamView: View {
 
                     // Camera switch
                     Button {
-                        Task { await service.switchCamera() }
+                        Task { await recording.changeCamera { await service.switchCamera() } }
                     } label: {
                         Image(systemName: "camera.rotate.fill")
                             .font(.title2)
@@ -207,8 +251,9 @@ struct StreamView: View {
                 }
                 .padding(.horizontal, 20)
                 .padding(.top, 8)
+                .layoutPriority(1)
 
-                Spacer()
+                if !showPicturePanel { Spacer() }
 
                 // Zoom controls (right side), with the picture settings
                 // beside them: within reach of the right thumb and clear of
@@ -216,7 +261,7 @@ struct StreamView: View {
                 HStack(alignment: .top, spacing: 12) {
                     Spacer(minLength: 20)
                     if showPicturePanel {
-                        PicturePanel(service: service, accent: club.accent)
+                        PicturePanel(service: service, recording: recording, accent: club.accent, isWide: isCompact)
                             .transition(.opacity)
                     }
                     VStack(spacing: 8) {
@@ -255,8 +300,19 @@ struct StreamView: View {
                     }
                     .padding(.trailing, 20)
                 }
+                // The panel scrolls rather than push the star or Stopp away.
+                .frame(maxHeight: showPicturePanel ? .infinity : nil)
 
-                Spacer()
+                if !showPicturePanel { Spacer() }
+
+                if let warning = conditions.warning {
+                    WarningBanner(
+                        warning: warning,
+                        lighten: warning.suggestsLighter ? { recording.choose(.sameAsLive) } : nil,
+                        close: { conditions.closeWarning() }
+                    )
+                    .padding(.horizontal, 20)
+                }
 
                 // Highlight clip confirmation toast
                 if let clipConfirmation {
@@ -340,6 +396,7 @@ struct StreamView: View {
                 }
                 .padding(.horizontal, isCompact ? 20 : 32)
                 .padding(.bottom, isCompact ? 16 : 40)
+                .layoutPriority(1)
             }
 
             if let pendingClip {
@@ -352,30 +409,37 @@ struct StreamView: View {
             elapsedTime = 0
             UIApplication.shared.isIdleTimerDisabled = true
             OrientationManager.shared.lockLandscape()
-            Task {
-                await service.prepare()
-                await service.start(rtmpUrl: streamInfo.rtmpUrl, streamId: streamInfo.id)
-            }
+            conditions.start()
+            startFilming()
         }
         .onDisappear {
             UIApplication.shared.isIdleTimerDisabled = false
             OrientationManager.shared.lockPortrait()
-            Task { await service.cleanup() }
+            conditions.stop()
+            AwayNotice.hide()
+            Task {
+                await recording.finish()
+                await service.cleanup()
+            }
             Pairing.shared.broadcastEnded()
         }
-        .confirmationDialog("Avsluta sändning?", isPresented: $showStopConfirmation) {
-            Button("Stoppa sändning", role: .destructive) {
+        .confirmationDialog(isLive ? "Avsluta sändning?" : "Avsluta inspelningen?", isPresented: $showStopConfirmation) {
+            Button(isLive ? "Stoppa sändning" : "Stoppa inspelningen", role: .destructive) {
                 stopStream()
+            }
+            if isLive && !recording.isFull && club.supportsRecordings {
+                Button("Sluta sända, fortsätt spela in") { stopBroadcasting() }
             }
             Button("Avbryt", role: .cancel) {}
         } message: {
-            Text("Sändningen avslutas och kan inte återupptas")
+            Text(isLive ? "Sändningen avslutas och kan inte återupptas" : "Matchen är slut och läggs upp efteråt")
         }
         .onChange(of: scenePhase) { newPhase in
             switch newPhase {
             case .background:
-                Task { await service.pauseVideo() }
+                leave()
             case .active:
+                AwayNotice.hide()
                 // Restore both video AND audio — iOS deactivates AVAudioSession
                 // while the app is backgrounded, and without an explicit
                 // re-activation the microphone produces no samples, which
@@ -383,14 +447,20 @@ struct StreamView: View {
                 Task {
                     await service.resumeVideo()
                     await service.resumeAudio()
+                    recording.cameBack()
                 }
             default:
                 break
             }
         }
-        .onChange(of: service.isConnected) { connected in
-            if connected && !timerStartedOnce {
-                // Start the timer only once — on first connection.
+        .onChange(of: filmingLoad) { conditions.load = $0 }
+        .onChange(of: conditions.isFull) { recording.setFull($0) }
+        .onChange(of: conditions.isHot && isLive && recording.quality != nil) { limited in
+            Task { await service.setHeatLimited(limited) }
+        }
+        .onChange(of: isFilming) { filming in
+            if filming && !timerStartedOnce {
+                // Start the timer only once — when filming begins.
                 // It keeps running through pauses and reconnects.
                 timerStartedOnce = true
                 elapsedTime = 0
@@ -403,6 +473,89 @@ struct StreamView: View {
                 }
             }
         }
+    }
+
+    private var isOnAir: Bool { isLive ? service.isConnected : recording.isRecording }
+
+    private var filmingLoad: FilmingLoad {
+        FilmingLoad(
+            isLive: isLive,
+            recordingBytesPerSecond: recording.quality.map { Double($0.videoBitRate + $0.audioBitRate) / 8 },
+            canBeLighter: recording.canBeLighter
+        )
+    }
+
+    /// A small sign that the phone is saving the match too, or that it cannot.
+    @ViewBuilder
+    private var recordingBadge: some View {
+        let isInTrouble = recording.quality != nil && (recording.isFull || recording.hasFailed)
+        if recording.isRecording || isInTrouble {
+            Image(systemName: isInTrouble ? "exclamationmark.triangle.fill" : "record.circle")
+                .font(.caption)
+                .foregroundColor(isInTrouble ? .orange : .white)
+                .padding(5)
+                .background(.ultraThinMaterial)
+                .cornerRadius(4)
+                .accessibilityLabel(isInTrouble ? "Spelar inte in på telefonen" : "Spelar in på telefonen")
+        }
+    }
+
+    // MARK: - Filming
+
+    private func startFilming() {
+        let session = recording.session
+        recording.onKept = { [id = recording.id] in onChange(.recording(id)) }
+        conditions.load = filmingLoad
+        service.onLink = { link in
+            switch link {
+            case .live: recording.wentLive()
+            case .lost: recording.lostConnection()
+            case .reduced: recording.wasReduced()
+            }
+        }
+        service.beforeConnecting = {
+            guard let streamId = recording.session.stream?.id else { return nil }
+            let outbox = EventOutbox.shared
+            if !outbox.items.isEmpty { _ = await firstResult(within: 5) { await outbox.flush() } }
+            return outbox.rtmpUrl(for: streamId)
+        }
+        service.lastArrival = { [recorder = recording.recorder] in recorder.lastArrival }
+        service.recordingQuality = recording.quality
+        Task {
+            // Before the camera, so that the first sound is there when the first picture comes.
+            await service.mixer.addOutput(recording.recorder)
+            recording.start()
+            if let type = recording.pausedAs { await service.setPaused(type) }
+            await service.prepare()
+            if let stream = session.stream {
+                await service.start(rtmpUrl: stream.rtmpUrl, streamId: stream.id)
+            }
+        }
+    }
+
+    /// The app is going to the background. iOS takes the camera and gives a few
+    /// seconds, which is enough to write down the last of the recording.
+    private func leave() {
+        let task = UIApplication.shared.beginBackgroundTask()
+        recording.wentAway()
+        let isMissing = !service.isPaused && !isStopping
+        Task {
+            await service.pauseVideo()
+            if isMissing { await AwayNotice.show() }
+            _ = await firstResult(within: 15) { await recording.recorder.settle() }
+            UIApplication.shared.endBackgroundTask(task)
+        }
+    }
+
+    /// Give something to the platform. Nil when there is no broadcast, or when
+    /// the answer takes so long that the photographer should not wait for it.
+    private func send(
+        _ action: EventOutbox.Item.Action, id: String = UUID().uuidString.lowercased(), at time: Date, within seconds: Double = 5
+    ) async -> EventOutbox.Outcome {
+        guard let streamId = recording.session.stream?.id else { return .sent(clipTeamName: nil) }
+        return await firstResult(within: seconds) {
+            await EventOutbox.shared.send(action, streamId: streamId, id: id, at: time)
+        } ?? .queued
     }
 
     private func formatElapsed(_ seconds: TimeInterval) -> String {
@@ -422,20 +575,17 @@ struct StreamView: View {
 
     /// A star press whose team is not chosen yet. The timestamp is the press.
     struct PendingClip: Equatable {
-        let id = UUID()
-        let timestamp: String
+        /// Also the clip's `clientId`.
+        let id: String
+        let pressedAt: Date
     }
 
     private var ownTeamName: String {
-        Self.nonEmpty(streamInfo.homeTeam)
-            ?? Self.nonEmpty(UserDefaults.standard.string(forKey: "courtside_last_team"))
-            ?? club.homeTeam
+        Self.nonEmpty(recording.session.team) ?? club.homeTeam
     }
 
     private var opponentTeamName: String {
-        Self.nonEmpty(streamInfo.awayTeam)
-            ?? Self.nonEmpty(UserDefaults.standard.string(forKey: "courtside_last_opponent"))
-            ?? "Motståndare"
+        Self.nonEmpty(recording.session.opponent) ?? "Motståndare"
     }
 
     private static func nonEmpty(_ s: String?) -> String? {
@@ -451,14 +601,17 @@ struct StreamView: View {
         let generator = UIImpactFeedbackGenerator(style: .medium)
         generator.impactOccurred()
 
-        let timestamp = ISO8601DateFormatter().string(from: Date())
+        let pending = PendingClip(id: UUID().uuidString.lowercased(), pressedAt: Date())
+        // Written down before anything else, so that the press is never lost.
+        recording.clip(
+            pending.id, team: club.supportsGuestSpaces ? APIService.ClipTeam.own.rawValue : nil, at: pending.pressedAt
+        )
 
         guard club.supportsGuestSpaces else {
-            Task { await sendClip(timestamp: timestamp, team: nil) }
+            Task { await sendClip(pending, team: nil) }
             return
         }
 
-        let pending = PendingClip(timestamp: timestamp)
         withAnimation(.easeOut(duration: 0.15)) { pendingClip = pending }
         Task {
             try? await Task.sleep(for: .seconds(Self.clipChoiceSeconds))
@@ -469,39 +622,47 @@ struct StreamView: View {
     private func chooseTeam(_ team: APIService.ClipTeam) {
         guard let pending = pendingClip else { return }
         withAnimation(.easeIn(duration: 0.15)) { pendingClip = nil }
-        Task { await sendClip(timestamp: pending.timestamp, team: team) }
+        Task { await sendClip(pending, team: team) }
     }
 
     /// Sends the clip, shows where it went, and holds the star for the
     /// cooldown (the platform takes one clip per five seconds).
-    private func sendClip(timestamp: String, team: APIService.ClipTeam?) async {
-        do {
-            let clip = try await APIService.shared.createClip(
-                streamId: streamInfo.id,
-                timestamp: timestamp,
-                team: team
-            )
-            let message: String
+    private func sendClip(_ clip: PendingClip, team: APIService.ClipTeam?) async {
+        if let team { recording.setTeam(team.rawValue, ofClip: clip.id) }
+        let outcome = await send(.clip(team: team, label: nil), id: clip.id, at: clip.pressedAt, within: 8)
+        var clipTeamName: String?
+        switch outcome {
+        case .refused(let message):
+            service.error = "Klipp misslyckades: \(message)"
+        case .queued:
+            confirm("⭐ \(Self.savedForLater)")
+        case .sent(let name):
+            clipTeamName = name
+            fallthrough
+        case .pending:
             switch team {
-            case .none: message = "⭐ Höjdpunkt sparad!"
-            case .own: message = "⭐ Sparat för \(ownTeamName)"
-            case .opponent: message = "⭐ Sparat för \(Self.nonEmpty(clip.teamName) ?? opponentTeamName)"
+            case .none: confirm("⭐ Höjdpunkt sparad!")
+            case .own: confirm("⭐ Sparat för \(ownTeamName)")
+            case .opponent: confirm("⭐ Sparat för \(Self.nonEmpty(clipTeamName) ?? opponentTeamName)")
             }
-            withAnimation { clipConfirmation = message }
-            Task {
-                try? await Task.sleep(for: .seconds(2))
-                if clipConfirmation == message {
-                    withAnimation { clipConfirmation = nil }
-                }
-            }
-        } catch {
-            service.error = "Klipp misslyckades: \(error.localizedDescription)"
         }
         isClipping = false
         // Cooldown: prevent spam. Not awaited, so stopping need not wait for it.
         Task {
             try? await Task.sleep(for: .seconds(5))
             clipCooldown = false
+        }
+    }
+
+    private static let savedForLater = "Sparad, skickas när nätet är tillbaka"
+
+    private func confirm(_ message: String) {
+        withAnimation { clipConfirmation = message }
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            if clipConfirmation == message {
+                withAnimation { clipConfirmation = nil }
+            }
         }
     }
 
@@ -561,12 +722,15 @@ struct StreamView: View {
             // before the stream goes away.
             if let pending = pendingClip {
                 pendingClip = nil
-                await sendClip(timestamp: pending.timestamp, team: .own)
+                await sendClip(pending, team: .own)
             }
 
             // 1. Delete on backend FIRST — this updates the website immediately
-            //    and works even if Restreamer is shutting down.
-            try? await APIService.shared.deleteStream(id: streamInfo.id)
+            //    and works even if Restreamer is shutting down. The recording
+            //    is finished meanwhile, and goes on by itself if it takes long.
+            async let finished: Void? = firstResult(within: 6) { await recording.finish() }
+            _ = await send(.stop, at: Date())
+            _ = await finished
 
             // 2. Lock portrait BEFORE view transition so UIKit processes it.
             OrientationManager.shared.lockPortrait()
@@ -579,11 +743,37 @@ struct StreamView: View {
         }
     }
 
+    /// The broadcast has been given up, for lack of a network for example, but the
+    /// match goes on being recorded (#301).
+    private func stopBroadcasting() {
+        Task {
+            await Self.stopBroadcasting(recording, outbox: .shared, onChange: onChange) {
+                await service.stop()
+                service.error = nil
+            }
+        }
+    }
+
+    /// The order matters: the app may go away between any two of these, and the
+    /// match is still being filmed.
+    static func stopBroadcasting(
+        _ recording: MatchRecording, outbox: EventOutbox, onChange: (Change) -> Void, hangUp: () async -> Void
+    ) async {
+        guard let stream = recording.session.stream else { return }
+        recording.stopBroadcasting()
+        onChange(.broadcastEnded)
+        await hangUp()
+        _ = await firstResult(within: 5) { await outbox.send(.stop, streamId: stream.id) }
+        onChange(.recordingOnly(recording.session))
+    }
+
     /// The match to ask the result for, or nil when there is no point: the
     /// platform cannot keep one, or the recording is too short to be listed.
     private func finishedMatch() -> FinishedMatch? {
-        guard club.supportsMatchResult, elapsedTime >= 10 else { return nil }
-        return FinishedMatch(id: streamInfo.id, homeTeam: ownTeamName, awayTeam: opponentTeamName)
+        let recordingId = RecordingStore.shared[recording.id]?.id
+        // The few seconds after a crash may be the end of a whole match.
+        guard club.supportsMatchResult, elapsedTime >= 10 || recording.session.isContinuation, let id = recording.streamId ?? recordingId else { return nil }
+        return FinishedMatch(id: id, homeTeam: ownTeamName, awayTeam: opponentTeamName)
     }
 
     private func pauseColor(_ type: PauseType) -> Color {
@@ -619,33 +809,54 @@ struct StreamView: View {
             .foregroundColor(pauseTextColor(type))
             .cornerRadius(8)
         }
-        .disabled(pausing != nil || isStopping || !service.isConnected)
+        .disabled(pausing != nil || isStopping || !isFilming)
     }
 
     private func pauseRecording(_ type: PauseType) {
         pausing = type
+        let pressed = Date()
+        recording.pause(type, at: pressed)
+        onChange(.paused(type))
         Task {
-            do {
-                let response = try await APIService.shared.pauseStream(id: streamInfo.id, type: type)
-                // An older backend ignores the type and pauses for a period.
-                await service.pauseStream(type: PauseType(rawValue: response.pauseType ?? "") ?? .period)
-            } catch {
-                service.error = "Kunde inte pausa: \(error.localizedDescription)"
+            guard isLive else {
+                await service.setPaused(type)
+                pausing = nil
+                return
             }
+            // The pause is real whatever the platform answers: nothing is
+            // filmed until Återuppta is pressed.
+            let outcome = await send(.pause(type), at: pressed)
+            await service.pauseStream(type: type)
+            show(outcome, refused: "Kunde inte pausa")
             pausing = nil
         }
     }
 
     private func resumeRecording() {
         isResuming = true
+        let pressed = Date()
+        // The recording goes on at once, and does not wait for the network.
+        recording.resume(at: pressed)
+        onChange(.paused(nil))
         Task {
-            do {
-                let response = try await APIService.shared.resumeStream(id: streamInfo.id)
-                await service.resumeStream(rtmpUrl: response.rtmpUrl)
-            } catch {
-                service.error = "Kunde inte återuppta: \(error.localizedDescription)"
+            guard let stream = recording.session.stream else {
+                await service.setPaused(nil)
+                isResuming = false
+                return
             }
+            let outcome = await send(.resume, at: pressed)
+            show(outcome, refused: "Kunde inte återuppta")
             isResuming = false
+            // Keeps trying by itself until the platform takes the picture.
+            await service.resumeStream(rtmpUrl: EventOutbox.shared.rtmpUrl(for: stream.id) ?? stream.rtmpUrl)
+        }
+    }
+
+    private func show(_ outcome: EventOutbox.Outcome, refused: String) {
+        switch outcome {
+        case .queued: confirm(Self.savedForLater)
+        case .refused(let message): service.error = "\(refused): \(message)"
+        case .sent, .pending: break
         }
     }
 }
@@ -670,78 +881,4 @@ private struct ClipChoiceCountdown: View {
             withAnimation(.linear(duration: seconds)) { remaining = 0 }
         }
     }
-}
-
-/// Picture settings that can be changed while filming, for example when the
-/// phone is put on a gimbal in the middle of a match. One `row` per setting.
-private struct PicturePanel: View {
-    @ObservedObject var service: StreamService
-    let accent: Color
-
-    /// The camera was asked to stabilize but does not, once it has settled.
-    private var isUnsupported: Bool {
-        guard service.isStabilizationOn, let capture = service.capture else { return false }
-        return capture.requested == .off && capture.active == .off
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            row(
-                "Bildstabilisering",
-                detail: isUnsupported
-                    ? "Den här kameran har ingen stabilisering."
-                    : "Stäng av om du använder gimbal eller stativ.",
-                isOn: Binding(
-                    get: { service.isStabilizationOn },
-                    set: { on in Task { await service.setStabilization(on) } }
-                )
-            )
-
-            #if DEBUG
-            testControls
-            #endif
-        }
-        .padding(14)
-        .frame(maxWidth: 320)
-        .background(Color.black.opacity(0.7))
-        .cornerRadius(12)
-    }
-
-    private func row(_ title: String, detail: String, isOn: Binding<Bool>) -> some View {
-        Toggle(isOn: isOn) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.subheadline.bold())
-                    .foregroundColor(.white)
-                Text(detail)
-                    .font(.caption)
-                    .foregroundColor(.white.opacity(0.7))
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .tint(accent)
-    }
-
-    #if DEBUG
-    // For the match test (#241). Goes away with #243.
-    @State private var testMode = StabilizationSetting.mode
-
-    private var testControls: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Picker("Testläge", selection: $testMode) {
-                Text("Standard").tag(StabilizationMode.standard)
-                Text("Cinematic").tag(StabilizationMode.cinematic)
-                Text("Extended").tag(StabilizationMode.cinematicExtended)
-            }
-            .pickerStyle(.segmented)
-            .disabled(!service.isStabilizationOn)
-            .onChange(of: testMode) { mode in
-                Task { await service.setStabilizationTestMode(mode) }
-            }
-            Text("Test: \(service.capture.map { "\($0.sizeName), \($0.active.name)" } ?? "läser av kameran")")
-                .font(.caption2.monospacedDigit())
-                .foregroundColor(.white.opacity(0.7))
-        }
-    }
-    #endif
 }

@@ -22,6 +22,19 @@ final class StreamService: ObservableObject {
     /// What the camera delivers, checked a moment after every change to it.
     @Published private(set) var capture: CaptureReport?
 
+    /// What the connection does, for the local recording's log (#273).
+    enum Link { case live, lost, reduced }
+    var onLink: ((Link) -> Void)?
+    /// Run before every connection: what the photographer did without a network
+    /// has to reach the platform before the picture does (#268).
+    /// Returns the address to send to, if it has changed.
+    var beforeConnecting: (() async -> String?)?
+    /// The local recording's quality, when it needs a larger picture than the
+    /// broadcast. Used the next time a camera is connected, never in the middle.
+    var recordingQuality: StreamQuality?
+    /// When picture and sound last arrived, to notice when they stop (#269).
+    var lastArrival: (() -> (video: Double?, audio: Double?))?
+
     let mixer = MediaMixer()
     private var connection: RTMPConnection?
     private var stream: RTMPStream?
@@ -51,6 +64,11 @@ final class StreamService: ObservableObject {
 
     // Bitrate monitoring
     private var bitrateMonitorTask: Task<Void, Never>?
+    /// The phone is hot: the broadcast makes do with less (#280).
+    private var isHeatLimited = false
+    private var captureWatchTask: Task<Void, Never>?
+    private var cameraStartedAt = LocalRecorder.now
+    private var microphoneStartedAt = LocalRecorder.now
 
     private var captureReportTask: Task<Void, Never>?
     private static let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "CourtsideCamera", category: "camera")
@@ -116,6 +134,7 @@ final class StreamService: ObservableObject {
         }
 
         isMixerReady = true
+        startCaptureWatch()
         if let pendingView {
             await mixer.addOutput(pendingView)
             self.pendingView = nil
@@ -151,6 +170,9 @@ final class StreamService: ObservableObject {
             let session = AVAudioSession.sharedInstance()
             try? session.setActive(true, options: .notifyOthersOnDeactivation)
             print("[StreamService] Audio interruption ended — session reactivated")
+            // After a call that was answered the mixer does not take the
+            // microphone back by itself.
+            Task { await resumeAudio() }
 
             // If the RTMP connection was lost during the interruption, reconnect
             if !isConnected, let rtmpUrl = currentRtmpUrl, shouldReconnect {
@@ -196,6 +218,11 @@ final class StreamService: ObservableObject {
         isConnecting = true
         defer { isConnecting = false }
 
+        let rtmpUrl = await beforeConnecting?() ?? rtmpUrl
+        // Paused or stopped in the meantime.
+        guard shouldReconnect else { return false }
+        currentRtmpUrl = rtmpUrl
+
         guard let url = URL(string: rtmpUrl),
               let host = url.host,
               let port = url.port else {
@@ -239,9 +266,11 @@ final class StreamService: ObservableObject {
         stream = str
 
         // Apply quality settings and adaptive bitrate
-        try? await str.setVideoSettings(selectedQuality.videoCodecSettings)
+        var videoSettings = selectedQuality.videoCodecSettings
+        videoSettings.bitRate = maxVideoBitRate
+        try? await str.setVideoSettings(videoSettings)
         try? await str.setAudioSettings(selectedQuality.audioCodecSettings)
-        let abr = StreamVideoAdaptiveBitRateStrategy(mamimumVideoBitrate: selectedQuality.videoBitRate)
+        let abr = StreamVideoAdaptiveBitRateStrategy(mamimumVideoBitrate: maxVideoBitRate)
         await str.setBitRateStrategy(abr)
 
         let output = SyncedStreamOutput(stream: str)
@@ -256,6 +285,7 @@ final class StreamService: ObservableObject {
             isConnected = true
             wasConnected = true
             error = nil
+            onLink?(.live)
             watchStatus(of: conn)
             return true
         } catch {
@@ -293,6 +323,7 @@ final class StreamService: ObservableObject {
         guard Self.droppedCodes.contains(code),
               conn === connection, // not one we replaced or closed ourselves
               shouldReconnect, !isConnecting else { return }
+        if isConnected { onLink?(.lost) }
         isConnected = false
         error = "Sändningen avbröts — återansluter..."
         scheduleReconnect()
@@ -332,6 +363,7 @@ final class StreamService: ObservableObject {
                     }
                 } else if path.status != .satisfied && self.isConnected {
                     self.isConnected = false
+                    self.onLink?(.lost)
                     self.error = "Nätverksanslutning förlorad"
                 }
             }
@@ -423,6 +455,8 @@ final class StreamService: ObservableObject {
         isBitrateReduced = false
 
         isConnected = false
+        // Nothing reconnects in a pause, so nothing may say that it does.
+        error = nil
         isPaused = true
         pauseType = type
 
@@ -474,10 +508,41 @@ final class StreamService: ObservableObject {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(3))
                 guard !Task.isCancelled, let stream else { continue }
-                let currentBitRate = await stream.videoSettings.bitRate
-                isBitrateReduced = currentBitRate < selectedQuality.videoBitRate
+                // A bad network shows in either: fewer bits or fewer frames.
+                let settings = await stream.videoSettings
+                let isReduced = settings.bitRate < selectedQuality.videoBitRate || settings.frameInterval > 0
+                guard !Task.isCancelled, isReduced != isBitrateReduced else { continue }
+                isBitrateReduced = isReduced
+                if isReduced { onLink?(.reduced) }
             }
         }
+    }
+
+    private var maxVideoBitRate: Int {
+        isHeatLimited ? selectedQuality.videoBitRate * 6 / 10 : selectedQuality.videoBitRate
+    }
+
+    /// Lowers the broadcast's bitrate while the phone is hot, without a new
+    /// connection, so that the local recording can keep its quality.
+    func setHeatLimited(_ limited: Bool) async {
+        guard limited != isHeatLimited else { return }
+        isHeatLimited = limited
+        guard let stream else { return }
+        await stream.setBitRateStrategy(StreamVideoAdaptiveBitRateStrategy(mamimumVideoBitrate: maxVideoBitRate))
+        // The way up again is left to the strategy, which goes a step at a time.
+        guard limited else { return }
+        var settings = await stream.videoSettings
+        settings.bitRate = min(settings.bitRate, maxVideoBitRate)
+        try? await stream.setVideoSettings(settings)
+    }
+
+    // MARK: - Without a broadcast
+
+    /// A pause or a resumed match when nothing is sent: only the screen changes.
+    func setPaused(_ type: PauseType?) async {
+        isPaused = type != nil
+        pauseType = type
+        if type == nil { await resumeAudio() }
     }
 
     func toggleMute() async {
@@ -513,7 +578,9 @@ final class StreamService: ObservableObject {
             return nil
         }
         do {
-            try await mixer.useCamera(device, preset: selectedQuality.capturePreset(for: device), stabilization: wantedStabilization)
+            // The broadcast scales a larger picture down to its own size.
+            let quality = recordingQuality?.requires1080p == true ? StreamQuality.high : selectedQuality
+            try await mixer.useCamera(device, preset: quality.capturePreset(for: device), stabilization: wantedStabilization)
         } catch {
             Self.log.error("Could not attach the camera: \(error.localizedDescription, privacy: .public)")
         }
@@ -618,6 +685,7 @@ final class StreamService: ObservableObject {
 
     func resumeVideo() async {
         isCameraReleased = false
+        cameraStartedAt = LocalRecorder.now
         await attachCamera()
         // Re-apply zoom — attaching resets the device to 1.0x
         if currentZoom > 1.0 {
@@ -631,6 +699,7 @@ final class StreamService: ObservableObject {
     /// fire AVAudioSession.interruptionNotification, so we must handle it ourselves
     /// from the scenePhase .active transition and defensively before resuming RTMP.
     func resumeAudio() async {
+        microphoneStartedAt = LocalRecorder.now
         let session = AVAudioSession.sharedInstance()
         try? session.setCategory(.playAndRecord, options: [.defaultToSpeaker, .allowBluetoothA2DP])
         try? session.setActive(true, options: .notifyOthersOnDeactivation)
@@ -639,7 +708,35 @@ final class StreamService: ObservableObject {
         try? await mixer.attachAudio(AVCaptureDevice.default(for: .audio))
     }
 
+    /// Starts the camera or the microphone again when nothing has come from it
+    /// for a few seconds, as after a call that was answered.
+    private func startCaptureWatch() {
+        captureWatchTask?.cancel()
+        captureWatchTask = Task { [weak self] in
+            var camera = CaptureWatch(), microphone = CaptureWatch()
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(0.5))
+                guard !Task.isCancelled, let self else { return }
+                guard !isCameraReleased, UIApplication.shared.applicationState == .active,
+                      let last = lastArrival?() else { continue }
+                let now = LocalRecorder.now
+                if camera.shouldRestart(last: last.video, started: cameraStartedAt, now: now) {
+                    Self.log.notice("No picture: starting the camera again")
+                    await resumeVideo()
+                }
+                if microphone.shouldRestart(last: last.audio, started: microphoneStartedAt, now: now) {
+                    microphoneStartedAt = now
+                    // Fails while a call is going on, and then the call keeps the microphone.
+                    guard (try? AVAudioSession.sharedInstance().setActive(true)) != nil else { continue }
+                    Self.log.notice("No sound: starting the microphone again")
+                    await resumeAudio()
+                }
+            }
+        }
+    }
+
     func cleanup() async {
+        captureWatchTask?.cancel()
         if let observer = interruptionObserver {
             NotificationCenter.default.removeObserver(observer)
             interruptionObserver = nil

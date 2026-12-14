@@ -8,10 +8,10 @@ struct MatchScreen: View {
     let onStop: (FinishedMatch?) -> Void
 
     var body: some View {
-        screen
+        StreamView(session: session, onChange: { Self.follow($0) }, onStop: stopped)
             .onAppear {
-                // Before the camera starts: uploads stand still while filming,
-                // and from now on a crash is asked about.
+                // Uploads stand still while filming, and from now on a crash is
+                // asked about.
                 RecordingUploader.shared.isFilming = true
                 if let id = session.continuesRecordingId { RecordingUploader.shared.goesOn(with: id) }
                 if let apiUrl = Pairing.shared.credentials?.apiUrl {
@@ -21,21 +21,16 @@ struct MatchScreen: View {
             }
     }
 
-    @ViewBuilder
-    private var screen: some View {
-        if let stream = session.stream {
-            StreamView(streamInfo: stream, onStop: stopped)
-        } else {
-            // TODO(#255, integration): StreamView with a session that has no
-            // stream. Until the recorder's branch is joined in, nothing is filmed.
-            VStack(spacing: 20) {
-                Text("\(session.team) – \(session.opponent)").font(.headline)
-                Text("Inspelning utan sändning kopplas in här.").font(.subheadline)
-                Button("Avsluta") { stopped(nil) }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color.black)
-            .foregroundColor(.white)
+    /// What happens in the match, for "Fortsätt matchen?" and for the viewers.
+    static func follow(
+        _ change: StreamView.Change, match: MatchInProgress? = nil, notice: RecordingOnlyNotice? = nil
+    ) {
+        let (match, notice) = (match ?? .shared, notice ?? .shared)
+        switch change {
+        case .recording(let id): match.setRecording(id)
+        case .paused(let type): match.setPaused(type)
+        case .broadcastEnded: match.leaveBroadcast()
+        case .recordingOnly(let session): notice.begin(session)
         }
     }
 
