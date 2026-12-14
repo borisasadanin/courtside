@@ -2,7 +2,7 @@
  * Stream CRUD routes: create, list, get, delete streams.
  * Also includes viewer heartbeat and auto-cleanup.
  */
-import type { FastifyBaseLogger, FastifyInstance } from "fastify";
+import type { FastifyBaseLogger, FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { config } from "../config.js";
 import { broadcasterOf, requireBroadcasterAuth, requireViewerAuth, requireViewerOrBroadcasterAuth } from "../auth.js";
 import { streamMeta, restreamer, minio, oscManager, collectors, clipsByStream, guestSpaces, sponsorStats, PAUSE_TYPES } from "../state.js";
@@ -11,7 +11,8 @@ import { SegmentCollector } from "../segment-collector.js";
 import { getViewerCount, isValidViewerId, registerViewer, removeViewer, viewers } from "../viewer-tracking.js";
 import { determineStreamStatus } from "../stream-status.js";
 import { uploadPauseSegments } from "../pause-segments.js";
-import { stitchPlaylist, buildPartList } from "../playlist-stitcher.js";
+import { CHAIN_WINDOW_MS, filmKey, finishRecording } from "../films.js";
+import { resolvePendingOf } from "../late-clips.js";
 import type { CreateStreamBody, StreamInfo, StreamPublicInfo, VodEntry } from "../types.js";
 import { periodBreakNumber, slotForPeriodBreak } from "../sponsors.js";
 import { streamStartedBy } from "../broadcast-state.js";
@@ -59,6 +60,70 @@ function ofMatch(meta: StreamMeta | undefined): Pick<StreamPublicInfo, "matchId"
 /** A typed team name, trimmed, or "" when none was typed. */
 function typed(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
+}
+
+/** The camera as its recordings name it (#264): the paired device, else the app's own id for the phone. */
+function cameraIdOf(broadcaster: string, deviceId: unknown): string | undefined {
+  if (broadcaster.startsWith("device:")) return broadcaster.slice("device:".length);
+  return typeof deviceId === "string" && deviceId ? `app:${deviceId}` : undefined;
+}
+
+/**
+ * When something happened, as the camera says (#268): a press that could not be
+ * sent arrives later. Never before what came before it, never in the future,
+ * and a time that cannot be read is now.
+ */
+function eventTime(at: unknown, notBefore: string | undefined): string {
+  const now = Date.now();
+  const told = typeof at === "string" ? Date.parse(at) : NaN;
+  const earliest = Date.parse(notBefore ?? "");
+  let time = Number.isNaN(told) ? now : told;
+  if (time < earliest) time = earliest;
+  return new Date(Math.min(time, now)).toISOString();
+}
+
+/** What a request says about its match, and what is known of an earlier stream's. */
+type Named = { matchId?: string; team: string; opponent: string };
+type Recorded = { matchId?: string; homeTeam?: string; awayTeam?: string; createdAt: string };
+
+/**
+ * Whether a returning camera films the same match as an earlier stream (#261).
+ * A request that names no match at all is from an older app, or one that only
+ * wants its stream back, and is taken as the same.
+ */
+async function isSameMatch(earlier: Recorded, asked: Named, log: FastifyBaseLogger): Promise<boolean> {
+  if (asked.matchId && earlier.matchId) return asked.matchId === earlier.matchId;
+  const same = (typedName: string, name: string | undefined) =>
+    !typedName || typedName.toLowerCase() === (name ?? "").trim().toLowerCase();
+  if (same(asked.team, earlier.homeTeam) && same(asked.opponent, earlier.awayTeam)) return true;
+  if (!earlier.matchId) return false;
+  // A team may be known by another name than the typed one, or have been renamed since
+  try {
+    const day = clubDate(new Date(earlier.createdAt));
+    const found = await matches.findByTeams(day, asked.team || earlier.homeTeam || defaultHomeTeam, asked.opponent || earlier.awayTeam || defaultAwayTeam);
+    return found === earlier.matchId;
+  } catch (err) {
+    log.warn(err, "Could not look up the returning camera's match");
+    return false;
+  }
+}
+
+/** Streams being started, per camera, so a request sent twice does not start two. */
+const starting = new Map<string, Promise<unknown>>();
+
+async function oneStartAtATime<T>(camera: string | undefined, start: () => Promise<T>): Promise<T> {
+  if (!camera) return start();
+  const before = starting.get(camera);
+  const run = (async () => {
+    await before?.catch(() => {});
+    return start();
+  })();
+  starting.set(camera, run);
+  try {
+    return await run;
+  } finally {
+    if (starting.get(camera) === run) starting.delete(camera);
+  }
 }
 
 /**
@@ -132,21 +197,42 @@ export async function endStream(
   // A cover frame from the first period; the live picture goes (ABL-045)
   void recordingStopped(id, meta.partNumber ?? 1, log);
 
-  // All recordings are played from index.m3u8, which only stitching writes
-  if (meta.partNumber >= 1) {
-    const parts = buildPartList(meta.completedParts, meta.partNumber);
-    stitchPlaylist(minio, id, parts).catch((err) => {
-      log.error(err, `Failed to stitch playlist for ${id}`);
-    });
+  // All recordings are played from index.m3u8, which only stitching writes.
+  // With every segment in, the highlights that waited can be made (#267).
+  void finishRecording(id, log, () => resolvePendingOf(id, log));
+}
+
+/** Take a stream that is on out of the count, end it and remove its process. */
+async function stopStream(
+  id: string,
+  meta: StreamMeta,
+  log: FastifyBaseLogger,
+  endedBy: NonNullable<StreamMeta["endedBy"]>,
+): Promise<void> {
+  if (meta.pausedAt) {
+    oscManager.pausedStreamEnded();
+  } else {
+    oscManager.streamEnded();
   }
+  // The collector's last poll needs the process, so it goes first
+  await endStream(id, meta, log, endedBy);
+  deleteProcessSoon(id, log);
+}
+
+/** Delete a Restreamer process in the background. The cleanup timer will catch any stragglers. */
+function deleteProcessSoon(id: string, log: FastifyBaseLogger): void {
+  restreamer.deleteProcess(id).catch((err) => {
+    log.warn(err, `Could not delete Restreamer process for ${id} (may already be stopped)`);
+  });
 }
 
 /**
  * Resume a paused stream: the next recording part, a collector for it.
  * Returns how the process was switched. Throws, with the stream left paused,
- * if Restreamer could not be switched to the new part.
+ * if Restreamer could not be switched to the new part. `at`: when it was
+ * pressed, if the camera says.
  */
-async function resumePaused(id: string, meta: StreamMeta, log: FastifyBaseLogger): Promise<void> {
+async function resumePaused(id: string, meta: StreamMeta, log: FastifyBaseLogger, at?: unknown): Promise<void> {
   // Every resume is a new recording part; only a period break is a new period.
   const pausedAt = meta.pausedAt;
   const pauseType = meta.pauseType;
@@ -176,6 +262,15 @@ async function resumePaused(id: string, meta: StreamMeta, log: FastifyBaseLogger
   }
   oscManager.streamResumed();
 
+  // When the pause ended, so what is missing after it can be told from the pause itself (#263)
+  const last = meta.pauses?.at(-1);
+  if (last && last.n === meta.partNumber - 1) {
+    meta.pauses = [...meta.pauses!.slice(0, -1), { ...last, resumedAt: eventTime(at, last.at ?? pausedAt) }];
+    minio.updateVodEntry(id, { pauses: meta.pauses }).catch((err) => {
+      log.error(err, `Failed to save when the pause ended for ${id}`);
+    });
+  }
+
   // Start collecting segments for the new part
   const collector = new SegmentCollector(id, () => restreamer.baseUrlValue, minio, log, meta.partNumber);
   collector.start();
@@ -188,10 +283,22 @@ export default async function streamRoutes(app: FastifyInstance): Promise<void> 
   app.post<{ Body: CreateStreamBody }>("/api/streams", async (request, reply) => {
     if (!(await requireBroadcasterAuth(request, reply))) return;
 
-    const { name, deviceId, opponent, team, matchId } = request.body || {};
+    const { name, deviceId } = request.body || {};
     if (!name || typeof name !== "string" || name.trim().length === 0) {
       return reply.code(400).send({ error: "missing_name", message: "Namn saknas" });
     }
+    const broadcaster = await broadcasterOf(request);
+    const cameraId = cameraIdOf(broadcaster, deviceId);
+    return oneStartAtATime(cameraId, () => startStream(request, reply, broadcaster, cameraId));
+  });
+
+  async function startStream(
+    request: FastifyRequest<{ Body: CreateStreamBody }>,
+    reply: FastifyReply,
+    broadcaster: string,
+    cameraId: string | undefined,
+  ): Promise<FastifyReply> {
+    const { name, deviceId, opponent, team, matchId, resumeStreamId } = request.body;
 
     // A match picked from the schedule (ABL-048), looked up before anything
     // starts so an unknown one starts nothing. If the schedule cannot be read,
@@ -250,47 +357,82 @@ export default async function streamRoutes(app: FastifyInstance): Promise<void> 
     restreamer.rtmpHost = oscInfo.rtmpHost;
 
     const displayName = `${name.trim()} kamera`;
+    const typedTeam = typed(team);
+    const typedOpponent = typed(opponent);
+    const asked: Named = {
+      matchId: typeof matchId === "string" && matchId ? matchId : undefined,
+      team: typedTeam || (scheduled?.ownTeam.name ?? ""),
+      opponent: typedOpponent || (scheduled?.opponent.name ?? ""),
+    };
 
-    // If deviceId provided, reconnect to an ACTIVE (non-stopped) stream from same device
-    if (deviceId) {
-      for (const [existingId, meta] of streamMeta) {
-        if (meta.deviceId !== deviceId || meta.name !== displayName) continue;
+    // Reconnect to an ACTIVE (non-stopped) stream of this camera: the one it
+    // names (#261), else one with the same device and name. Stopped streams
+    // always create a new one to avoid overwriting previous recordings in MinIO.
+    const ownStreams = [...streamMeta]
+      .filter(([existingId, meta]) => {
+        if (meta.stoppedAt) return false;
+        const sameCamera = (!!cameraId && meta.cameraId === cameraId) || (!!deviceId && meta.deviceId === deviceId);
+        if (!sameCamera) return false;
+        return existingId === resumeStreamId || (!!deviceId && meta.deviceId === deviceId && meta.name === displayName);
+      })
+      .sort(([a], [b]) => Number(b === resumeStreamId) - Number(a === resumeStreamId));
+    for (const [existingId, meta] of ownStreams) {
+      if (!(await isSameMatch(meta, asked, request.log))) {
+        // Another match: it must not end up in the last one's recording
+        request.log.info(`Camera of ${existingId} came back with another match, ending it`);
+        await stopStream(existingId, meta, request.log, "camera").catch((err) => {
+          request.log.error(err, `Could not end ${existingId} properly`);
+        });
+        continue;
+      }
 
-        // Only reconnect to active streams — stopped streams always create a new one
-        // to avoid overwriting previous recordings in MinIO
-        if (meta.stoppedAt) continue;
-
-        noteCamera(meta);
-        if (meta.pausedAt) {
-          // The app was restarted during a pause and no longer knows it. It
-          // will start sending as soon as it gets this answer, so resume here:
-          // otherwise nothing records and viewers keep seeing the pause.
-          try {
-            await resumePaused(existingId, meta, request.log);
-          } catch (err) {
-            request.log.error(err, `Could not resume ${existingId} for a returning camera`);
-            return reply.code(409).send({
-              error: "restreamer_not_ready",
-              message: "Kunde inte fortsätta sändningen. Försök igen om en stund.",
-            });
-          }
-        } else {
-          oscManager.streamStarted();
+      noteCamera(meta);
+      if (meta.pausedAt) {
+        // The app was restarted during a pause and no longer knows it. It
+        // will start sending as soon as it gets this answer, so resume here:
+        // otherwise nothing records and viewers keep seeing the pause.
+        try {
+          await resumePaused(existingId, meta, request.log);
+        } catch (err) {
+          request.log.error(err, `Could not resume ${existingId} for a returning camera`);
+          return reply.code(409).send({
+            error: "restreamer_not_ready",
+            message: "Kunde inte fortsätta sändningen. Försök igen om en stund.",
+          });
         }
+      } else {
+        oscManager.streamStarted();
+      }
 
-        const vod = (await minio.readVodIndex().catch(() => [])).find((v) => v.id === existingId);
-        const info: StreamInfo = {
-          id: existingId,
-          name: meta.name,
-          rtmpUrl: restreamer.rtmpUrl(existingId),
-          hlsUrl: restreamer.hlsUrl(existingId, meta.partNumber),
-          createdAt: meta.createdAt,
-          ...ofMatch(meta),
-          // The recording follows a change to its match; the stream's own copy does not
-          homeTeam: vod?.homeTeam ?? meta.homeTeam,
-          awayTeam: vod?.awayTeam ?? meta.awayTeam,
-        };
-        return reply.code(200).send(info);
+      const vod = (await minio.readVodIndex().catch(() => [])).find((v) => v.id === existingId);
+      const info: StreamInfo = {
+        id: existingId,
+        name: meta.name,
+        rtmpUrl: restreamer.rtmpUrl(existingId),
+        hlsUrl: restreamer.hlsUrl(existingId, meta.partNumber),
+        createdAt: meta.createdAt,
+        ...ofMatch(meta),
+        // The recording follows a change to its match; the stream's own copy does not
+        homeTeam: vod?.homeTeam ?? meta.homeTeam,
+        awayTeam: vod?.awayTeam ?? meta.awayTeam,
+        resumed: true,
+        partNumber: meta.partNumber,
+      };
+      return reply.code(200).send(info);
+    }
+
+    // "Fortsätt matchen" for a stream that has been ended since: a new one, of
+    // the same match, also when the request does not say which or midnight has passed.
+    let earlier: VodEntry[] = [];
+    try {
+      earlier = await minio.readVodIndex();
+    } catch (err) {
+      request.log.warn(err, "Could not read the recordings, so this one starts a film of its own");
+    }
+    if (!scheduled && typeof resumeStreamId === "string" && resumeStreamId) {
+      const before = earlier.find((v) => v.id === resumeStreamId);
+      if (before?.matchId && cameraId && before.cameraId === cameraId && (await isSameMatch(before, asked, request.log))) {
+        scheduled = await matches.summary(before.matchId).catch(() => null);
       }
     }
 
@@ -321,8 +463,6 @@ export default async function streamRoutes(app: FastifyInstance): Promise<void> 
       // an older app or "Annan match" still lands on a match (ABL-048). A team
       // typed in the app joins the registry on the way (ABL-047).
       let match = scheduled;
-      const typedTeam = typed(team);
-      const typedOpponent = typed(opponent);
       if (!match) {
         try {
           match = await matches.forRecording(
@@ -340,10 +480,24 @@ export default async function streamRoutes(app: FastifyInstance): Promise<void> 
       const homeTeam = match?.ownTeam.name ?? (typedTeam || defaultHomeTeam);
       const awayTeam = match?.opponent.name ?? (typedOpponent || defaultAwayTeam);
 
+      // One film with what this camera has already filmed of the match (#264)
+      const since = Date.now() - CHAIN_WINDOW_MS;
+      const filmedBefore = match && cameraId
+        ? earlier
+            .filter((v) => v.matchId === match.id && v.cameraId === cameraId && Date.parse(v.createdAt) >= since)
+            .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+            .at(-1)
+        : undefined;
+      const chain = {
+        ...(cameraId && { cameraId }),
+        ...(filmedBefore && { continues: filmKey(filmedBefore) }),
+      };
+
       streamMeta.set(streamId, {
         name: displayName,
         createdAt: info.createdAt,
         deviceId,
+        ...chain,
         partNumber: 1,
         periodNumber: 1,
         completedParts: [],
@@ -356,7 +510,7 @@ export default async function streamRoutes(app: FastifyInstance): Promise<void> 
 
       // The camera's announced match has started. Every status after this
       // follows the stream itself (ABL-051).
-      streamStartedBy(await broadcasterOf(request), match?.id);
+      streamStartedBy(broadcaster, match?.id);
 
       // Create VOD entry with the same teams
       const vodEntry: VodEntry = {
@@ -370,13 +524,14 @@ export default async function streamRoutes(app: FastifyInstance): Promise<void> 
         hlsUrl: `/api/vod/${streamId}/playlist.m3u8`,
         createdAt: info.createdAt,
         ...(match && { matchId: match.id }),
+        ...chain,
       };
 
       minio.addVodEntry(vodEntry).catch((err) => {
         request.log.error(err, "Failed to save VOD entry");
       });
 
-      return reply.code(201).send({ ...info, homeTeam, awayTeam, ...(match && { matchId: match.id }) });
+      return reply.code(201).send({ ...info, homeTeam, awayTeam, ...(match && { matchId: match.id }), partNumber: 1 });
     } catch (err) {
       request.log.error(err, "Failed to create stream");
       return reply.code(500).send({
@@ -384,12 +539,13 @@ export default async function streamRoutes(app: FastifyInstance): Promise<void> 
         message: "Kunde inte skapa strömmen. Försök igen.",
       });
     }
-  });
+  }
 
   // PATCH /api/streams/:id/pause — Pause a live stream.
   // Body { type: "period" | "timeout" } is optional; older cameras send none and
-  // get a period break, which is what every pause used to be.
-  app.patch<{ Params: { id: string }; Body: { type?: unknown } | undefined }>("/api/streams/:id/pause", async (request, reply) => {
+  // get a period break, which is what every pause used to be. `at` says when it
+  // was pressed, for one that could not be sent at once (#268).
+  app.patch<{ Params: { id: string }; Body: { type?: unknown; at?: unknown } | undefined }>("/api/streams/:id/pause", async (request, reply) => {
     if (!(await requireBroadcasterAuth(request, reply))) return;
 
     const { id } = request.params;
@@ -419,11 +575,11 @@ export default async function streamRoutes(app: FastifyInstance): Promise<void> 
       collectors.delete(id);
     }
 
-    meta.pausedAt = new Date().toISOString();
+    meta.pausedAt = eventTime(request.body?.at, meta.pauses?.at(-1)?.resumedAt ?? meta.createdAt);
     meta.pauseType = pauseType;
     meta.completedParts.push(meta.partNumber);
     // The pause segments only say "pause N"; the replay needs to know which kind it was.
-    meta.pauses = [...(meta.pauses ?? []), { n: meta.partNumber, type: pauseType }];
+    meta.pauses = [...(meta.pauses ?? []), { n: meta.partNumber, type: pauseType, at: meta.pausedAt }];
     saveStreamMetaSoon(minio, request.log);
     minio.updateVodEntry(id, { pauses: meta.pauses }).catch((err) => {
       request.log.error(err, `Failed to save pause type for ${id}`);
@@ -449,8 +605,8 @@ export default async function streamRoutes(app: FastifyInstance): Promise<void> 
     });
   });
 
-  // PATCH /api/streams/:id/resume — Resume a paused stream
-  app.patch<{ Params: { id: string } }>("/api/streams/:id/resume", async (request, reply) => {
+  // PATCH /api/streams/:id/resume — Resume a paused stream. { at } as for the pause.
+  app.patch<{ Params: { id: string }; Body: { at?: unknown } | undefined }>("/api/streams/:id/resume", async (request, reply) => {
     if (!(await requireBroadcasterAuth(request, reply))) return;
 
     const { id } = request.params;
@@ -485,7 +641,7 @@ export default async function streamRoutes(app: FastifyInstance): Promise<void> 
     noteCamera(meta);
 
     try {
-      await resumePaused(id, meta, request.log);
+      await resumePaused(id, meta, request.log, request.body?.at);
       return reply.code(200).send({
         status: "resumed",
         rtmpUrl: restreamer.rtmpUrl(id),
@@ -558,7 +714,10 @@ export default async function streamRoutes(app: FastifyInstance): Promise<void> 
     }
 
     try {
-      const processes = await restreamer.listManagedProcesses();
+      // A stream that was just ended may still have its process for a moment.
+      // It is over all the same, and is listed as stopped below.
+      const processes = (await restreamer.listManagedProcesses())
+        .filter((p) => !streamMeta.get(p.config.id.replace(config.PROCESS_PREFIX, ""))?.stoppedAt);
       const activeIds = new Set<string>();
 
       // Active streams (from Restreamer) — check HLS manifest to determine live status
@@ -567,9 +726,6 @@ export default async function streamRoutes(app: FastifyInstance): Promise<void> 
           const streamId = p.config.id.replace(config.PROCESS_PREFIX, "");
           activeIds.add(streamId);
           const meta = streamMeta.get(streamId);
-          if (meta?.stoppedAt) {
-            meta.stoppedAt = undefined;
-          }
 
           // Check BOTH Restreamer process state AND HLS manifest.
           // A process in "failed" state is not producing HLS, regardless of wasLive.
@@ -803,25 +959,13 @@ export default async function streamRoutes(app: FastifyInstance): Promise<void> 
       // count the stream out twice or stitch it again.
       if (meta?.stoppedAt) return reply.code(204).send();
 
-      const wasPaused = !!meta?.pausedAt;
-      if (wasPaused) {
-        oscManager.pausedStreamEnded();
+      if (meta) {
+        await stopStream(id, meta, request.log, "camera");
       } else {
         oscManager.streamEnded();
-      }
-
-      // The collector's last poll needs the process, so it goes first
-      if (meta) {
-        await endStream(id, meta, request.log, "camera");
-      } else {
         viewers.delete(id);
+        deleteProcessSoon(id, request.log);
       }
-
-      // Delete the Restreamer process in the background (fire-and-forget).
-      // The cleanup timer will catch any stragglers.
-      restreamer.deleteProcess(id).catch((err) => {
-        request.log.warn(err, `Could not delete Restreamer process for ${id} (may already be stopped)`);
-      });
 
       return reply.code(204).send();
     }
@@ -970,12 +1114,7 @@ export default async function streamRoutes(app: FastifyInstance): Promise<void> 
         // Duration is unknown, so leave durationSeconds undefined (passes the VOD filter).
         // Updated under the index lock, so a concurrent stop is not overwritten.
         await minio.updateVodEntry(entry.id, { stoppedAt: entry.createdAt });
-        if (meta && meta.partNumber >= 1) {
-          const parts = buildPartList(meta.completedParts, meta.partNumber);
-          stitchPlaylist(minio, entry.id, parts).catch((err) => {
-            app.log.error(err, `Failed to stitch orphaned playlist for ${entry.id}`);
-          });
-        }
+        if (meta) void finishRecording(entry.id, app.log, () => resolvePendingOf(entry.id, app.log));
         app.log.info(`Finalized orphaned VOD entry ${entry.id} (age: ${Math.round(ageMs / 60000)} min)`);
       }
     } catch (err) {

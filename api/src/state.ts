@@ -33,6 +33,10 @@ export interface StreamMeta {
    */
   endedBy?: "camera" | "cleanup";
   deviceId?: string;
+  /** The camera, as on its recording: the paired device's id, else "app:<deviceId>" (#264). */
+  cameraId?: string;
+  /** The first recording of the film this one continues (#264). */
+  continues?: string;
   wasLive?: boolean;
   /** ISO timestamp when stream was paused (undefined = not paused) */
   pausedAt?: string;

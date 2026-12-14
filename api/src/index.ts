@@ -41,6 +41,7 @@ import { Setup } from "./setup.js";
 import { Branding } from "./club-branding.js";
 import { VERSION } from "./version.js";
 import { startLivePictures } from "./match-images.js";
+import { startPendingClips } from "./late-clips.js";
 import { backfillTeams } from "./team-backfill.js";
 
 // --- Validate required env vars (exits on failure) ---
@@ -145,7 +146,10 @@ app.get("/health", async () => {
     version: VERSION,
     // What this backend can do, so a newer camera app knows what to offer.
     // "guest-spaces": a clip can go to the opponent's guest space (#50).
-    features: ["guest-spaces"],
+    // "late-clips": a highlight, pause or result may arrive late (#267, #268).
+    // "match-resume": a camera can go back to its match, and what it films is
+    // one film (#261, #264).
+    features: ["guest-spaces", "late-clips", "match-resume"],
     components: {
       restreamer: restreamerState,
       minio: minioReachable ? "ok" : "unreachable",
@@ -236,6 +240,9 @@ oscManager.startBackgroundPolling();
 
 // A picture of each live stream about once a minute, for its card (ABL-045)
 startLivePictures(app.log);
+
+// Highlights waiting for their picture are tried again while their stream is on (#267)
+startPendingClips(app.log);
 
 // --- Recover streams that were running when this process last stopped ---
 //

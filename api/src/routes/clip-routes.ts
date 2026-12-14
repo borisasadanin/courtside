@@ -19,9 +19,9 @@ import { ClipShareImages } from "../share-image.js";
 import { statsMatchOf } from "./sponsor-routes.js";
 import type { HighlightClip } from "../types.js";
 import { createClip, createGuestClip } from "../clip-service.js";
-import type { GuestMatchInfo } from "../guest-spaces.js";
+import { guestClipAnswer, guestMatchOf, handlePress, isClientId, ownClipAnswer } from "../late-clips.js";
 import { convertSegmentsToMp4, extractThumbnail } from "../mp4-converter.js";
-import { clubManifest, absoluteLogoUrl, defaultHomeTeam, defaultAwayTeam } from "../club-config.js";
+import { clubManifest, absoluteLogoUrl } from "../club-config.js";
 import { markFeedRestarts, rewriteSegmentUris } from "../playlist-rewrite.js";
 import { keysReferencedBy } from "./media.js";
 import { deleteClip, logDeletion } from "../erasure.js";
@@ -99,12 +99,53 @@ export default async function clipRoutes(app: FastifyInstance, opts: { maxSeenPe
   // POST /api/streams/:id/clip — Create a highlight clip (admin only)
   // { team: "opponent" } puts the clip in the match's guest space (#50) instead
   // of the club's clips. Without it, as before: an older camera app never sends it.
-  app.post<{ Params: { id: string }; Body: { timestamp?: string; label?: string; team?: string } }>(
+  // { clientId } is the press's own id (#267): it may then arrive late, also
+  // after the match, and be sent again without making two clips (late-clips.ts).
+  app.post<{ Params: { id: string }; Body: { timestamp?: string; label?: string; team?: string; clientId?: unknown } }>(
     "/api/streams/:id/clip",
     async (request, reply) => {
       if (!(await requireBroadcasterAuth(request, reply))) return;
 
       const { id } = request.params;
+
+      if (request.body?.clientId !== undefined && request.body.clientId !== null) {
+        const { clientId, timestamp, team, label } = request.body;
+        if (!isClientId(clientId)) {
+          return reply.code(400).send({ error: "invalid_client_id", message: "Ogiltigt id för höjdpunkten" });
+        }
+        if (team !== undefined && team !== "own" && team !== "opponent") {
+          return reply.code(400).send({ error: "invalid_team", message: "Okänt lag för klippet" });
+        }
+        // A press has been made, so a clock that is ahead means now
+        const pressedAt = timestamp ? Math.min(new Date(timestamp).getTime(), Date.now()) : Date.now();
+        if (isNaN(pressedAt)) {
+          return reply.code(400).send({ error: "invalid_timestamp", message: "Ogiltig tidsstämpel" });
+        }
+        try {
+          const outcome = await handlePress({
+            clientId,
+            streamId: id,
+            team: team ?? "own",
+            ...(typeof label === "string" && { label }),
+            pressedAt,
+          }, request.log);
+          switch (outcome.status) {
+            case "clip":
+              return reply.code(outcome.again ? 200 : 201).send(outcome.clip);
+            case "pending":
+              return reply.code(202).send({ pending: true, clientId });
+            case "gone":
+              return reply.code(410).send({ error: "deleted", message: "Matchen eller klippet har tagits bort" });
+            case "too_fast":
+              return reply.code(429).send({ error: "too_fast", message: "Vänta några sekunder mellan klipp" });
+            default:
+              return reply.code(404).send({ error: "stream_not_found", message: "Strömmen hittades inte" });
+          }
+        } catch (err) {
+          request.log.error(err, "Failed to handle a highlight");
+          return reply.code(500).send({ error: "clip_failed", message: "Kunde inte skapa klipp" });
+        }
+      }
 
       // Rate limit: max 1 clip per 5 seconds per stream
       const lastTime = lastClipTime.get(id) || 0;
@@ -142,30 +183,11 @@ export default async function clipRoutes(app: FastifyInstance, opts: { maxSeenPe
       if (body.team === "opponent") {
         try {
           lastClipTime.set(id, Date.now());
-          const vod = (await minio.readVodIndex().catch(() => [])).find((v) => v.id === id);
-          const match: GuestMatchInfo = {
-            streamId: id,
-            matchId: meta.matchId ?? vod?.matchId,
-            homeTeam: vod?.homeTeam || meta.homeTeam || defaultHomeTeam,
-            awayTeam: vod?.awayTeam || meta.awayTeam || defaultAwayTeam,
-            venue: vod?.location || undefined,
-            matchDate: vod?.matchDate || meta.createdAt,
-          };
+          const match = await guestMatchOf(id);
           const spaceId = await guestSpaces.spaceIdFor(id, match.matchId);
           const clip = await createGuestClip(collector, buttonPressTimestamp, minio, request.log, spaceId, body.label);
           const space = await guestSpaces.addClip(match, spaceId, clip);
-          // The camera only needs to know where it went; the code is for admin.
-          // streamId and hlsUrl are there for camera 1.5.0, which requires them
-          // in every clip answer and otherwise reports a saved clip as failed.
-          // A guest clip has no HLS playlist, so hlsUrl names its MP4.
-          return reply.code(201).send({
-            ...clip,
-            streamId: id,
-            hlsUrl: clip.mp4Url,
-            team: "opponent",
-            guestSpaceId: space.id,
-            teamName: space.awayTeam,
-          });
+          return reply.code(201).send(guestClipAnswer(id, space, clip));
         } catch (err) {
           request.log.error(err, "Failed to create guest clip");
           return reply.code(500).send({
@@ -193,7 +215,7 @@ export default async function clipRoutes(app: FastifyInstance, opts: { maxSeenPe
         clipsByStream.get(id)!.push(clip);
         await minio.addClipEntry(clip);
 
-        return reply.code(201).send({ ...clip, team: "own" });
+        return reply.code(201).send(ownClipAnswer(clip));
       } catch (err) {
         request.log.error(err, "Failed to create clip");
         return reply.code(500).send({

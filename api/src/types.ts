@@ -9,6 +9,10 @@ export interface StreamInfo {
   awayTeam?: string;
   /** The match the recording belongs to (ABL-048). */
   matchId?: string;
+  /** The recording part the camera sends to now (#261). */
+  partNumber?: number;
+  /** Set when the camera came back to a stream that was still on (#261). */
+  resumed?: true;
 }
 
 export interface StreamPublicInfo {
@@ -50,6 +54,8 @@ export interface CreateStreamBody {
   team?: string;
   /** A match from the schedule (ABL-048). Its teams and venue then win over team and opponent. */
   matchId?: string;
+  /** "Fortsätt matchen": go back to this stream if it is still on (#261). */
+  resumeStreamId?: string;
 }
 
 export interface RestreamerProcess {

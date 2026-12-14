@@ -7,7 +7,8 @@
  * if the team was removed. Its recordings are the VOD entries carrying its
  * matchId, plus any stream of it still in progress, so deleting a recording
  * under Inspelningar needs nothing here. The result stays on the recording
- * (ABL-038): a match shows the newest one reported.
+ * (ABL-038): a match shows the newest one reported. Recordings that are one
+ * film (films.ts) count as one here.
  *
  * Kept in the club's own storage like the team registry: config/matches.json.
  */
@@ -15,6 +16,7 @@ import crypto from "node:crypto";
 import type { Team, TeamRegistry } from "./teams.js";
 import { deriveColor, deriveShortName, normalizeName, teamKey } from "./teams.js";
 import { clubManifest } from "./club-config.js";
+import { filmKey, filmResult, groupFilms } from "./films.js";
 import type { VodEntry } from "./types.js";
 
 export const MATCHES_KEY = "config/matches.json";
@@ -40,6 +42,8 @@ export interface MatchRecord {
   source: "admin" | "camera";
   /** The match's MVP (#162): one of its clips and a jersey number, never a name. */
   mvp?: MatchMvp;
+  /** Nothing is broadcast: the match is filmed and put up afterwards (#300). */
+  notLive?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -64,12 +68,14 @@ export interface Match {
   ownTeam: MatchTeam;
   opponent: MatchTeam;
   status: MatchStatus;
-  /** Its recordings, oldest first (camera 1 before camera 2). */
+  /** Its films, by the id of each one's first recording, oldest first (camera 1 before camera 2). */
   recordingIds: string[];
   /** From the newest recording that has one; own team first. */
   result?: { home: number; away: number };
   /** The MVP the admin chose (#162). */
   mvp?: MatchMvp;
+  /** "Matchen sänds inte live. Den läggs upp efter matchen." Gone once it has a recording or is live (#300). */
+  notLive?: true;
   source: MatchRecord["source"];
   createdAt: string;
   updatedAt: string;
@@ -90,6 +96,8 @@ export interface MatchInput {
   /** … or by name, added to the registry when it is not there yet. */
   ownTeamName?: unknown;
   opponentName?: unknown;
+  /** Whether the match is put up afterwards rather than broadcast. */
+  notLive?: unknown;
 }
 
 /** What the schedule needs to know about a stream that is (or was just) on. */
@@ -97,6 +105,8 @@ export interface LiveStream {
   matchId?: string;
   createdAt: string;
   stoppedAt?: string;
+  /** The first recording of the film it continues. */
+  continues?: string;
 }
 
 interface MatchStorage {
@@ -211,6 +221,7 @@ export class MatchSchedule {
     const date = checkDate(input.date);
     const time = checkTime(input.time);
     const venue = input.venue === undefined ? clubManifest.venue : checkVenue(input.venue);
+    const notLive = checkNotLive(input.notLive);
     // Refused before a typed team is added to the registry
     const ownAsked = await this.teamAsked(input.ownTeamId, input.ownTeamName);
     const opponentAsked = await this.teamAsked(input.opponentId, input.opponentName);
@@ -230,6 +241,7 @@ export class MatchSchedule {
         ...(venue && { venue }),
         ownTeam,
         opponent,
+        ...(notLive && { notLive }),
         source: "admin",
         createdAt: now,
         updatedAt: now,
@@ -248,6 +260,7 @@ export class MatchSchedule {
     const date = input.date === undefined ? undefined : checkDate(input.date);
     const time = input.time === undefined ? undefined : checkTime(input.time);
     const venue = input.venue === undefined ? undefined : checkVenue(input.venue);
+    const notLive = checkNotLive(input.notLive);
     // Refused before a typed team is added to the registry
     const before = (await this.load()).find((m) => m.id === id);
     if (!before) throw new MatchError("Matchen finns inte.", 404);
@@ -276,6 +289,8 @@ export class MatchSchedule {
         if (venue) next.venue = venue;
         else delete next.venue;
       }
+      if (notLive) next.notLive = true;
+      else if (notLive === false) delete next.notLive;
       checkTwoTeams(next.ownTeam, next.opponent);
       return { records: records.map((m) => (m.id === id ? next : m)), result: next };
     });
@@ -301,7 +316,7 @@ export class MatchSchedule {
     const record = await this.exclusive(async (records) => {
       const current = records.find((m) => m.id === id);
       if (!current) throw new MatchError("Matchen finns inte.", 404);
-      const own = new Set(this.recordingsOf(id, vods).map((r) => r.id));
+      const own = new Set(this.allRecordingsOf(id, vods).map((r) => r.id));
       if (!clip || !own.has(clip.streamId)) throw new MatchError("Klippet hör inte till matchen.", 400);
       const next: MatchRecord = { ...current, mvp: { clipId, jersey }, updatedAt: new Date().toISOString() };
       return { records: records.map((m) => (m.id === id ? next : m)), result: next };
@@ -321,13 +336,33 @@ export class MatchSchedule {
     return this.present(record, await this.storage.readVodIndex());
   }
 
+  /**
+   * The ids of every recording of a match, also those that continue a film:
+   * what its clips name as their recording.
+   */
+  async allRecordingIds(id: string): Promise<string[]> {
+    return this.allRecordingsOf(id, await this.storage.readVodIndex()).map((r) => r.id);
+  }
+
+  /** Note that a match is put up afterwards rather than broadcast, or that it is broadcast after all (#300). */
+  async setNotLive(id: string, notLive: boolean): Promise<MatchSummary | null> {
+    const record = await this.exclusive(async (records) => {
+      const current = records.find((m) => m.id === id);
+      if (!current || !!current.notLive === notLive) return { records, result: current };
+      const { notLive: _was, ...rest } = current;
+      const next: MatchRecord = { ...rest, ...(notLive && { notLive }), updatedAt: new Date().toISOString() };
+      return { records: records.map((m) => (m.id === id ? next : m)), result: next };
+    });
+    return record ? this.summarize(record) : null;
+  }
+
   /** Remove a match that has no recordings. One that has must keep them: they are removed under Inspelningar. */
   async remove(id: string): Promise<void> {
     const vods = await this.storage.readVodIndex();
     await this.exclusive(async (records) => {
       const record = records.find((m) => m.id === id);
       if (!record) throw new MatchError("Matchen finns inte.", 404);
-      if (this.recordingsOf(id, vods).length > 0) {
+      if (this.allRecordingsOf(id, vods).length > 0) {
         throw new MatchError("Matchen har inspelningar. Ta bort dem under Inspelningar först.", 409);
       }
       return { records: records.filter((m) => m.id !== id), result: undefined };
@@ -380,7 +415,11 @@ export class MatchSchedule {
   async findAnnounced(message: string, date: string): Promise<string | null> {
     const parts = message.split(/\s+vs\.?\s+/i);
     if (parts.length !== 2 || !parts[0].trim() || !parts[1].trim()) return null;
-    const [ownName, opponentName] = parts;
+    return this.findByTeams(date, parts[0], parts[1]);
+  }
+
+  /** The match on a day between two teams, by name. Null when there is none. */
+  async findByTeams(date: string, ownName: string, opponentName: string): Promise<string | null> {
     const own = await this.teams.findByName(ownName);
     const opp = await this.teams.findByName(opponentName);
     const found = (await this.load())
@@ -461,6 +500,7 @@ export class MatchSchedule {
       ...(r.venue && { venue: r.venue }),
       ownTeam,
       opponent,
+      ...(r.notLive && { notLive: true as const }),
       source: r.source,
       createdAt: r.createdAt,
       updatedAt: r.updatedAt,
@@ -468,33 +508,30 @@ export class MatchSchedule {
   }
 
   /** The match's recordings, oldest first: those in the VOD index and any stream of it still on. */
-  private recordingsOf(id: string, vods: VodEntry[]): { id: string; createdAt: string; result?: VodEntry["result"] }[] {
-    const out = new Map<string, { id: string; createdAt: string; result?: VodEntry["result"] }>();
+  private allRecordingsOf(id: string, vods: VodEntry[]): Recording[] {
+    const out = new Map<string, Recording>();
     for (const [streamId, s] of this.streams()) {
-      if (s.matchId === id) out.set(streamId, { id: streamId, createdAt: s.createdAt });
+      if (s.matchId === id) out.set(streamId, { id: streamId, createdAt: s.createdAt, continues: s.continues });
     }
     for (const v of vods) {
-      if (v.matchId === id) out.set(v.id, { id: v.id, createdAt: v.createdAt, result: v.result });
+      if (v.matchId === id) out.set(v.id, { id: v.id, createdAt: v.createdAt, continues: v.continues, result: v.result });
     }
     return [...out.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   }
 
   private async present(r: MatchRecord, vods: VodEntry[]): Promise<Match> {
-    const recordings = this.recordingsOf(r.id, vods);
-    const on = new Set<string>();
-    for (const [streamId, s] of this.streams()) {
-      if (s.matchId === r.id && !s.stoppedAt) on.add(streamId);
-    }
-    const status: MatchStatus = recordings.some((rec) => on.has(rec.id)) ? "live" : recordings.length > 0 ? "ended" : "planned";
-    const reported = recordings.filter((rec) => rec.result);
-    const result = reported.length ? reported[reported.length - 1].result : undefined;
-    const { source, createdAt, updatedAt, ...rest } = await this.summarize(r);
+    const films = groupFilms(this.allRecordingsOf(r.id, vods));
+    const on = [...this.streams()].some(([, s]) => s.matchId === r.id && !s.stoppedAt);
+    const status: MatchStatus = on ? "live" : films.length > 0 ? "ended" : "planned";
+    const result = films.map(filmResult).filter((res) => res !== undefined).at(-1);
+    const { source, createdAt, updatedAt, notLive, ...rest } = await this.summarize(r);
     return {
       ...rest,
       status,
-      recordingIds: recordings.map((rec) => rec.id),
+      recordingIds: films.map(([first]) => filmKey(first)),
       ...(result && { result: { home: result.home, away: result.away } }),
       ...(r.mvp && { mvp: { clipId: r.mvp.clipId, jersey: r.mvp.jersey } }),
+      ...(notLive && status === "planned" && { notLive }),
       source,
       createdAt,
       updatedAt,
@@ -519,6 +556,16 @@ export class MatchSchedule {
       if (changed) await this.storage.updateVodEntry(v.id, update);
     }
   }
+}
+
+/** One recording of a match, as far as the schedule cares. */
+type Recording = Pick<VodEntry, "id" | "createdAt" | "continues" | "result">;
+
+/** Whether the match is put up afterwards; undefined when the input does not say. */
+function checkNotLive(value: unknown): boolean | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "boolean") throw new MatchError("Ange om matchen sänds live eller läggs upp efteråt.", 400);
+  return value;
 }
 
 function checkDate(value: unknown): string {

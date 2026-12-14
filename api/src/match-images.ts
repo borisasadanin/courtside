@@ -37,17 +37,23 @@ export interface MatchCover {
   source: "chosen" | "highlight" | "frame";
 }
 
-/** The cover of one recording, or undefined when there is nothing to show. */
-export function matchCover(vod: VodEntry, clips: HighlightClip[]): MatchCover | undefined {
+/**
+ * The cover of a film, or undefined when there is nothing to show. `recordings`
+ * are the film's, in order, when it has more than one (#266); the admin's
+ * choice is kept on the first.
+ */
+export function matchCover(vod: VodEntry, clips: HighlightClip[], recordings: VodEntry[] = [vod]): MatchCover | undefined {
+  const ids = new Set(recordings.map((r) => r.id));
   const own = clips
-    .filter((c) => c.streamId === vod.id && c.thumbnailUrl)
+    .filter((c) => ids.has(c.streamId) && c.thumbnailUrl)
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 
   // A chosen clip that has since been deleted falls through to the rest.
   const chosen = vod.coverClipId && own.find((c) => c.id === vod.coverClipId);
   if (chosen) return { url: chosen.thumbnailUrl!, source: "chosen" };
   if (own.length > 0) return { url: own[0].thumbnailUrl!, source: "highlight" };
-  if (vod.frameCover) return { url: `/api/media/${coverKey(vod.id)}`, source: "frame" };
+  const framed = recordings.find((r) => r.frameCover);
+  if (framed) return { url: `/api/media/${coverKey(framed.id)}`, source: "frame" };
   // ABL-049: a card drawn from the teams' logos or initials goes here.
   return undefined;
 }

@@ -1,12 +1,15 @@
 /**
  * VOD routes: list, get, update, delete recorded matches.
+ *
+ * They speak of films (films.ts): the recordings of one camera and one match
+ * are one, and the id of any of them works everywhere (#266).
  */
 import type { FastifyInstance } from "fastify";
 import { requireApiKey, requireViewerAuth, requireAdminAuth, requireBroadcasterAuth, isValidAdminToken } from "../auth.js";
 import { config } from "../config.js";
-import { minio, guestSpaces } from "../state.js";
-import { markFeedRestarts, rewriteSegmentUris } from "../playlist-rewrite.js";
-import { deleteMatch, logDeletion } from "../erasure.js";
+import { minio, guestSpaces, streamMeta } from "../state.js";
+import { filmPlaylist, finished, groupFilms, presentFilm, recordingsOfFilm } from "../films.js";
+import { deleteFilm, logDeletion } from "../erasure.js";
 import { matchCover } from "../match-images.js";
 import type { MatchResult, VodEntry } from "../types.js";
 
@@ -27,7 +30,7 @@ function isAdminRequest(headers: Record<string, string | string[] | undefined>):
 
 export default async function vodRoutes(app: FastifyInstance): Promise<void> {
   /**
-   * GET /api/vod/:id/playlist.m3u8 — the stitched recording.
+   * GET /api/vod/:id/playlist.m3u8 — the stitched film.
    *
    * Served here rather than straight from storage so the segment URIs can be
    * pointed at the media route. That indirection is what lets the bucket be
@@ -43,20 +46,21 @@ export default async function vodRoutes(app: FastifyInstance): Promise<void> {
         return reply.code(400).send({ error: "invalid_id" });
       }
 
-      const manifest = await minio.readFile(minio.vodPlaylistKey(id));
-      if (!manifest) {
+      // Without the index the recording itself still plays, as it always has
+      const vods = await minio.readVodIndex().catch((err): VodEntry[] => {
+        request.log.warn(err, "Could not read the recordings");
+        return [];
+      });
+      const recordings = recordingsOfFilm(vods, id);
+      const playlist = await filmPlaylist(recordings.length > 0 ? recordings : [{ id }]);
+      if (!playlist) {
         return reply.code(404).send({ error: "Recording not found" });
       }
-
-      const rewritten = rewriteSegmentUris(
-        markFeedRestarts(manifest),
-        (filename) => `/api/media/${id}/${filename}`
-      );
 
       return reply
         .type("application/vnd.apple.mpegurl")
         .header("Cache-Control", "no-cache")
-        .send(rewritten);
+        .send(playlist);
     }
   );
 
@@ -68,10 +72,11 @@ export default async function vodRoutes(app: FastifyInstance): Promise<void> {
       const [entries, clips] = await Promise.all([minio.readVodIndex(), minio.readClipsIndex()]);
       // Sort by date descending (newest first), only return completed recordings
       // Filter out entries shorter than 10s (likely no actual recording data)
-      const sorted = entries
-        .filter((e) => e.stoppedAt && (e.durationSeconds === undefined || e.durationSeconds >= 10))
-        .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-      return reply.send(sorted.map((e) => ({ ...e, cover: matchCover(e, clips) })));
+      const sorted = groupFilms(entries)
+        .map((recordings) => ({ recordings, film: presentFilm(recordings) }))
+        .filter(({ film }) => film.stoppedAt && (film.durationSeconds === undefined || film.durationSeconds >= 10))
+        .sort((a, b) => new Date(b.film.createdAt).getTime() - new Date(a.film.createdAt).getTime());
+      return reply.send(sorted.map(({ recordings, film }) => ({ ...film, cover: matchCover(film, clips, recordings) })));
     } catch (err) {
       request.log.error(err, "Failed to read VOD index");
       return reply.code(500).send({ error: "Failed to load recordings" });
@@ -85,11 +90,12 @@ export default async function vodRoutes(app: FastifyInstance): Promise<void> {
     const { id } = request.params;
     try {
       const [entries, clips] = await Promise.all([minio.readVodIndex(), minio.readClipsIndex()]);
-      const entry = entries.find((e) => e.id === id);
-      if (!entry) {
+      const recordings = recordingsOfFilm(entries, id);
+      if (recordings.length === 0) {
         return reply.code(404).send({ error: "Recording not found" });
       }
-      return reply.send({ ...entry, cover: matchCover(entry, clips) });
+      const film = presentFilm(recordings);
+      return reply.send({ ...film, cover: matchCover(film, clips, recordings) });
     } catch (err) {
       request.log.error(err, "Failed to read VOD entry");
       return reply.code(500).send({ error: "Failed to load recording" });
@@ -115,7 +121,9 @@ export default async function vodRoutes(app: FastifyInstance): Promise<void> {
       }
 
       try {
-        await minio.updateVodEntry(id, update);
+        // Every recording names the match, for the clips and the next reader of it
+        const ids = recordingsOfFilm(await minio.readVodIndex(), id).map((r) => r.id);
+        for (const recording of ids.length > 0 ? ids : [id]) await minio.updateVodEntry(recording, update);
         return reply.send({ ok: true });
       } catch (err) {
         request.log.error(err, "Failed to update VOD entry");
@@ -126,35 +134,49 @@ export default async function vodRoutes(app: FastifyInstance): Promise<void> {
 
   // PUT /api/vod/:id/result — Set the final score { home, away }.
   // The camera reports it right after the match; the admin can set or correct it any time.
-  app.put<{ Params: { id: string }; Body: { home?: unknown; away?: unknown } | undefined }>(
+  // `at` is when the camera was told, for one that could not be sent at once (#268).
+  app.put<{ Params: { id: string }; Body: { home?: unknown; away?: unknown; at?: unknown } | undefined }>(
     "/api/vod/:id/result",
     async (request, reply) => {
       const asAdmin = isAdminRequest(request.headers);
       if (!asAdmin && !(await requireBroadcasterAuth(request, reply))) return;
 
-      const { home, away } = request.body ?? {};
+      const { home, away, at } = request.body ?? {};
       if (!isScore(home) || !isScore(away)) {
         return reply.code(400).send({ error: "invalid_result", message: "Resultatet ska vara två heltal mellan 0 och 999" });
       }
 
       const { id } = request.params;
       try {
-        const entry = (await minio.readVodIndex()).find((v) => v.id === id);
-        if (!entry) {
+        const recordings = recordingsOfFilm(await minio.readVodIndex(), id);
+        if (recordings.length === 0) {
           return reply.code(404).send({ error: "not_found", message: "Inspelningen hittades inte" });
         }
+        const film = presentFilm(recordings);
+        const told = !asAdmin && typeof at === "string" ? Date.parse(at) : NaN;
+        const setAt = Number.isNaN(told) ? Date.now() : Math.min(told, Date.now());
         // A camera reporting late must never overwrite what the admin corrected since.
-        if (!asAdmin && entry.stoppedAt && Date.now() - new Date(entry.stoppedAt).getTime() > CAMERA_RESULT_WINDOW_MS) {
+        if (!asAdmin && film.stoppedAt && setAt - new Date(film.stoppedAt).getTime() > CAMERA_RESULT_WINDOW_MS) {
           return reply.code(403).send({ error: "result_locked", message: "Resultatet kan nu bara ändras av admin i Hantera" });
         }
+        // One that waited on the phone gives way to anything set after it. It
+        // is answered as done, so the camera does not send it again.
+        if (!Number.isNaN(told) && film.result && Date.parse(film.result.setAt) > setAt) {
+          request.log.info(`Late result for ${id} ignored: ${film.result.setBy} has set one since`);
+          return reply.send(film.result);
+        }
 
-        const result: MatchResult = { home, away, setBy: asAdmin ? "admin" : "camera", setAt: new Date().toISOString() };
-        if (!(await minio.updateVodEntry(id, { result }))) {
+        const result: MatchResult = { home, away, setBy: asAdmin ? "admin" : "camera", setAt: new Date(setAt).toISOString() };
+        if (!(await minio.updateVodEntry(recordings[0].id, { result }))) {
           return reply.code(404).send({ error: "not_found", message: "Inspelningen hittades inte" });
         }
+        // One result per film, whichever recording it was set on before
+        for (const r of recordings.slice(1)) if (r.result) await minio.updateVodEntry(r.id, { result: undefined });
         request.log.info(`Result for ${id}: ${home}–${away} (${result.setBy})`);
         // The guest space keeps its own copy, for after the match is deleted (#52).
-        await guestSpaces.noteResult(id, result).catch((err) => request.log.error(err, "Could not copy the result to the guest space"));
+        for (const r of recordings) {
+          await guestSpaces.noteResult(r.id, result).catch((err) => request.log.error(err, "Could not copy the result to the guest space"));
+        }
         return reply.send(result);
       } catch (err) {
         request.log.error(err, "Failed to save result");
@@ -177,17 +199,18 @@ export default async function vodRoutes(app: FastifyInstance): Promise<void> {
       }
       try {
         const [entries, clips] = await Promise.all([minio.readVodIndex(), minio.readClipsIndex()]);
-        const entry = entries.find((e) => e.id === id);
-        if (!entry) {
+        const recordings = recordingsOfFilm(entries, id);
+        if (recordings.length === 0) {
           return reply.code(404).send({ error: "not_found", message: "Inspelningen hittades inte" });
         }
+        const ids = new Set(recordings.map((r) => r.id));
         // Only a highlight of this match, and one that has a picture.
-        if (clipId !== null && !clips.some((c) => c.id === clipId && c.streamId === id && c.thumbnailUrl)) {
+        if (clipId !== null && !clips.some((c) => c.id === clipId && ids.has(c.streamId) && c.thumbnailUrl)) {
           return reply.code(400).send({ error: "invalid_clip", message: "Klippet har ingen bild från den här matchen" });
         }
         const coverClipId = clipId ?? undefined;
-        await minio.updateVodEntry(id, { coverClipId });
-        return reply.send({ cover: matchCover({ ...entry, coverClipId }, clips) ?? null });
+        await minio.updateVodEntry(recordings[0].id, { coverClipId });
+        return reply.send({ cover: matchCover({ ...recordings[0], coverClipId }, clips, recordings) ?? null });
       } catch (err) {
         request.log.error(err, "Failed to save cover");
         return reply.code(500).send({ error: "save_failed", message: "Kunde inte spara omslagsbilden" });
@@ -200,9 +223,11 @@ export default async function vodRoutes(app: FastifyInstance): Promise<void> {
     if (!requireAdminAuth(request, reply)) return;
 
     try {
-      if (!(await minio.updateVodEntry(request.params.id, { result: undefined }))) {
+      const recordings = recordingsOfFilm(await minio.readVodIndex(), request.params.id);
+      if (recordings.length === 0) {
         return reply.code(404).send({ error: "not_found", message: "Inspelningen hittades inte" });
       }
+      for (const r of recordings) await minio.updateVodEntry(r.id, { result: undefined });
       return reply.code(204).send();
     } catch (err) {
       request.log.error(err, "Failed to remove result");
@@ -210,22 +235,31 @@ export default async function vodRoutes(app: FastifyInstance): Promise<void> {
     }
   });
 
-  // DELETE /api/vod/:id — Delete a match, its files and its clips (admin).
+  // DELETE /api/vod/:id — Delete a match, every recording of it, its files and its clips (admin).
   // ?onRequest=1 notes in the deletion log that someone asked for it.
   app.delete<{ Params: { id: string }; Querystring: { onRequest?: string } }>("/api/vod/:id", async (request, reply) => {
     if (!requireAdminAuth(request, reply)) return;
 
     const { id } = request.params;
     try {
-      const title = (await minio.readVodIndex()).find((v) => v.id === id)?.matchTitle;
-      const erased = await deleteMatch(minio, id);
+      const recordings = recordingsOfFilm(await minio.readVodIndex(), id);
+      const ids = recordings.length > 0 ? recordings.map((r) => r.id) : [id];
+      const title = recordings[0]?.matchTitle;
+      // The film's earlier recordings can be there while it is still being made,
+      // and what comes after the deletion would be left behind.
+      if (ids.some((r) => streamMeta.has(r) && !streamMeta.get(r)!.stoppedAt)) {
+        return reply.code(409).send({ error: "still_live", message: "Matchen sänds just nu. Avsluta sändningen först." });
+      }
+      // A playlist still being stitched must not be written after its match is gone
+      await finished(ids);
+      const erased = await deleteFilm(minio, ids);
       request.log.info(`Deleted VOD ${id}: ${erased.files} files, ${erased.clips.length} clips`);
       if (!erased.found) {
         return reply.code(404).send({ error: "Recording not found" });
       }
       await logDeletion(minio, {
         what: "match",
-        id,
+        id: ids[0],
         match: title,
         onRequest: request.query.onRequest === "1",
         files: erased.files,
