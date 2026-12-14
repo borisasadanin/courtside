@@ -78,7 +78,7 @@ export interface RecordingRecord {
   cleaned?: boolean;
   /** How many times the phone has asked for something to be made of it. */
   attempt?: number;
-  /** Its replay is shown, though the phone must keep its files: `failed`, with some of its pieces unusable. */
+  /** Its replay is the one viewers get, also when the state is `failed`: the old one is to be cleaned away. */
   swapped?: boolean;
 }
 
@@ -117,6 +117,8 @@ export class Recordings {
   private arriving: Promise<unknown> = Promise.resolve();
   private queue: string[] = [];
   private running: Promise<void> | null = null;
+  /** The one being worked on. */
+  private current: string | null = null;
   /** Deleted while being processed: the run stops at its next step. */
   private readonly gone = new Set<string>();
   /** Not cleaned because the replay is missing; told once. */
@@ -380,7 +382,10 @@ export class Recordings {
   /** POST /api/recordings/:id/complete. `accepted` is false when something is missing. */
   async complete(owner: string, recordingId: string, scope: "clips" | "all"): Promise<{ accepted: boolean; status: RecordingStatus }> {
     const record = await this.own(owner, recordingId);
-    if (record.state !== "waiting" && record.state !== "failed") return { accepted: true, status: await this.statusOf(record) };
+    if (record.state !== "waiting" && record.state !== "failed") {
+      this.wake(record);
+      return { accepted: true, status: await this.statusOf(record) };
+    }
     return this.inTurn(() => this.begin(owner, recordingId, scope));
   }
 
@@ -482,7 +487,20 @@ export class Recordings {
     this.running ??= this.drain().finally(() => { this.running = null; });
   }
 
+  /**
+   * Go on with a recording whose work has stopped. When storage is away for
+   * longer than it is tried, not even that it failed can be written down.
+   */
+  private wake(r: RecordingRecord): void {
+    const { recordingId } = r;
+    if (!r.wants || settled(r.state)) return;
+    if (this.current === recordingId || this.queue.includes(recordingId) || this.timers.has(recordingId)) return;
+    this.tries.delete(recordingId);
+    this.enqueue(recordingId);
+  }
+
   private later(recordingId: string, ms: number): void {
+    clearTimeout(this.timers.get(recordingId));
     const timer = setTimeout(() => this.enqueue(recordingId), ms);
     timer.unref?.();
     this.timers.set(recordingId, timer);
@@ -495,12 +513,15 @@ export class Recordings {
 
   private async drain(): Promise<void> {
     for (let id = this.queue.shift(); id; id = this.queue.shift()) {
+      this.current = id;
       try {
         await this.process(id);
       } catch (err) {
         // Not even its status could be written: storage is away.
         this.services.log.error(err, `Recording ${id}: processing stopped`);
         this.retry(id);
+      } finally {
+        this.current = null;
       }
     }
   }
@@ -546,6 +567,7 @@ export class Recordings {
         await this.manifest(recordingId),
         scope,
         () => { if (this.gone.has(recordingId)) throw new MatchGone(); },
+        () => this.patch(recordingId, (r) => (r.swapped || r.state === "deleted" ? null : { swapped: true })),
       );
       // Deleted in the very last moment: what the run wrote goes as well.
       if (this.gone.has(recordingId)) throw new MatchGone();
@@ -558,7 +580,7 @@ export class Recordings {
           // The new replay is shown, as it has more of the match. But what is
           // missing from it may be on the phone, which deletes its files on `done`.
           const error = `Reprisen är bytt, men ${clock(Math.max(1, unusableSeconds))} av matchen saknas i den: de delarna av inspelningen gick inte att läsa.`;
-          return { state: "failed", swapped: true, wants: undefined, error };
+          return { state: "failed", wants: undefined, error };
         }
         return { state: "done", need: "none", wants: undefined, error: null, settledAt: this.timestamp() };
       });
@@ -614,6 +636,8 @@ export class Recordings {
       try {
         if (!settled(r.state) && (await matchRemoved(services, r))) {
           await this.markDeleted(r.recordingId);
+        } else if (r.wants && (r.state === "processing" || (!settled(r.state) && age(r.updatedAt) <= ABANDONED_MS))) {
+          this.wake(r);
         } else if (settled(r.state)) {
           if (!r.cleaned && r.state === "deleted") {
             // An address handed out before the deletion works for a day: what came by it goes too.
@@ -633,8 +657,9 @@ export class Recordings {
             await this.forget(r.recordingId);
           }
         } else if (r.state !== "processing" && age(r.updatedAt) > ABANDONED_MS) {
-          // With some of it unusable its replay was swapped all the same: the old one goes as after any swap.
-          if (r.swapped && (await deleteOldReplay(services, r.recordingId)) === null) continue;
+          // Its replay may have been swapped all the same, if only for a part of the
+          // film: the old one goes as after any swap, and what was made in vain.
+          if ((await deleteOldReplay(services, r.recordingId)) === null && r.swapped) continue;
           const files = await storage.deletePrefix(uploadPrefix(r.recordingId));
           await this.forget(r.recordingId);
           services.log.info(`Recording ${r.recordingId}: not touched for 30 days, deleted ${files} files`);

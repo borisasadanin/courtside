@@ -836,6 +836,203 @@ describe("a server in trouble", () => {
   });
 });
 
+describe("one piece that the server seems to be in trouble with", () => {
+  const trouble = new Error("servern hade inte plats eller minne: Cannot allocate memory");
+  const again = async (rec: Phone, times: number) => {
+    for (let i = 0; i < times; i++) {
+      recordings["enqueue"](rec.manifest.recordingId);
+      await recordings.idle();
+    }
+  };
+
+  it("does not hold up the match: it is the piece, when the others go through", async () => {
+    let well = false;
+    (recordings["services"] as { repack?: unknown }).repack = async (...args: Parameters<typeof repackPiece>) => {
+      if (!well && readFileSync(args[1], "utf8").trim() === "300 10") throw trouble;
+      return fakeRepack(...args);
+    };
+    const rec = phoneRecording(START, [part(0, 600)], { mode: "local", liveQuality: null });
+    p.wait(700);
+    // Not on the first try: it may have been the server after all
+    expect((await go(rec)).state).toBe("processing");
+    await again(rec, 1);
+    expect((await status(rec)).body.state).toBe("processing");
+    await again(rec, 1);
+    expect((await status(rec)).body).toMatchObject({ state: "failed", error: expect.stringMatching(/^Reprisen är bytt, men 0:10/) as never });
+    expect((await p.call("GET", "/api/vod")).body).toMatchObject([{ durationSeconds: 590 }]);
+    well = true;
+    await complete(rec);
+    await recordings.idle();
+    expect((await status(rec)).body.state).toBe("done");
+    expect(real.vods[0].durationSeconds).toBe(600);
+  });
+
+  it("is not blamed while the server can do no other piece either", async () => {
+    const id = await broadcast();
+    let well = true;
+    (recordings["services"] as { repack?: unknown }).repack = async (...args: Parameters<typeof repackPiece>) => {
+      if (repacked.length === 2) well = false;
+      if (!well) throw trouble;
+      return fakeRepack(...args);
+    };
+    const rec = recordingOf(id, { liveQuality: "low" });
+    await go(rec);
+    await again(rec, 5);
+    expect((await status(rec)).body.state).toBe("processing");
+    expect(real.files.get(`uploads/${rec.manifest.recordingId}/state/work.json`)?.toString() ?? "").not.toContain('"bad"');
+    useFakes();
+    await again(rec, 1);
+    expect((await status(rec)).body.state).toBe("done");
+  });
+});
+
+describe("storage away for longer than it is tried", () => {
+  async function stopped(): Promise<{ id: string; rec: Phone }> {
+    const id = await broadcast();
+    const rec = recordingOf(id, { liveQuality: "low" });
+    await send(rec);
+    upload(rec);
+    const timers = vi.spyOn(recordings as unknown as { later: () => void }, "later").mockImplementation(() => {});
+    const starting = complete(rec);
+    (recordings["services"] as { repack?: unknown }).repack = async () => {
+      real.failing = () => { throw new Error("storage is away"); };
+      throw new Error("storage is away");
+    };
+    await starting;
+    await recordings.idle();
+    for (let i = 0; i < 12; i++) {
+      recordings["enqueue"](rec.manifest.recordingId);
+      await recordings.idle();
+    }
+    timers.mockRestore();
+    real.failing = null;
+    useFakes();
+    expect((await status(rec)).body.state).toBe("processing");
+    return { id, rec };
+  }
+
+  it.each([
+    ["the hourly cleaning", () => recordings.sweep()],
+    ["the phone asking again", (rec: Phone) => complete(rec)],
+  ])("is gone on with by %s", async (_what, wake) => {
+    const { id, rec } = await stopped();
+    await wake(rec);
+    await recordings.idle();
+    expect((await status(rec)).body.state).toBe("done");
+    expect(playing(id)).toEqual(["p1001 x30"]);
+  });
+
+  it("but one that waits for its turn or its time is left alone", async () => {
+    const id = await broadcast();
+    const rec = recordingOf(id, { liveQuality: "low" });
+    (recordings["services"] as { repack?: unknown }).repack = async () => { throw new Error("no"); };
+    expect((await go(rec)).state).toBe("processing");
+    expect(recordings["timers"].size).toBe(1);
+    await recordings.sweep();
+    expect(recordings["running"]).toBeNull();
+  });
+});
+
+describe("a broadcast whose replay was never put together", () => {
+  async function unstitched(film: (id: string) => Promise<void>, broken: RegExp): Promise<string> {
+    const { id } = (await p.open({ name: "Läktaren", deviceId: "phone-1", team: "Hemmalaget", opponent: "Gästerna" }, phone)).body;
+    await film(id);
+    real.failing = (what, key) => { if (what === "write" && broken.test(key)) throw new Error("storage is away"); };
+    await p.end(id);
+    real.failing = null;
+    p.wait(600);
+    return id;
+  }
+  const late = (id: string, more: object = {}) => phoneRecording(START, [part(40, 20)], { streamIds: [id], liveQuality: "low", events: live(id), ...more });
+
+  it.each([["", /\/index\.m3u8$/], [", nor the list of its last part", /\.m3u8$/]])("keeps what only it has picture of%s", async (_how, broken) => {
+    const id = await unstitched((x) => p.film(x, 60), broken);
+    expect(real.files.has(`${id}/index.m3u8`)).toBe(false);
+    expect(await go(late(id))).toMatchObject({ state: "done" });
+    expect(playing(id)).toEqual(["p1 x20", "p1001 x10"]);
+    expect(lostSegments(id)).toEqual([]);
+    expect(real.vod(id).durationSeconds).toBe(60);
+  });
+
+  it("keeps its parts in order, with the pause between and a restart of the feed, also segments never noted", async () => {
+    const id = await unstitched(async (x) => {
+      await p.film(x, 20);
+      await p.film(x, 10, { restart: true });
+      await p.pause(x);
+      await p.resume(x);
+      await p.film(x, 10);
+    }, /\/index\.m3u8$/);
+    const timeline = JSON.parse(real.files.get(`${id}/p2.timeline.json`)!.toString()) as unknown[];
+    real.files.set(`${id}/p2.timeline.json`, Buffer.from(JSON.stringify(timeline.slice(0, -1))));
+    // Already when it is asked whether the phone's recording is needed
+    await send(late(id, { liveQuality: "high" }));
+    const lines = index(id).split("\n");
+    expect(playing(id)).toEqual(["p1 x15", "pause1 x1", "p2 x5"]);
+    expect(lines.filter((l) => l === "#EXT-X-DISCONTINUITY")).toHaveLength(3);
+    const names = lines.filter((l) => l && !l.startsWith("#"));
+    expect(names.slice(0, 15).map((n) => n.includes("_r1_"))).toEqual([...Array(10).fill(false), ...Array(5).fill(true)]);
+  });
+
+  it("gets a part back that the replay lacks", async () => {
+    const { id } = (await p.open({ name: "Läktaren", deviceId: "phone-1", team: "Hemmalaget", opponent: "Gästerna" }, phone)).body;
+    await p.film(id, 60);
+    await p.pause(id);
+    await p.resume(id);
+    await p.film(id, 20);
+    // The stitching skips a list it cannot read
+    const read = real.readFile;
+    real.readFile = async (key) => (key === `${id}/p1.m3u8` ? null : read(key));
+    await p.end(id);
+    real.readFile = read;
+    expect(playing(id)).toEqual(["pause1 x1", "p2 x10"]);
+    expect(await go(phoneRecording(START, [part(60, 20)], { streamIds: [id], liveQuality: "low", events: live(id) }))).toMatchObject({ state: "done" });
+    expect(playing(id)[0]).toBe("p1 x30");
+    expect(lostSegments(id)).toEqual([]);
+  });
+
+  it("is not put together for a match that is deleted just then", async () => {
+    const id = await unstitched((x) => p.film(x, 60), /\/index\.m3u8$/);
+    const list = real.listSizes;
+    real.listSizes = async (prefix) => {
+      const sizes = await list(prefix);
+      if (prefix === `${id}/p`) {
+        real.listSizes = list;
+        await p.call("DELETE", `/api/vod/${id}`);
+      }
+      return sizes;
+    };
+    await send(late(id, { liveQuality: "high" }));
+    expect(real.vods).toEqual([]);
+    expect([...real.files.keys()].filter((k) => k.startsWith(`${id}/`))).toEqual([]);
+  });
+});
+
+describe("a replay that is swapped although what comes after it fails", () => {
+  it("is told as swapped, and the old one is cleaned away", async () => {
+    const id = await broadcast();
+    const rec = recordingOf(id, { liveQuality: "low", events: [...live(id), clip("press-0001", 30)] });
+    const { convertSegmentsToMp4 } = await import("../mp4-converter.js");
+    const works = vi.mocked(convertSegmentsToMp4).getMockImplementation()!;
+    vi.mocked(convertSegmentsToMp4).mockImplementation(async () => { throw Object.assign(new Error("Command failed"), { killed: true, signal: "SIGTERM" }); });
+    try {
+      await go(rec);
+      for (let i = 0; i < 10; i++) {
+        recordings["enqueue"](rec.manifest.recordingId);
+        await recordings.idle();
+      }
+    } finally {
+      vi.mocked(convertSegmentsToMp4).mockImplementation(works);
+    }
+    expect((await status(rec)).body).toMatchObject({ state: "failed" });
+    expect((await p.call("GET", "/api/admin/recordings")).body[0]).toMatchObject({ state: "failed", swapped: true });
+    expect(playing(id)).toEqual(["p1001 x30"]);
+    p.wait(31 * DAY);
+    await recordings.sweep();
+    expect([...real.files.keys()].filter((k) => k.includes("/p1_seg") || k.includes("index.before") || k.startsWith("uploads/"))).toEqual([]);
+    expect(lostSegments(id)).toEqual([]);
+  });
+});
+
 describe("a stop that could not be noted (#292)", () => {
   const finalize = async (id: string) => {
     // What finalizeOrphanedVods does an hour later (streams.ts)

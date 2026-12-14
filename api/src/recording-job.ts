@@ -48,6 +48,7 @@ import { coverKey, pickCoverSegment } from "./match-images.js";
 import type { MatchSchedule, MatchSummary } from "./matches.js";
 import type { MinioClient } from "./minio.js";
 import { convertSegmentsToMp4, extractSegmentFrame, extractThumbnail } from "./mp4-converter.js";
+import { markFeedRestarts } from "./playlist-rewrite.js";
 import { uploadPauseSegments } from "./pause-segments.js";
 import type { PendingClips } from "./pending-clips.js";
 import { filesOf, initName, pieceName, placeOf, type ClipEvent, type Manifest, type ManifestPart, type ManifestPiece } from "./recording-manifest.js";
@@ -55,7 +56,7 @@ import { BadPiece, repackPiece, type RepackedSegment } from "./recording-repack.
 import { measure } from "./recording-ts.js";
 import { isServerTrouble } from "./server-trouble.js";
 import {
-  assembleFilm, clipWindow, gapsOf, layoutOf, pauseNumber, PHONE_PART, placeBroadcast, playlistOf, problemWith,
+  assembleFilm, clipWindow, gapsOf, layoutOf, pauseFile, pauseNumber, PHONE_PART, placeBroadcast, playlistOf, problemWith,
   isPhoneSegment, readPlaylist, recordingAt, secondsOf, uncoveredSeconds,
   type Film, type FilmItem, type Layout, type PhonePause, type PhoneSegment, type PlacedSegment, type StoredRecording,
 } from "./recording-timeline.js";
@@ -146,6 +147,8 @@ interface DoneSegment {
 
 interface Work {
   layout?: Layout;
+  /** Pieces the server could not repackage although it could another one, how many times in this `attempt`. */
+  troubled?: { attempt: number; pieces: Record<string, number> };
   /** By the piece's file name. `bytes` tells a piece that was filmed or sent anew, `attempt` when a bad one was tried. */
   pieces: Record<string, { bytes: number; bad?: string; attempt?: number; segments: DoneSegment[] }>;
   /** What each highlight was last made from, so it is not made twice. */
@@ -185,6 +188,21 @@ function writeJson(storage: RecordingStorage, key: string, value: unknown): Prom
   return storage.uploadBuffer(key, JSON.stringify(value), "application/json");
 }
 
+/**
+ * ffmpeg can blame the server for what is wrong with a piece. One that fails in
+ * this many runs, minutes apart, while another piece goes through is the reason itself.
+ */
+const TROUBLED_RUNS = 3;
+/** Pieces in a row that fail before it is asked whether the server works at all. */
+const TROUBLED_IN_ROW = 3;
+
+/** A piece could not be repackaged, and it was not said to be the piece's fault. */
+class PieceTrouble extends Error {
+  constructor(readonly piece: string, readonly bytes: number, cause: unknown) {
+    super(`${piece}: ${(cause as Error)?.message ?? cause}`, { cause });
+  }
+}
+
 /** Save work.json after this many pieces: at most so many are done again after a restart. */
 const SAVE_EVERY = 10;
 
@@ -218,6 +236,61 @@ export interface Stored {
 }
 
 /**
+ * The broadcast's replay, put together from its parts when that failed at the
+ * stop: `playlist` was never written, or lacks a whole part whose segments are
+ * in storage. Otherwise the phone's recording would replace picture that only
+ * the broadcast has. Null when there is nothing to put right.
+ *
+ * As playlist-stitcher.ts does it, but from the files that are there: whatever
+ * failed at the stop may have kept a part's list from being written too.
+ */
+async function stitchAgain({ storage, deletedMarks, log }: RecordingServices, id: string, playlist: string | null): Promise<string | null> {
+  const partOf = (file: string) => Number(file.match(/^p(\d+)_.*\.ts$/)?.[1] ?? 0);
+  const listed = readPlaylist(playlist ?? "").map((s) => s.file);
+  // Swapped already: what is left out was left out on purpose.
+  if (listed.some(isPhoneSegment)) return null;
+
+  const stored = [...await storage.listSizes(`${id}/p`)].filter(([, bytes]) => bytes > 0).map(([key]) => key.slice(id.length + 1)).sort();
+  const there = new Set(stored);
+  const parts = [...new Set(stored.map(partOf))].filter((n) => n > 0 && n < PHONE_PART).sort((a, b) => a - b);
+  if (parts.length === 0 || parts.every((n) => listed.some((f) => partOf(f) === n))) return null;
+
+  const lines: string[] = [];
+  let longest = 4;
+  const add = (segments: { file: string; duration: number }[]) => {
+    if (lines.length > 0) lines.push("#EXT-X-DISCONTINUITY");
+    for (const s of segments) lines.push(`#EXTINF:${s.duration.toFixed(6)},`, s.file);
+    longest = Math.max(longest, ...segments.map((s) => Math.ceil(s.duration)));
+  };
+  let before: number | undefined;
+  for (const n of parts) {
+    for (let pause = before ?? n; pause < n; pause++) if (there.has(pauseFile(pause))) add([{ file: pauseFile(pause), duration: 4 }]);
+    before = n;
+    const timeline = await readJson<{ filename: string; duration: number }[]>(storage, `${id}/p${n}.timeline.json`);
+    const told = Array.isArray(timeline)
+      ? timeline.map((s) => ({ file: `p${n}_${s.filename}`, duration: s.duration }))
+      : readPlaylist((await storage.readFileIfExists(`${id}/p${n}.m3u8`)) ?? "");
+    const known = told.filter((s) => there.has(s.file));
+    // The last ones may have been saved without being noted.
+    const noted = new Set(known.map((s) => s.file));
+    const run = (f: string) => Number(f.match(/^p\d+_r(\d+)_/)?.[1] ?? 0);
+    const rest = stored.filter((f) => partOf(f) === n && !noted.has(f)).sort((a, b) => run(a) - run(b) || a.localeCompare(b)).map((file) => ({ file, duration: known.at(-1)?.duration ?? 2 }));
+    add([...known, ...rest]);
+  }
+  const made = markFeedRestarts([
+    "#EXTM3U", "#EXT-X-VERSION:3", "#EXT-X-PLAYLIST-TYPE:VOD", `#EXT-X-TARGETDURATION:${longest}`, "#EXT-X-MEDIA-SEQUENCE:0",
+    ...lines, "#EXT-X-ENDLIST", "",
+  ].join("\n"));
+  await storage.uploadBuffer(storage.vodPlaylistKey(id), made, "application/vnd.apple.mpegurl");
+  if (await deletedMarks.has("stream", id)) {
+    await storage.deleteKeys([storage.vodPlaylistKey(id)]);
+    throw new MatchGone();
+  }
+  log.warn(`The replay of ${id} was not whole. Put together again from its ${parts.length} parts`);
+  return made;
+}
+
+/**
  * The film as it is stored now, with every segment's moment. Throws NotYet
  * while the broadcast is on, or its replay is not written yet.
  */
@@ -231,11 +304,12 @@ export async function readFilm(services: RecordingServices, film: VodEntry[], ma
   for (const entry of film) {
     const meta = streams.get(entry.id);
     if ((meta && !meta.stoppedAt) || (!entry.stoppedAt && !meta)) throw new NotYet(`${entry.id} sänds fortfarande`);
-    const playlist = await storage.readFileIfExists(storage.vodPlaylistKey(entry.id));
+    let playlist = await storage.readFileIfExists(storage.vodPlaylistKey(entry.id));
     // The replay is put together a moment after the stop. One that never came
-    // had no picture: the phone's is then all there is.
+    // failed, or had no picture: the phone's is then all there is.
     const stopped = Date.parse(entry.stoppedAt ?? meta?.stoppedAt ?? "");
     if (playlist === null && now() - stopped < 5 * 60_000) throw new NotYet(`${entry.id} har ingen repris än`);
+    if (!entry.localRecording) playlist = (await stitchAgain(services, entry.id, playlist)) ?? playlist;
     if (playlist !== null) playlists.set(entry.id, playlist);
 
     const segments = readPlaylist(playlist ?? "");
@@ -436,6 +510,9 @@ export async function matchRemoved(
  * pieces are there; with "all" the whole replay. `stillWanted` throws
  * MatchGone when the match was deleted; it is asked between all steps.
  *
+ * `swapped` is told as soon as viewers have the new replay: what comes after may
+ * still fail, and then the old one must be cleaned away all the same.
+ *
  * Returns how many seconds of the match only the phone can have: pieces that
  * could not be used, where the broadcast has no picture. While there are any,
  * the phone must keep its files.
@@ -446,6 +523,7 @@ export async function processRecording(
   manifest: Manifest,
   scope: "clips" | "all",
   stillWanted: () => void,
+  swapped: () => Promise<unknown> = async () => {},
 ): Promise<{ unusableSeconds: number }> {
   const { storage, log } = services;
   const run = new Run(services, job, manifest, stillWanted);
@@ -463,6 +541,7 @@ export async function processRecording(
       plan = await run.makePlan(plan);
     }
     await run.swap(plan);
+    await swapped();
     await run.remakeHighlights(plan.film.items, true);
     await run.renewCover(plan);
     log.info(`Recording ${job.recordingId}: the replay of ${plan.recordings.map((r) => r.id).join(", ")} is swapped`);
@@ -617,58 +696,123 @@ class Run {
 
   // --- Repackaging ---
 
-  async repackAll(): Promise<void> {
-    for (const part of this.manifest.parts) {
-      for (const piece of part.pieces) await this.repack(part, piece);
+  repackAll(): Promise<void> {
+    return this.repackEach(this.manifest.parts.flatMap((part) => part.pieces.map((piece) => ({ part, piece }))));
+  }
+
+  /**
+   * Repackage these. One that the server seems to be in trouble with does not
+   * stop the others: if they go through, it is the piece.
+   */
+  private async repackEach(list: { part: ManifestPart; piece: ManifestPiece }[]): Promise<void> {
+    const troubled: PieceTrouble[] = [];
+    let row = 0;
+    for (const { part, piece } of list) {
+      try {
+        if (await this.repack(part, piece)) row = 0;
+      } catch (err) {
+        if (!(err instanceof PieceTrouble)) throw err;
+        this.services.log.warn(`Recording ${this.job.recordingId}: trouble with ${err.message}`);
+        troubled.push(err);
+        if (++row < TROUBLED_IN_ROW) continue;
+        if (!(await this.serverWorks())) throw err;
+        row = 0;
+      }
+    }
+    if (troubled.length > 0) {
+      if (!(await this.serverWorks())) throw troubled[0];
+      const { attempt } = this.job;
+      if (this.work.troubled?.attempt !== attempt) this.work.troubled = { attempt, pieces: {} };
+      const runs = this.work.troubled.pieces;
+      for (const t of troubled) {
+        runs[t.piece] = (runs[t.piece] ?? 0) + 1;
+        if (runs[t.piece] >= TROUBLED_RUNS) this.work.pieces[t.piece] = { bytes: t.bytes, bad: t.message.slice(0, 300), attempt, segments: [] };
+      }
+      await this.save();
+      const again = troubled.find((t) => runs[t.piece] < TROUBLED_RUNS);
+      if (again) throw again;
     }
     if (this.unsaved > 0) await this.save();
   }
 
+  /** Whether the server can repackage the largest piece that it has been able to before. */
+  private async serverWorks(): Promise<boolean> {
+    const good = this.manifest.parts
+      .flatMap((part) => part.pieces.map((piece) => ({ part, piece })))
+      .filter(({ part, piece }) => this.work.pieces[pieceName(part.n, piece.n)]?.segments.length)
+      .sort((a, b) => b.piece.bytes - a.piece.bytes)[0];
+    if (!good) return false;
+    try {
+      await this.withPiece(good.part, good.piece, async () => {});
+      return true;
+    } catch (err) {
+      if (err instanceof PieceTrouble) return false;
+      throw err;
+    }
+  }
+
   /** One piece: fetched, repackaged, stored, and gone from the disk again. */
-  private async repack(part: ManifestPart, piece: ManifestPiece): Promise<void> {
+  private async repack(part: ManifestPart, piece: ManifestPiece): Promise<boolean> {
     this.stillWanted();
     const name = pieceName(part.n, piece.n);
     const done = this.work.pieces[name];
-    if (done?.bytes === piece.bytes && (!done.bad || done.attempt === this.job.attempt)) return;
+    if (done?.bytes === piece.bytes && (!done.bad || done.attempt === this.job.attempt)) return false;
 
     const began = performance.now();
     const { recordingId, attempt } = this.job;
-    this.dir ??= await mkdtemp(join(tmpdir(), "recording-"));
-    if (this.header?.part !== part.n) {
-      const path = join(this.dir, "init.mp4");
-      await this.fetch(initName(part.n), part.initBytes, path);
-      this.header = { part: part.n, path };
-    }
-    const path = join(this.dir, "piece.m4s");
-    const out = join(this.dir, "out");
     const segments: DoneSegment[] = [];
     let bad: string | undefined;
     try {
-      await this.fetch(name, piece.bytes, path);
-      const made = await (this.services.repack ?? repackPiece)(this.header.path, path, out);
-      checkPiece(piece, made);
-      for (const [i, s] of made.entries()) {
-        const middle = this.phoneTime(part.startedAt) + (s.start + s.duration / 2) * 1000;
-        const recording = recordingAt(this.layout, middle);
-        // feedOf() reads the part from the name. The recording's own id keeps it
-        // from ever being the name of a segment that is there already.
-        const file = `p${PHONE_PART + part.n}_${short(recordingId)}_${String(piece.n).padStart(5, "0")}${String(i).padStart(2, "0")}.ts`;
-        await this.storage.uploadBuffer(`${recording}/${file}`, s.data, "video/mp2t");
-        segments.push({ file, recording, start: s.start, duration: s.duration, bytes: s.data.length, sound: Math.min(s.sound, s.duration) });
-      }
+      await this.withPiece(part, piece, async (made) => {
+        checkPiece(piece, made);
+        for (const [i, s] of made.entries()) {
+          const middle = this.phoneTime(part.startedAt) + (s.start + s.duration / 2) * 1000;
+          const recording = recordingAt(this.layout, middle);
+          // feedOf() reads the part from the name. The recording's own id keeps it
+          // from ever being the name of a segment that is there already.
+          const file = `p${PHONE_PART + part.n}_${short(recordingId)}_${String(piece.n).padStart(5, "0")}${String(i).padStart(2, "0")}.ts`;
+          await this.storage.uploadBuffer(`${recording}/${file}`, s.data, "video/mp2t");
+          segments.push({ file, recording, start: s.start, duration: s.duration, bytes: s.data.length, sound: Math.min(s.sound, s.duration) });
+        }
+      });
     } catch (err) {
       if (!(err instanceof BadPiece)) throw err;
       // The broadcast fills in for it, or it becomes a gap. Too many, and the check says no.
       bad = err.message.slice(0, 300);
       segments.length = 0;
       this.services.log.warn(`Recording ${recordingId}: ${name} cannot be used: ${bad}`);
-    } finally {
-      await rm(out, { recursive: true, force: true });
-      await rm(path, { force: true });
     }
     this.work.pieces[name] = { bytes: piece.bytes, ...(bad && { bad, attempt }), segments };
     if (++this.unsaved >= SAVE_EVERY) await this.save();
     await this.rest(performance.now() - began);
+    return true;
+  }
+
+  /** Fetch a piece and repackage it on the disk, where nothing is left of it afterwards. */
+  private async withPiece(part: ManifestPart, piece: ManifestPiece, use: (made: RepackedSegment[]) => Promise<void>): Promise<void> {
+    this.dir ??= await mkdtemp(join(tmpdir(), "recording-"));
+    if (this.header?.part !== part.n) {
+      const path = join(this.dir, "init.mp4");
+      this.header = null;
+      await this.fetch(initName(part.n), part.initBytes, path);
+      this.header = { part: part.n, path };
+    }
+    const name = pieceName(part.n, piece.n);
+    const path = join(this.dir, "piece.m4s");
+    const out = join(this.dir, "out");
+    try {
+      await this.fetch(name, piece.bytes, path);
+      let made: RepackedSegment[];
+      try {
+        made = await (this.services.repack ?? repackPiece)(this.header.path, path, out);
+      } catch (err) {
+        throw err instanceof BadPiece ? err : new PieceTrouble(name, piece.bytes, err);
+      }
+      await use(made);
+    } finally {
+      await rm(out, { recursive: true, force: true });
+      await rm(path, { force: true });
+    }
   }
 
   private async fetch(name: string, bytes: number, path: string): Promise<void> {
@@ -941,16 +1085,17 @@ class Run {
     const files = filesOf(this.manifest);
     const has = (name: string) => sizes.get(uploadPrefix(this.job.recordingId) + name) === files.get(name);
     const presses = pressesOf(this.manifest, this.job.skewMs);
+    const wanted: { part: ManifestPart; piece: ManifestPiece }[] = [];
     for (const part of this.manifest.parts) {
       const zero = this.phoneTime(part.startedAt);
       for (const piece of part.pieces) {
         const start = zero + piece.start * 1000;
         const end = start + piece.duration * 1000;
         if (!presses.some((p) => end > p.at - 12_000 && start < p.at + 12_000)) continue;
-        if (has(initName(part.n)) && has(pieceName(part.n, piece.n))) await this.repack(part, piece);
+        if (has(initName(part.n)) && has(pieceName(part.n, piece.n))) wanted.push({ part, piece });
       }
     }
-    if (this.unsaved > 0) await this.save();
+    await this.repackEach(wanted);
     // Only the phone's picture: the replay itself is not touched yet.
     const items = this.phoneSegments().sort((a, b) => a.start - b.start).map((s): FilmItem => ({ ...s, from: "phone", joins: true }));
     await this.remakeHighlights(items, false);
@@ -1243,7 +1388,8 @@ function sameFilm(a: VodEntry, b: VodEntry): boolean {
 
 /**
  * Seven days after the swap: the old replay goes, but not what is still
- * played. A clip that could not be remade keeps its segments. Anything that
+ * played, also of what was made for a swap that never came about. A clip that
+ * could not be remade keeps its segments. Anything that
  * cannot be read stops the cleaning, so a hiccup never deletes a clip's picture.
  * Null when a recording or its playlist is missing without having been deleted:
  * then nothing is, for what is left may be all there is of the match.
@@ -1263,14 +1409,14 @@ export async function deleteOldReplay(services: Pick<RecordingServices, "storage
   let deleted = 0;
   for (const r of plan.recordings) {
     const current = playlists.get(r.id);
-    if ((r.before === null && !r.old) || current === undefined) continue;
+    if (current === undefined) continue;
     const used = new Set(readPlaylist(current).map((e) => e.file));
     for (const key of (await storage.listSizes(`clips/${r.id}/`)).keys()) {
       if (!key.endsWith(".m3u8")) continue;
       for (const e of readPlaylist((await storage.readFileIfExists(key)) ?? "")) used.add(e.file);
     }
     // The pause markers are few and small, and films.ts puts them between recordings.
-    const old = [...new Set([...(r.old ?? []), ...readPlaylist(r.before ?? "").map((e) => e.file)])].filter((f) => !used.has(f) && pauseNumber(f) === null);
+    const old = [...new Set([...(r.old ?? []), ...readPlaylist(r.before ?? "").map((e) => e.file), ...readPlaylist(r.after).map((e) => e.file)])].filter((f) => !used.has(f) && pauseNumber(f) === null);
     await storage.deleteKeys(old.map((f) => `${r.id}/${f}`).concat(backupKey(r.id, recordingId)));
     deleted += old.length;
   }
