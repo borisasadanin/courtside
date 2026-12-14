@@ -30,6 +30,22 @@ När ni tar bort en match eller ett klipp sparas dess id i `config/deleted-marks
 skickar något senare inte kan ta tillbaka det. Där finns bara slumpade id:n och när de togs bort. Poster som är
 äldre än ett år rensas nästa gång något tas bort.
 
+Kameran kan spela in matchen på telefonen också. Den inspelningen är en reserv och ligger bara i appen, inte bland
+telefonens bilder. Behövs den, för att nätet försvann eller för att bilden är bättre än i sändningen, laddar appen
+upp den efter matchen. Den läggs i `uploads/<id>/` i er lagring och reprisen och klippen görs om med den.
+Telefonen raderar sin kopia när reprisen är klar, eller när plattformen säger att den inte behövs. I samma mapp
+ligger en lista över inspelningen: lag, datum, kamerans namn, och när någon tryckte på stjärnan, paus eller satte
+resultatet.
+
+- Den gamla reprisen och det uppladdade raderas sju dagar efter att reprisen byttes.
+- En uppladdning som inte rörts på 30 dagar raderas.
+- Motståndarens klipp försvinner 14 dagar efter matchen som vanligt, även om de gjordes först efter uppladdningen.
+- Tar ni bort matchen raderas det uppladdade direkt, och telefonen får veta det om den försöker skicka mer. En
+  uppladdning som pågick just då rensas inom en timme.
+
+Vilka inspelningar som är på väg står i `config/recordings.json`: kameran, lagen, datumet och hur långt den har
+kommit. Det kan bara admin se. När matchen tas bort finns bara slumpade id:n kvar där. Posten försvinner efter ett år.
+
 Tas en match bort försvinner resultatet och bilderna med den. Inställningar och koder ligger i `<klubbnamn>config`.
 
 Lagen under *Hantera → Lag* ligger i samma lagring: listan i `config/teams.json` och varje lags logga i
