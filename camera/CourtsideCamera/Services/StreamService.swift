@@ -8,7 +8,10 @@ import UIKit
 @MainActor
 final class StreamService: ObservableObject {
     @Published var isConnected = false
+    /// What is wrong with the broadcast's connection, while it is.
     @Published var error: String?
+    /// Nothing can be filmed. Nothing but the photographer can change that.
+    @Published private(set) var cameraError: String?
     @Published var viewerCount = 0
     @Published var isMuted = false
     @Published var selectedQuality: StreamQuality = StreamQuality.saved
@@ -83,11 +86,11 @@ final class StreamService: ObservableObject {
         case .notDetermined:
             let granted = await AVCaptureDevice.requestAccess(for: .video)
             if !granted {
-                error = "Kameraåtkomst nekad. Gå till Inställningar för att tillåta kameraanvändning."
+                cameraError = "Kameraåtkomst nekad. Gå till Inställningar för att tillåta kameraanvändning."
                 return
             }
         case .denied, .restricted:
-            error = "Kameraåtkomst nekad. Gå till Inställningar för att tillåta kameraanvändning."
+            cameraError = "Kameraåtkomst nekad. Gå till Inställningar för att tillåta kameraanvändning."
             return
         case .authorized:
             break
@@ -101,11 +104,11 @@ final class StreamService: ObservableObject {
         case .notDetermined:
             let granted = await AVCaptureDevice.requestAccess(for: .audio)
             if !granted {
-                error = "Mikrofonåtkomst nekad. Gå till Inställningar för att tillåta mikrofonanvändning."
+                cameraError = "Mikrofonåtkomst nekad. Gå till Inställningar för att tillåta mikrofonanvändning."
                 return
             }
         case .denied, .restricted:
-            error = "Mikrofonåtkomst nekad. Gå till Inställningar för att tillåta mikrofonanvändning."
+            cameraError = "Mikrofonåtkomst nekad. Gå till Inställningar för att tillåta mikrofonanvändning."
             return
         case .authorized:
             break
@@ -226,7 +229,7 @@ final class StreamService: ObservableObject {
         guard let url = URL(string: rtmpUrl),
               let host = url.host,
               let port = url.port else {
-            error = "Ogiltig RTMP-URL"
+            error = "Sändningens adress går inte att använda. Tryck Stopp och starta matchen igen."
             return false
         }
 
@@ -281,6 +284,14 @@ final class StreamService: ObservableObject {
             _ = try await conn.connect(connectUrl)
             await output.prime()
             _ = try await str.publish(publishName)
+            // Paused or given up while this was on its way: there is nothing to
+            // send, and nothing to say about it.
+            guard shouldReconnect else {
+                await detachStreamFromMixer()
+                _ = try? await str.close()
+                try? await conn.close()
+                return false
+            }
             output.publishingStarted()
             isConnected = true
             wasConnected = true
@@ -289,8 +300,11 @@ final class StreamService: ObservableObject {
             watchStatus(of: conn)
             return true
         } catch {
-            self.error = "Anslutningsfel: \(error.localizedDescription)"
+            Self.log.error("Could not connect: \(error.localizedDescription, privacy: .public)")
             isConnected = false
+            // Closed by a pause or by giving up the broadcast, which is no error.
+            guard shouldReconnect else { return false }
+            self.error = "Når inte sändningen. Appen försöker igen."
             return false
         }
     }
@@ -407,6 +421,8 @@ final class StreamService: ObservableObject {
 
         // Mark disconnected immediately for UI
         isConnected = false
+        // Nothing connects any more, so nothing may say that it fails to.
+        error = nil
 
         // Detach stream from mixer first
         await detachStreamFromMixer()
