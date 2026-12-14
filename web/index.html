@@ -302,7 +302,7 @@
           </button>
           <button class="admin-row" type="button" data-admin-open="recordings">
             <svg class="admin-row-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="M10 9l5 3-5 3z"/></svg>
-            <span class="admin-row-text"><span class="admin-row-title">Inspelningar</span><span class="admin-row-sub" id="adminRowVodSub">Ta bort repriser</span></span>
+            <span class="admin-row-text"><span class="admin-row-title">Inspelningar</span><span class="admin-row-sub" id="adminRowVodSub">Ta bort repriser</span><span class="admin-row-sub admin-row-note hidden" id="adminRowUploadsSub"></span></span>
             <svg class="admin-row-chevron" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
           </button>
           <button class="admin-row" type="button" data-admin-open="version">
@@ -415,6 +415,12 @@
       <div class="admin-page hidden" data-admin-page="recordings">
         <button class="back-btn" type="button" data-admin-back><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>Hantera</button>
         <h2 class="admin-page-title">Inspelningar</h2>
+        <!-- What the cameras recorded themselves, on its way up (#295) -->
+        <section class="upload-section hidden" id="adminUploads" aria-labelledby="adminUploadsTitle">
+          <h3 class="admin-section-title" id="adminUploadsTitle">Uppladdning från kamerorna</h3>
+          <p class="privacy-admin-intro">Kameran spelar in matchen även på telefonen och laddar upp den efteråt, om den blir bättre än sändningen. Det sköter sig självt.</p>
+          <ul class="upload-list" id="adminUploadList"></ul>
+        </section>
         <label class="admin-on-request">
           <input type="checkbox" id="adminOnRequest">
           <span>Det jag tar bort nu görs på begäran av någon som syns i inspelningen. Noteras i raderingsloggen.</span>
