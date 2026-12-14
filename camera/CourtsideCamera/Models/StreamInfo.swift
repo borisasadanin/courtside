@@ -1,6 +1,6 @@
 import Foundation
 
-struct StreamInfo: Decodable {
+struct StreamInfo: Decodable, Equatable {
     let id: String
     let name: String
     let rtmpUrl: String

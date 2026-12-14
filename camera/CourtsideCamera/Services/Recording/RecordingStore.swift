@@ -96,5 +96,6 @@ final class RecordingStore: ObservableObject {
             guard let data = try? Data(contentsOf: folder.appendingPathComponent("recording.json")) else { return nil }
             return try? RecordingManifest.decoder.decode(StoredRecording.self, from: data)
         }.sorted { $0.manifest.startedAt > $1.manifest.startedAt }
+        recoverAfterCrash()
     }
 }
