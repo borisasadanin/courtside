@@ -19,6 +19,8 @@ struct StartView: View {
     @State private var isStabilizationOn = StabilizationSetting.isOn
     @State private var supports1080p = StreamQuality.deviceSupports1080p
     @State private var isLoading = false
+    /// The broadcast being started.
+    @State private var startTask: Task<Void, Never>?
     @State private var errorMessage: String?
 
     @State private var backendStatus: ComponentStatus = .checking
@@ -63,7 +65,6 @@ struct StartView: View {
     /// Going back to a match after a crash.
     @State private var resumeTask: Task<Void, Never>?
     @State private var resumeNote: String?
-    @State private var offersRecordOnly = false
 
     /// What to start once the one-time sheet about notifications is done with.
     @State private var beforeFilming: StartKind?
@@ -128,7 +129,7 @@ struct StartView: View {
 
     /// Needs nothing but the phone: the club is reached afterwards.
     private var canRecordOnly: Bool {
-        !name.trimmingCharacters(in: .whitespaces).isEmpty && !isLoading && resumeTask == nil
+        !name.trimmingCharacters(in: .whitespaces).isEmpty && resumeTask == nil
     }
 
     private var unfinishedMatch: MatchInProgress.Match? {
@@ -173,7 +174,7 @@ struct StartView: View {
                         match: match,
                         note: resumeNote,
                         isWorking: resumeTask != nil,
-                        recordOnly: offersRecordOnly && club.supportsRecordings ? { goOnRecordingOnly(match) } : nil,
+                        recordOnly: match.streamId != nil && club.supportsRecordings ? { goOnRecordingOnly(match) } : nil,
                         goOn: { goOn(with: match) },
                         end: { endUnfinished(match) }
                     )
@@ -440,7 +441,8 @@ struct StartView: View {
 
                 if club.supportsRecordings {
                     Button { start(.recordOnly) } label: {
-                        Text("Spela bara in")
+                        // While a broadcast is being started: do not wait for it.
+                        Text(isLoading ? "Spela in utan att sända" : "Spela bara in")
                             .fontWeight(.semibold)
                             .frame(maxWidth: .infinity)
                             .padding(14)
@@ -543,6 +545,8 @@ struct StartView: View {
             matchesTask?.cancel()
             resumeTask?.cancel()
             resumeTask = nil
+            startTask?.cancel()
+            startTask = nil
         }
     }
 
@@ -612,16 +616,9 @@ struct StartView: View {
     private func settleLeftOver() {
         let apiUrl = Pairing.shared.credentials?.apiUrl
         let match = inProgress.unfinished(apiUrl: apiUrl)
-        if match == nil { inProgress.clear() }
-        uploader.finishLeftOver(except: match.flatMap(recordingId))
-    }
-
-    /// The recording of the match, also when the app stopped before it was noted.
-    private func recordingId(_ match: MatchInProgress.Match) -> String? {
-        match.recordingId ?? recordings.recordings.first {
-            !$0.isFinished && $0.apiUrl == match.apiUrl
-                && (match.streamId.map($0.manifest.streamIds.contains) ?? ($0.manifest.mode == .local))
-        }?.id
+        // Not while it is unknown which club the phone belongs to.
+        if match == nil, apiUrl != nil { inProgress.clear() }
+        uploader.finishLeftOver(except: match.flatMap(recordings.recordingId(of:)))
     }
 
     /// Back into the same match with one tap. Waits for the sändningsmotor by
@@ -629,13 +626,10 @@ struct StartView: View {
     private func goOn(with match: MatchInProgress.Match) {
         guard let streamId = match.streamId else { return goOnRecordingOnly(match) }
         resumeNote = nil
-        offersRecordOnly = false
         resumeTask = Task {
-            // What was pressed before the crash comes first.
-            await EventOutbox.shared.flush()
             while !Task.isCancelled {
                 do {
-                    let info = try await APIService.shared.createStream(
+                    let info = try await LiveStart.shared.start(
                         name: match.cameraName, opponent: match.opponent, team: match.team,
                         matchId: match.matchId, resumeStreamId: streamId
                     )
@@ -645,14 +639,10 @@ struct StartView: View {
                     return
                 } catch APIError.restreamerNotReady {
                     resumeNote = "Sändningsmotorn startar. Matchen fortsätter så fort den är igång, inom 1–3 minuter."
-                    offersRecordOnly = true
                     try? await Task.sleep(for: Self.pollInterval)
                 } catch {
                     guard !Task.isCancelled else { return }
-                    resumeNote = error is URLError
-                        ? "Når inte \(club.name). Kontrollera nätet och försök igen."
-                        : error.localizedDescription
-                    offersRecordOnly = true
+                    resumeNote = startFailure(error)
                     resumeTask = nil
                     return
                 }
@@ -660,9 +650,17 @@ struct StartView: View {
         }
     }
 
+    /// Why a broadcast could not be started, and what to do instead.
+    private func startFailure(_ error: Error) -> String {
+        guard error is URLError || error is LiveStart.Failure else { return error.localizedDescription }
+        let instead = club.supportsRecordings ? ", eller spela in utan att sända" : ""
+        return "Når inte \(club.name). Kontrollera nätet och försök igen\(instead)."
+    }
+
     private func goOnRecordingOnly(_ match: MatchInProgress.Match) {
         resumeTask?.cancel()
         resumeTask = nil
+        LiveStart.shared.giveUp()
         let next = matchSession(match, stream: nil)
         if let streamId = match.streamId {
             // As "Sluta sända, fortsätt spela in": the broadcast is over, the match is not.
@@ -676,7 +674,7 @@ struct StartView: View {
         MatchSession(
             stream: stream, matchId: match.matchId, cameraName: match.cameraName,
             team: match.team, opponent: match.opponent, matchDate: match.matchDate,
-            continuesRecordingId: recordingId(match), isContinuation: true
+            continuesRecordingId: recordings.recordingId(of: match), isContinuation: true
         )
     }
 
@@ -1044,7 +1042,9 @@ struct StartView: View {
             try? await Task.sleep(nanoseconds: 2_000_000_000)
             showNotifyConfirmation = false
         } catch {
-            errorMessage = "Kunde inte meddela tittare: \(error.localizedDescription)"
+            errorMessage = error is URLError
+                ? "Kunde inte meddela tittarna. Kontrollera nätet och försök igen."
+                : "Kunde inte meddela tittarna: \(error.localizedDescription)"
             isNotifying = false
         }
     }
@@ -1067,6 +1067,11 @@ struct StartView: View {
 
     /// Nothing is asked of the club: it may be out of reach for the whole match.
     private func startRecordingOnly() {
+        // A broadcast on its way is not wanted any more.
+        startTask?.cancel()
+        startTask = nil
+        isLoading = false
+        LiveStart.shared.giveUp()
         remember()
         session = MatchSession(
             stream: nil,
@@ -1097,17 +1102,15 @@ struct StartView: View {
         errorMessage = nil
         let matchId = selectedMatchId
 
-        Task {
+        startTask = Task {
             do {
-                // A match that was stopped without a network must be ended
-                // before the same camera starts the next.
-                await EventOutbox.shared.flush()
-                let info = try await APIService.shared.createStream(
+                let info = try await LiveStart.shared.start(
                     name: trimmed,
                     opponent: opponent.trimmingCharacters(in: .whitespaces),
                     team: team.trimmingCharacters(in: .whitespaces),
                     matchId: matchId
                 )
+                guard !Task.isCancelled else { return }
                 remember()
                 session = MatchSession(
                     stream: info,
@@ -1119,6 +1122,7 @@ struct StartView: View {
                     matchDate: selectedMatch?.date ?? ScheduledMatch.day()
                 )
             } catch let apiError as APIError {
+                guard !Task.isCancelled else { return }
                 switch apiError {
                 case .matchNotFound(let message):
                     // Removed from the schedule since the list was fetched.
@@ -1137,7 +1141,8 @@ struct StartView: View {
                     errorMessage = apiError.localizedDescription
                 }
             } catch {
-                errorMessage = error.localizedDescription
+                guard !Task.isCancelled else { return }
+                errorMessage = startFailure(error)
             }
             isLoading = false
         }

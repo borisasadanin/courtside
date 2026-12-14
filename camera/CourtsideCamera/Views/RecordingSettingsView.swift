@@ -57,6 +57,11 @@ struct RecordingSettingsView: View {
                             : "Gäller när du väljer Spela bara in.")
                             .font(.caption)
                             .foregroundColor(.white.opacity(0.6))
+                        if isRaised {
+                            Text("Du sänder i \(liveQuality.label), så matcher som sänds spelas in i \(liveQuality.label). Inspelningen blir aldrig sämre än sändningen.")
+                                .font(.caption)
+                                .foregroundColor(.white.opacity(0.6))
+                        }
                         if !supports1080p {
                             Text("Medium och Hög går inte att filma med den här telefonen.")
                                 .font(.caption)
@@ -73,7 +78,7 @@ struct RecordingSettingsView: View {
                         }
                         .pickerStyle(.segmented)
                         if allowsCellular {
-                            Text("En match i \(quality.label) är cirka \(RecordingSpace.size(RecordingSpace.bytes(quality))).")
+                            Text("En match i \(recorded.label) är cirka \(RecordingSpace.size(RecordingSpace.bytes(recorded))).")
                                 .font(.caption)
                                 .foregroundColor(.white.opacity(0.6))
                         }
@@ -128,17 +133,25 @@ struct RecordingSettingsView: View {
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
+    /// What a match that is broadcast is recorded in with these choices.
+    private var recorded: StreamQuality {
+        choice == .off ? quality : RecordingSettings.recordedQuality(choice: choice, live: liveQuality, own: quality) ?? quality
+    }
+
+    /// The broadcast is better than what is chosen here, and decides.
+    private var isRaised: Bool { choice == .better && recorded != quality }
+
     @ViewBuilder
     private var space: some View {
         if let free {
-            let fits = RecordingSpace.matches(in: free, quality) > 0
-            Text(RecordingSpace.describe(free: free, quality))
+            let fits = RecordingSpace.matches(in: free, recorded) > 0
+            Text(RecordingSpace.describe(free: free, recorded))
                 .font(.subheadline)
                 .foregroundColor(fits ? .white : .orange)
                 .padding(.top, 4)
             if !fits {
                 HStack(spacing: 10) {
-                    if let lower = RecordingSpace.lowerThatFits(quality, free: free) {
+                    if !isRaised, let lower = RecordingSpace.lowerThatFits(quality, free: free) {
                         Button("Byt till \(lower.label)") { quality = lower }
                     }
                     if store.recordings.contains(where: \.hasFiles) {

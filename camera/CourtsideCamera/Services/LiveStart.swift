@@ -1,0 +1,94 @@
+import Foundation
+
+/// Starts a broadcast, or goes back to one, without keeping the photographer
+/// waiting on a bad network.
+///
+/// The screen gets its answer within `patience`. The request itself goes on: the
+/// platform may have started the broadcast although its answer has not come back.
+/// Asking again gives the same broadcast, so that does no harm. But when the
+/// photographer films without broadcasting instead (`giveUp`), one that turns out
+/// to have started is stopped, or the viewers would wait for a picture. If no
+/// answer ever comes, the platform ends it itself after 15 minutes.
+@MainActor
+final class LiveStart {
+    static let shared = LiveStart()
+
+    /// How long the photographer waits.
+    nonisolated static let patience: Double = 10
+
+    enum Failure: LocalizedError {
+        case tooSlow
+        var errorDescription: String? { "Nätet är för långsamt, eller så svarar inte klubben." }
+    }
+
+    private let api: APIService
+    private let outbox: EventOutbox
+    private let patience: Double
+    /// Requests without an answer yet, and those of them nobody waits for or wants.
+    private var open: Set<UUID> = []
+    private var late: Set<UUID> = []
+    private var givenUp: Set<UUID> = []
+    /// Broadcasts the screen has been given, and those that started after it had
+    /// stopped waiting.
+    private var claimed: Set<String> = []
+    private var unclaimed: Set<String> = []
+
+    init(api: APIService = .shared, outbox: EventOutbox? = nil, patience: Double = LiveStart.patience) {
+        self.api = api
+        self.outbox = outbox ?? .shared
+        self.patience = patience
+    }
+
+    func start(
+        name: String, opponent: String, team: String, matchId: String?, resumeStreamId: String? = nil
+    ) async throws -> StreamInfo {
+        let request = UUID()
+        open.insert(request)
+        let answer = await firstResult(within: patience) { [self] () -> Result<StreamInfo, Error> in
+            // What was pressed before comes first: a match that was stopped without
+            // a network must be ended before the same camera starts the next.
+            if !outbox.items.isEmpty { _ = await firstResult(within: 5) { await self.outbox.flush() } }
+            let result: Result<StreamInfo, Error>
+            do {
+                result = .success(try await api.createStream(
+                    name: name, opponent: opponent, team: team, matchId: matchId, resumeStreamId: resumeStreamId
+                ))
+            } catch {
+                result = .failure(error)
+            }
+            return settle(request, result)
+        }
+        guard let answer else {
+            if open.contains(request) { late.insert(request) }
+            throw Failure.tooSlow
+        }
+        return try answer.get()
+    }
+
+    /// The match is filmed without being broadcast after all.
+    func giveUp() {
+        givenUp.formUnion(open)
+        unclaimed.forEach(stop)
+        unclaimed = []
+    }
+
+    private func settle(_ request: UUID, _ result: Result<StreamInfo, Error>) -> Result<StreamInfo, Error> {
+        open.remove(request)
+        let isLate = late.remove(request) != nil
+        let isGivenUp = givenUp.remove(request) != nil
+        guard case .success(let info) = result else { return result }
+        if isGivenUp {
+            stop(info.id)
+            return .failure(CancellationError())
+        }
+        if !isLate {
+            claimed.insert(info.id)
+            unclaimed.remove(info.id)
+        } else if !claimed.contains(info.id) {
+            unclaimed.insert(info.id)
+        }
+        return result
+    }
+
+    private func stop(_ streamId: String) { Task { _ = await outbox.send(.stop, streamId: streamId) } }
+}

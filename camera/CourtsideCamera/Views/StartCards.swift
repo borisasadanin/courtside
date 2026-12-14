@@ -7,7 +7,8 @@ struct ResumeMatchCard: View {
     /// What is going on, or what went wrong, after "Fortsätt".
     let note: String?
     let isWorking: Bool
-    /// Offered when the club cannot be reached.
+    /// Offered from the start and while it connects: on a bad network every
+    /// minute of waiting is a minute of the match.
     let recordOnly: (() -> Void)?
     let goOn: () -> Void
     let end: () -> Void
