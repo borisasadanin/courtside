@@ -1,0 +1,83 @@
+import Foundation
+
+/// Tells the viewers "Matchen läggs upp efteråt" while a match is filmed without
+/// being broadcast, as soon as the phone has a network (#297, #300).
+@MainActor
+final class RecordingOnlyNotice {
+    static let shared = RecordingOnlyNotice()
+
+    private let api: APIService
+    private let pause: Duration
+    private var work: Task<Void, Never>?
+
+    init(api: APIService = .shared, pause: Duration = .seconds(30)) {
+        self.api = api
+        self.pause = pause
+    }
+
+    func begin(_ session: MatchSession) {
+        end()
+        guard session.isRecordingOnly, let apiUrl = api.apiUrl else { return }
+        work = Task { [api, pause] in
+            while !Task.isCancelled {
+                if await Self.tell(session, api: api, apiUrl: apiUrl) { return }
+                try? await Task.sleep(for: pause)
+            }
+        }
+    }
+
+    /// The match is over. What has been told stays until the replay is there.
+    func end() {
+        work?.cancel()
+        work = nil
+    }
+
+    /// Returns whether there is nothing more to try.
+    static func tell(_ session: MatchSession, api: APIService, apiUrl: String) async -> Bool {
+        if session.matchId == nil {
+            // Typed without a schedule at hand. If the day has other matches, the
+            // photographer is asked afterwards which one it was (#299). Telling
+            // now would make a match of a name that may be misspelled.
+            guard let matches = await api.fetchMatches(on: session.matchDate) else { return false }
+            if MatchQuestion.isOpen(team: session.team, opponent: session.opponent, matches: matches) { return true }
+        }
+        do {
+            try await api.setRecordingOnly(
+                true, matchId: session.matchId, team: session.team, opponent: session.opponent, to: apiUrl
+            )
+            return true
+        } catch APIError.serverError(let status, _) {
+            // A refusal is the same next time.
+            return (400...499).contains(status) && status != 408 && status != 429
+        } catch {
+            return false
+        }
+    }
+}
+
+/// "Vilken match är det här?", asked once about a recording whose match is not
+/// in the schedule (#299). The upload never waits for the answer.
+enum MatchQuestion {
+    /// Whether there is something to ask: matches that day, none with these teams.
+    static func isOpen(team: String, opponent: String, matches: [ScheduledMatch]) -> Bool {
+        !matches.isEmpty && !matches.contains {
+            same($0.ownTeam.name, team) && same($0.opponent.name, opponent)
+        }
+    }
+
+    private static func same(_ a: String, _ b: String) -> Bool {
+        a.trimmingCharacters(in: .whitespaces).compare(
+            b.trimmingCharacters(in: .whitespaces), options: .caseInsensitive
+        ) == .orderedSame
+    }
+
+    /// The newest recording to ask about.
+    @MainActor
+    static func candidate(_ recordings: [StoredRecording], apiUrl: String?) -> StoredRecording? {
+        recordings.first {
+            $0.apiUrl == apiUrl && $0.isFinished && $0.hasFiles && $0.manifest.mode == .local
+                && $0.manifest.matchId == nil && $0.upload?.askedForMatch != true
+                && $0.status?.state != .deleted
+        }
+    }
+}
