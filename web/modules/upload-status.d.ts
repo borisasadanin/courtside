@@ -9,6 +9,8 @@ export interface UploadInfo {
   totalBytes?: number;
   updatedAt?: string;
   error?: string | null;
+  /** The replay is the camera's, also when the upload failed in part. */
+  swapped?: boolean;
 }
 export interface UploadStatus {
   tone: "wait" | "work" | "done" | "error";

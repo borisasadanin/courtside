@@ -47,13 +47,14 @@ export function uploadStatus(rec, now = Date.now()) {
       return line("done", "Klar", local ? "Reprisen är upplagd." : "Reprisen är bytt mot kamerans inspelning.");
     case "not_needed":
       return line("done", "Behövs inte", "Sändningen var hel, så inget behövde laddas upp.");
-    case "failed":
-      return line(
-        "error",
-        "Något gick fel",
-        [rec.error && String(rec.error).replace(/([^.!?])$/, "$1."), local ? "Inspelningen finns kvar på telefonen." : "Den tidigare reprisen ligger kvar, och inspelningen finns kvar på telefonen."]
-          .filter(Boolean).join(" "),
-      );
+    case "failed": {
+      // swapped: the replay is the camera's all the same, but a piece of the match is missing in it
+      const kept = local || rec.swapped
+        ? "Inspelningen finns kvar på telefonen."
+        : "Den tidigare reprisen ligger kvar, och inspelningen finns kvar på telefonen.";
+      const error = rec.error ? String(rec.error).replace(/([^.!?])$/, "$1.") : "";
+      return line("error", "Något gick fel", [error, kept].filter(Boolean).join(" "));
+    }
     case "deleted":
       return line("done", "Matchen är borttagen", "Inget mer laddas upp. Inspelningen kan finnas kvar på telefonen.");
     default:

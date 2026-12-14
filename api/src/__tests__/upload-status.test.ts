@@ -38,6 +38,9 @@ describe("an upload's status", () => {
     expect(s.detail).toBe("Ljudet saknas i två delar. Den tidigare reprisen ligger kvar, och inspelningen finns kvar på telefonen.");
     // Nothing was sent live: there is no earlier replay
     expect(uploadStatus({ ...rec, state: "failed", mode: "local" }, NOW).detail).toBe("Inspelningen finns kvar på telefonen.");
+    // The replay was swapped although a piece is missing: the earlier one is not what plays
+    expect(uploadStatus({ ...rec, state: "failed", swapped: true, error: "Reprisen är bytt, men 0:50 av matchen saknas i den" }, NOW).detail)
+      .toBe("Reprisen är bytt, men 0:50 av matchen saknas i den. Inspelningen finns kvar på telefonen.");
   });
 
   it("has words for every state in the contract, and gets by with one it does not know", () => {
