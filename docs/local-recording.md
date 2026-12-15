@@ -64,6 +64,12 @@ name of the first segment after the gap, `seconds` how long is missing, rounded.
 The player shows the gap on the time line and "Avbrott, cirka 3 minuter saknas"
 for a few seconds when playback passes it. Nothing is burnt into the video.
 
+A stop (`DELETE /api/streams/:id`) or pause (`PATCH …/pause`) from the camera's queue
+carries `{ "at": "…" }`, when it was pressed. One pressed before the camera last started or
+came back to the stream is answered `204` and not used, so a queued stop from before an app
+restart never ends the broadcast that has just resumed. Without `at`, or one that cannot be
+read, it is used as before.
+
 ## 2. Highlights, pauses and results that arrive late (#267, #268)
 
 `POST /api/streams/:id/clip` takes `clientId` (the press's own UUID) with

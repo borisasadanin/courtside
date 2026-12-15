@@ -82,6 +82,15 @@ function eventTime(at: unknown, notBefore: string | undefined): string {
   return new Date(Math.min(time, now)).toISOString();
 }
 
+/**
+ * Whether a queued stop or pause was pressed before the camera last started or
+ * came back to the stream. Without a readable `at` it is not: as before.
+ */
+function fromBeforeRejoin(meta: StreamMeta, at: unknown): boolean {
+  const pressed = typeof at === "string" ? Date.parse(at) : NaN;
+  return !Number.isNaN(pressed) && pressed < Date.parse(meta.joinedAt ?? "");
+}
+
 /** What a request says about its match, and what is known of an earlier stream's. */
 type Named = { matchId?: string; team: string; opponent: string };
 type Recorded = { matchId?: string; homeTeam?: string; awayTeam?: string; createdAt: string };
@@ -387,6 +396,8 @@ export default async function streamRoutes(app: FastifyInstance): Promise<void> 
       }
 
       noteCamera(meta);
+      meta.joinedAt = new Date().toISOString();
+      saveStreamMetaSoon(minio, request.log);
       if (meta.pausedAt) {
         // The app was restarted during a pause and no longer knows it. It
         // will start sending as soon as it gets this answer, so resume here:
@@ -505,6 +516,7 @@ export default async function streamRoutes(app: FastifyInstance): Promise<void> 
         homeTeam,
         awayTeam,
         cameraSeenAt: Date.now(),
+        joinedAt: info.createdAt,
       });
       saveStreamMetaSoon(minio, request.log);
 
@@ -559,6 +571,10 @@ export default async function streamRoutes(app: FastifyInstance): Promise<void> 
 
     if (!meta) {
       return reply.code(404).send({ error: "not_found", message: "Strömmen hittades inte" });
+    }
+    if (fromBeforeRejoin(meta, request.body?.at)) {
+      request.log.info(`A pause of ${id} pressed before the camera came back is not used`);
+      return reply.code(204).send();
     }
     if (meta.stoppedAt) {
       return reply.code(409).send({ error: "already_stopped", message: "Strömmen är redan stoppad" });
@@ -946,8 +962,9 @@ export default async function streamRoutes(app: FastifyInstance): Promise<void> 
     }
   );
 
-  // DELETE /api/streams/:id — Stop stream (keep metadata for TTL)
-  app.delete<{ Params: { id: string } }>(
+  // DELETE /api/streams/:id — Stop stream (keep metadata for TTL). `at`: when
+  // it was pressed, from the camera's queue.
+  app.delete<{ Params: { id: string }; Body: { at?: unknown } | undefined }>(
     "/api/streams/:id",
     async (request, reply) => {
       if (!(await requireBroadcasterAuth(request, reply))) return;
@@ -958,6 +975,10 @@ export default async function streamRoutes(app: FastifyInstance): Promise<void> 
       // A stop that arrives again (the app retrying after a timeout) must not
       // count the stream out twice or stitch it again.
       if (meta?.stoppedAt) return reply.code(204).send();
+      if (meta && fromBeforeRejoin(meta, request.body?.at)) {
+        request.log.info(`A stop of ${id} pressed before the camera came back is not used`);
+        return reply.code(204).send();
+      }
 
       if (meta) {
         await stopStream(id, meta, request.log, "camera");

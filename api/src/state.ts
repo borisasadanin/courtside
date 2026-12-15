@@ -65,6 +65,12 @@ export interface StreamMeta {
    * still trying to reconnect keeps its stream from being cleaned up.
    */
   cameraSeenAt?: number;
+  /**
+   * When the camera last started or came back to this stream (ISO). A stop or
+   * pause it queued before that, and sends with its `at`, is from before an app
+   * restart and must not end what it has just resumed.
+   */
+  joinedAt?: string;
   /** When the Restreamer process was last seen running (ms since epoch). */
   lastRunningAt?: number;
 }

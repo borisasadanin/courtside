@@ -68,6 +68,45 @@ describe("coming back", () => {
     expect(p.count).toEqual({ active: 1, paused: 0 });
   });
 
+  describe("a stop or pause queued before the app restarted", () => {
+    const open = async () => {
+      const { body } = await p.open(CAMERA);
+      await p.film(body.id, 20);
+      return body.id as string;
+    };
+
+    it("does not end or pause the broadcast the camera has just come back to", async () => {
+      const id = await open();
+      const pressed = p.iso();
+      p.wait(30);
+      expect((await p.open({ ...CAMERA, resumeStreamId: id })).body).toMatchObject({ id, resumed: true });
+      expect(await p.call("PATCH", `/api/streams/${id}/pause`, { type: "period", at: pressed })).toMatchObject({ status: 204 });
+      expect(await p.call("DELETE", `/api/streams/${id}`, { at: pressed })).toMatchObject({ status: 204 });
+      expect(streamMeta.get(id)).toMatchObject({ partNumber: 1 });
+      expect(streamMeta.get(id)!.pausedAt).toBeUndefined();
+      expect(streamMeta.get(id)!.stoppedAt).toBeUndefined();
+    });
+
+    it("is used when pressed after the camera came back, or without a readable time", async () => {
+      const id = await open();
+      expect((await p.call("PATCH", `/api/streams/${id}/pause`, { type: "period", at: "igår" })).status).toBe(200);
+      expect((await p.call("PATCH", `/api/streams/${id}/resume`, {})).status).toBe(200);
+      p.wait(5);
+      expect((await p.pause(id, { type: "timeout", at: p.iso(-1000) })).status).toBe(200);
+      p.wait(5);
+      expect((await p.call("DELETE", `/api/streams/${id}`, { at: p.iso(-1000) })).status).toBe(204);
+      expect(streamMeta.get(id)!.stoppedAt).toBeDefined();
+    });
+
+    it("ends it as today when no time comes with it", async () => {
+      const id = await open();
+      p.wait(30);
+      await p.open({ ...CAMERA, resumeStreamId: id });
+      await p.end(id);
+      expect(streamMeta.get(id)!.stoppedAt).toBeDefined();
+    });
+  });
+
   it("never joins another camera's stream by its id", async () => {
     const { body } = await p.open(CAMERA);
     const other = await p.open({ name: "Läktaren", deviceId: "phone-2", resumeStreamId: body.id });
