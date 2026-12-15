@@ -682,6 +682,8 @@ struct StartView: View {
     private func endUnfinished(_ match: MatchInProgress.Match) {
         resumeTask?.cancel()
         resumeTask = nil
+        // "Fortsätt" may be on its way: what it starts is not wanted.
+        LiveStart.shared.giveUp()
         resumeNote = nil
         inProgress.clear()
         uploader.finishLeftOver(except: nil)

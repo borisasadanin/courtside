@@ -131,7 +131,8 @@ final class FakePlatform: @unchecked Sendable {
     func expireAddresses() { locked { _validFrom = _addressSeries + 1 } }
     func lose(_ file: String) { locked { _stored[file] = nil } }
 
-    /// The next request whose line contains `match` gets this answer.
+    /// The next request whose line contains `match`, or is `match` without its
+    /// last character when that is `$`, gets this answer.
     func next(_ match: String, _ answer: Answer) { locked { _script.append((match, answer)) } }
 
     // MARK: - HTTP
@@ -196,7 +197,10 @@ final class FakePlatform: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         _requests.append(request)
-        if let i = _script.firstIndex(where: { request.line.contains($0.match) }) {
+        // "…$": that line exactly.
+        if let i = _script.firstIndex(where: {
+            $0.match.hasSuffix("$") ? request.line == String($0.match.dropLast()) : request.line.contains($0.match)
+        }) {
             return _script.remove(at: i).answer
         }
         let path = request.path.split(separator: "?")[0].split(separator: "/").map(String.init)

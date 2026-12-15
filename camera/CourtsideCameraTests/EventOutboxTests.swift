@@ -255,4 +255,21 @@ final class EventOutboxTests: XCTestCase {
         XCTAssertEqual(store[live]?.manifest.events.last?.home, 3)
         XCTAssertEqual(store[local]?.manifest.events.last?.away, 4)
     }
+
+    /// One item that cannot be read: the others are written down again at once.
+    func testTheItemsThatCouldBeReadSurviveTheNextStart() async throws {
+        let file = temporaryFolder().appendingPathComponent("outbox.json")
+        let down = APIService(credentials: { PairingCredentials(apiUrl: "http://127.0.0.1:1", token: "t", clubName: "K") })
+        func box() -> EventOutbox {
+            EventOutbox(file: file, api: down, match: MatchInProgress(defaults: temporaryDefaults()), keepsItems: { true })
+        }
+        _ = await box().send(.clip(team: nil, label: nil), streamId: "s1", id: "good")
+        var saved = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [Any])
+        saved.append(["id": "bad"])
+        try JSONSerialization.data(withJSONObject: saved).write(to: file)
+        XCTAssertEqual(box().items.map(\.id), ["good"])
+        // Stopped before anything else changed.
+        XCTAssertEqual(box().items.map(\.id), ["good"])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.appendingPathExtension("damaged").path))
+    }
 }

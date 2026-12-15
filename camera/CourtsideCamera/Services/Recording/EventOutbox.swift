@@ -62,6 +62,8 @@ final class EventOutbox: ObservableObject {
     private var awaited: Set<String> = []
     private var outcomes: [String: Outcome] = [:]
     private var failures: [String: Int] = [:]
+    /// Items whose request is on its way.
+    private var sending: Set<String> = []
     private var rtmpUrls: [String: String] = [:]
     private var retry: Task<Void, Never>?
     private var retryDelay: TimeInterval = 5
@@ -116,6 +118,39 @@ final class EventOutbox: ObservableObject {
         return all
     }
 
+    /// Takes out the stops that wait, except one on its way. A broadcast that is
+    /// started now may be the very one a stop is for: the platform goes back to a
+    /// broadcast of the same camera and match. Sent after the start, the stop
+    /// would end it. They are given back with `putBack` if they are still wanted.
+    func takeStops() -> [Item] {
+        load()
+        let stops = items.filter { $0.action == .stop && !sending.contains($0.id) }
+        guard !stops.isEmpty else { return [] }
+        let ids = Set(stops.map(\.id))
+        items.removeAll { ids.contains($0.id) }
+        save()
+        return stops
+    }
+
+    /// Stops taken out by `takeStops` that may still be sent, with their own times.
+    func putBack(_ stops: [Item]) {
+        guard !stops.isEmpty else { return }
+        load()
+        items.append(contentsOf: stops.filter { stop in !items.contains { $0.id == stop.id } })
+        items.sort { $0.at < $1.at }
+        save()
+        Task { await flush() }
+    }
+
+    /// A broadcast the platform has just given back is not to be stopped by an
+    /// earlier press.
+    func dropStops(of streamId: String) {
+        load()
+        let before = items.count
+        items.removeAll { $0.streamId == streamId && $0.action == .stop && !sending.contains($0.id) }
+        if items.count != before { save() }
+    }
+
     /// Where to send the picture after a `resume` the platform has answered. Nil
     /// when it has not: the address the broadcast started with is then still right.
     func rtmpUrl(for streamId: String) -> String? { rtmpUrls[streamId] }
@@ -142,7 +177,10 @@ final class EventOutbox: ObservableObject {
         while let item = items.first(where: {
             $0.apiUrl == lane.apiUrl && $0.streamId == lane.streamId && !passed.contains($0.id)
         }) {
-            switch await attempt(item) {
+            sending.insert(item.id)
+            let outcome = await attempt(item)
+            sending.remove(item.id)
+            switch outcome {
             case .done(let outcome):
                 if awaited.contains(item.id) { outcomes[item.id] = outcome }
                 failures[item.id] = nil
@@ -236,7 +274,10 @@ final class EventOutbox: ObservableObject {
             (method, path) = ("PUT", "/api/vod/\(item.streamId)/result")
             body = Body(at: at, home: home, away: away)
         case .stop:
+            // The platform leaves a broadcast that has been started or gone back to
+            // since this was pressed. One from before this ignores `at`.
             (method, path) = ("DELETE", "/api/streams/\(item.streamId)")
+            body = Body(at: at)
         }
         return try await api.call(
             method, path, body: body.map { try JSONEncoder().encode($0) }, to: item.apiUrl, timeout: timeout
@@ -321,6 +362,9 @@ final class EventOutbox: ObservableObject {
             try? FileManager.default.moveItem(at: file, to: aside)
         }
         items = (saved ?? []).compactMap { $0 } + items
+        // What could be read is written down again at once, or it is gone if the
+        // app is stopped before anything else changes.
+        if !FileManager.default.fileExists(atPath: file.path) { save() }
     }
 
     private func save() {
