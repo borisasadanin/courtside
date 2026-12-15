@@ -81,6 +81,9 @@ struct RecordingManifest: Codable, Equatable {
     /// a time read back from disk would lose a millisecond every time it is saved.
     static func timestamp(_ date: Date) -> String { date.addingTimeInterval(0.0005).formatted(iso) }
 
+    /// The most parts the platform takes, and the highest number one may have.
+    static let maxParts = 500
+
     static let encoder: JSONEncoder = {
         let e = JSONEncoder()
         e.dateEncodingStrategy = .custom { date, encoder in

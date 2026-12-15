@@ -342,11 +342,9 @@ final class RecordingUploader: NSObject, ObservableObject {
             switch status.state {
             case .done, .notNeeded:
                 await cancelUploads(of: id)
-                // Said about the files the platform knows of. Are there others
-                // here, it has to hear of them first.
-                if let now = store[id], now.hasFiles {
-                    if now.isKnownToPlatform { store.deleteFiles(id) } else if now.upload?.announceAgainAt == nil { store.leaveFiles(id) }
-                }
+                // The platform is done with this recording: nothing of it here is
+                // needed, whatever the manifest it has says.
+                store.deleteFiles(id, everything: true)
                 reminders.sync(store.recordings)
                 return .nothing
             case .deleted:
@@ -452,7 +450,10 @@ final class RecordingUploader: NSObject, ObservableObject {
     private func ask(about recording: StoredRecording) async throws -> RecordingStatus {
         let id = recording.id
         // With the files gone there is nothing to fit it to: it is as it was sent.
-        let manifest = recording.hasFiles
+        // Fitted to the files only until the platform has begun on them. After that
+        // a file that has gone would make it another recording, which is refused.
+        let isFixed = recording.upload?.sentFiles != nil && [.processing, .done, .notNeeded].contains(recording.status?.state)
+        let manifest = recording.hasFiles && !isFixed
             ? UploadPlan.final(recording.manifest) { [store] in store.fileSize($0, of: id) } : recording.manifest
         let fingerprint = UploadPlan.fingerprint(manifest)
         let progress = recording.upload

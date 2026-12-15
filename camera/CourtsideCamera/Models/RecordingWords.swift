@@ -43,6 +43,13 @@ struct RecordingWords: Equatable {
     }
 
     static func of(_ recording: StoredRecording, _ around: Surroundings) -> RecordingWords {
+        // Put together from its pieces, with nothing to say whose it is.
+        if recording.apiUrl.isEmpty {
+            return .init(
+                text: "Inte uppladdad. Det går inte att se vilken klubb matchen filmades för, så den laddas inte upp.",
+                tone: .warning
+            )
+        }
         if let left = recording.upload?.leftBytes, left > 0 {
             return .init(
                 text: "\(RecordingSpace.size(Int64(left))) av inspelningen ligger kvar på telefonen. Klubben har inte fått de delarna, och de går inte att ladda upp.",

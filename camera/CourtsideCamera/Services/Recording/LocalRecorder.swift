@@ -77,6 +77,15 @@ final class LocalRecorder: MediaMixerOutput, @unchecked Sendable {
     private var lastFrame: Double = -.infinity
     private var waitingForSoundSince: Double?
     private var failedAt: Double?
+    /// Parts in a row that ended in an error. Each one waits longer before the
+    /// next, so a writer that fails after a piece or two does not use up the
+    /// numbers the platform allows.
+    private var failuresInARow = 0
+    private var failedParts: Set<Int> = []
+    private var wait: Double { Self.wait(after: failuresInARow) }
+
+    /// 5 s after the first failure, then twice as long each time, at most 5 minutes.
+    static func wait(after failures: Int) -> Double { min(retryAfter * pow(2, Double(max(failures - 1, 0))), 300) }
 
     /// - Parameter nextPart: the number of the first part, higher than any
     ///   already in the folder.
@@ -214,7 +223,13 @@ final class LocalRecorder: MediaMixerOutput, @unchecked Sendable {
 
     private func open(for pixels: CVPixelBuffer, at time: Double) {
         guard let wanted, time >= wantedFrom else { return }
-        if let failedAt, time - failedAt < Self.retryAfter { return }
+        if let failedAt, time - failedAt < wait { return }
+        guard nextPart <= RecordingManifest.maxParts else {
+            // A part more would make the platform refuse the whole recording.
+            failedAt = time
+            report(.failed(part: nextPart, CocoaError(.fileWriteUnknown)))
+            return
+        }
         // As in SyncedStart: begin with a frame that has sound from the same moment.
         let since = waitingForSoundSince ?? time
         waitingForSoundSince = since
@@ -236,6 +251,7 @@ final class LocalRecorder: MediaMixerOutput, @unchecked Sendable {
             }
         } catch {
             failedAt = time
+            failuresInARow += 1
             report(.failed(part: n, error))
             report(.closed(part: n, Self.end(for: error)))
             return
@@ -289,6 +305,7 @@ final class LocalRecorder: MediaMixerOutput, @unchecked Sendable {
                     // After the pieces, which were handed over before this.
                     finishing -= 1
                     if !partsWithPieces.contains(writer.n) { takeBack(writer.n) }
+                    if writer.error == nil, !failedParts.contains(writer.n) { failuresInARow = 0 }
                     report(.closed(part: writer.n, writer.error.map(Self.end) ?? reason))
                     resumeIfIdle()
                 }
@@ -328,6 +345,7 @@ final class LocalRecorder: MediaMixerOutput, @unchecked Sendable {
         let error = error ?? writer.error
         Self.log.error("Part \(writer.n) failed: \(error.map { "\($0)" } ?? "unknown", privacy: .public)")
         failedAt = lastFrame
+        if failedParts.insert(writer.n).inserted { failuresInARow += 1 }
         closing = nil
         closeCurrent(error.map(Self.end) ?? .crash, at: writer.lastFrame)
     }

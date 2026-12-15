@@ -189,8 +189,10 @@ final class KeepingTests: XCTestCase {
         XCTAssertEqual(store[id]?.manifest.parts[0].pieces.count, 6)
     }
 
-    /// The platform is done, but here is a piece it was never told about.
-    func testOnlyWhatThePlatformHasIsDeleted() async throws {
+    /// The platform is done, but here is a piece it was never told about. The
+    /// platform's word is for the whole recording, so that goes too. A piece the
+    /// platform has not said anything about stays (below).
+    func testWhatThePlatformIsDoneWithGoesAll() async throws {
         let id = try TestRecording.make(in: store, apiUrl: platform.url)
         let stray = store.url("p7/00001.m4s", of: id)
         try FileManager.default.createDirectory(at: stray.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -201,6 +203,18 @@ final class KeepingTests: XCTestCase {
         platform.setState("done", of: id)
         up.uploadNow()
         await up.settle()
+        XCTAssertEqual(media(id), [])
+        XCTAssertEqual(store[id]?.bytesOnPhone, 0)
+        XCTAssertEqual(RecordingWords.of(store[id]!, .init(apiUrl: platform.url)).tone, .good)
+    }
+
+    /// Deleted without the platform being done: only what the manifest names.
+    func testOnlyWhatIsKnownIsDeletedOtherwise() throws {
+        let id = try TestRecording.make(in: store, apiUrl: platform.url)
+        let stray = store.url("p7/00001.m4s", of: id)
+        try FileManager.default.createDirectory(at: stray.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(count: 5_000_000).write(to: stray)
+        store.deleteFiles(id)
         XCTAssertEqual(media(id), ["p7/00001.m4s"])
         let left = try XCTUnwrap(store[id])
         XCTAssertEqual(left.bytesOnPhone, 5_000_000)
@@ -213,6 +227,87 @@ final class KeepingTests: XCTestCase {
         restart()
         uploader().start()
         XCTAssertEqual(media(id), ["p7/00001.m4s"])
+    }
+
+    // MARK: - D. Deleting is cut off
+
+    /// The app was stopped in the middle of deleting: written down before it began.
+    func testADeletionCutOffIsFinishedAtTheNextStart() throws {
+        let id = try TestRecording.make(in: store, apiUrl: platform.url)
+        store.update(id) { $0.note { $0.deleting = "all" } }
+        try FileManager.default.removeItem(at: store.url(RecordingManifest.pieceFile(part: 1, piece: 1), of: id))
+        restart()
+        XCTAssertEqual(media(id), [])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.url("p1", of: id).path))
+        XCTAssertEqual(store[id]?.hasFiles, false)
+        XCTAssertNil(store[id]?.upload?.deleting)
+        XCTAssertNil(store[id]?.upload?.leftBytes)
+    }
+
+    /// Cut off before even that was written: the platform's word is enough.
+    func testWhatIsLeftOfARecordingThePlatformIsDoneWithGoes() async throws {
+        let id = try TestRecording.make(in: store, apiUrl: platform.url)
+        let up = uploader()
+        up.kick()
+        await eventually("uppe") { self.store[id]?.status?.state == .processing }
+        await up.settle()
+        platform.setState("done", of: id)
+        for n in 1...2 { try FileManager.default.removeItem(at: store.url(RecordingManifest.pieceFile(part: 1, piece: n), of: id)) }
+        restart()
+        platform.forget()
+        let again = uploader()
+        again.kick()
+        await again.settle()
+        XCTAssertEqual(media(id), [])
+        XCTAssertEqual(platform.lines("POST"), [], "the manifest is the one the platform has: \(platform.lines())")
+        let words = RecordingWords.of(store[id]!, .init(apiUrl: platform.url))
+        XCTAssertEqual(words.tone, .good, words.text)
+    }
+
+    // MARK: - E. Put together after it was uploaded
+
+    func testARecordingWithoutAMatchIsNotGivenTheClubOfTheMoment() async throws {
+        let id = try TestRecording.make(in: store, apiUrl: platform.url)
+        try damage(id, "recording.json", "recording.backup.json")
+        store = RecordingStore(root: root) { [url = platform.url] _ in (url, nil) }
+        let found = try XCTUnwrap(store[id])
+        XCTAssertEqual(found.apiUrl, "")
+        let up = uploader()
+        up.finishForgotten()
+        up.kick()
+        await up.settle()
+        XCTAssertEqual(platform.lines(), [])
+        XCTAssertEqual(media(id).count, 6, "kept")
+        let words = RecordingWords.of(store[id]!, .init(apiUrl: platform.url))
+        XCTAssertEqual(words.tone, .warning)
+        XCTAssertTrue(words.text.contains("vilken klubb"), words.text)
+    }
+
+    /// The match it was says which club, and the platform is done with it.
+    func testARecordingPutTogetherThatThePlatformIsDoneWithGoes() async throws {
+        let filmed = await film(.test(streamId: nil))
+        await wait(3)
+        await filmed.finish()
+        let id = filmed.id
+        let up = uploader()
+        up.kick()
+        await eventually("uppe") { self.store[id]?.status?.state == .processing }
+        await up.settle()
+        platform.setState("done", of: id)
+        // A match from yesterday, which nobody goes on with.
+        match.begin(.test(streamId: nil), apiUrl: platform.url, now: Date().addingTimeInterval(-13 * 3600))
+        match.setRecording(id)
+        try damage(id, "recording.json", "recording.backup.json")
+        restart()
+        XCTAssertEqual(store[id]?.apiUrl, platform.url)
+        let again = uploader()
+        again.finishForgotten()
+        again.kick()
+        await again.settle()
+        XCTAssertEqual(media(id), [])
+        let words = RecordingWords.of(store[id]!, .init(apiUrl: platform.url))
+        XCTAssertEqual(words.tone, .good, words.text)
+        XCTAssertNil(store[id]?.upload?.refusals)
     }
 
     // MARK: - 2. It cannot be written down
@@ -387,6 +482,29 @@ final class KeepingTests: XCTestCase {
         await wait(1)
         await recording.finish()
         XCTAssertEqual(store[recording.id]?.manifest.parts.map(\.n), [1])
+    }
+
+    /// A writer that fails again and again waits longer each time, and never
+    /// numbers a part higher than the platform takes.
+    func testPartsNeverGoAboveWhatThePlatformTakes() async throws {
+        XCTAssertEqual((1...8).map { LocalRecorder.wait(after: $0) }, [5, 10, 20, 40, 80, 160, 300, 300])
+        // A match gone on with, whose last part has the highest number there may be.
+        let id = try TestRecording.make(in: store, apiUrl: platform.url, isFinished: false)
+        let last = store.url(RecordingManifest.pieceFile(part: RecordingManifest.maxParts, piece: 1), of: id)
+        try FileManager.default.createDirectory(at: last.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(count: 10).write(to: last)
+        var session = MatchSession.test(streamId: nil)
+        session.continuesRecordingId = id
+        let recording = MatchRecording(session: session, choice: .better, quality: .high, store: store, apiUrl: platform.url)
+        XCTAssertEqual(recording.id, id)
+        _ = await film(.test(streamId: nil))
+        await mixer.addOutput(recording.recorder)
+        recording.start()
+        await eventually("misslyckas") { recording.trouble == .failed }
+        XCTAssertFalse(recording.isRecording)
+        await recording.finish()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.url("p\(RecordingManifest.maxParts + 1)", of: recording.id).path))
+        XCTAssertTrue((store[recording.id]?.manifest.parts.map(\.n) ?? []).allSatisfy { $0 <= RecordingManifest.maxParts })
     }
 
     // MARK: - 13. Quality

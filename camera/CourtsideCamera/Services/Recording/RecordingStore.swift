@@ -168,11 +168,19 @@ final class RecordingStore: ObservableObject {
     /// Delete the picture and sound that the platform has, or has said it does
     /// not need, but keep the entry (#293). It can only have said so about files
     /// it was told of. Any other piece stays, and the entry says that it does.
-    func deleteFiles(_ id: String) {
-        guard let recording = self[id], recording.hasFiles else { return }
-        // The beginning of a part goes last, and only when no piece needs it.
-        for (name, _) in recording.manifest.files where name.hasSuffix(".m4s") {
-            try? FileManager.default.removeItem(at: url(name, of: id))
+    /// `everything`: the platform has said that it is done with the recording, so
+    /// nothing here is needed, also what it was never told about. Otherwise only
+    /// the files in the manifest go, and the rest stays and is listed.
+    func deleteFiles(_ id: String, everything: Bool = false) {
+        guard let recording = self[id], recording.hasFiles || recording.upload?.deleting != nil else { return }
+        update(id, flushed: true) { $0.note { $0.deleting = everything ? "all" : "known" } }
+        if everything {
+            for n in partsOnDisk(id) { try? FileManager.default.removeItem(at: url("p\(n)", of: id)) }
+        } else {
+            // The beginning of a part goes last, and only when no piece needs it.
+            for (name, _) in recording.manifest.files where name.hasSuffix(".m4s") {
+                try? FileManager.default.removeItem(at: url(name, of: id))
+            }
         }
         var left = 0
         for n in partsOnDisk(id) {
@@ -184,20 +192,16 @@ final class RecordingStore: ObservableObject {
             }
         }
         if left > 0 { Self.log.error("\(left) bytes of a recording were never told to the platform, and stay") }
-        update(id, flushed: true) { $0.note { $0.filesDeletedAt = Date(); $0.leftBytes = left > 0 ? left : nil } }
-    }
-
-    /// The platform is done with a match it knows less of than there is here, and
-    /// will not be told. The files stay until the photographer deletes them.
-    func leaveFiles(_ id: String) {
-        update(id) { recording in
-            let bytes = recording.manifest.totalBytes
-            recording.note { $0.filesDeletedAt = Date(); $0.leftBytes = bytes }
+        update(id, flushed: true) { recording in
+            recording.note {
+                ($0.filesDeletedAt, $0.leftBytes, $0.deleting) = (Date(), left > 0 ? left : nil, nil)
+                // A manifest put together after the files were lost was never the
+                // platform's. That it was refused says nothing.
+                if everything, $0.sentManifest == nil { ($0.refusedManifest, $0.refusals, $0.announceAgainAt) = (nil, nil, nil) }
+            }
         }
     }
 
-    /// Read what could not be read when the app started: an upload can wake it
-    /// before the phone has been unlocked after a restart. Returns what was new.
     @discardableResult
     func reload() -> [String] {
         waiting?.isEmpty == true ? [] : load()
@@ -263,6 +267,8 @@ final class RecordingStore: ObservableObject {
         guard !found.isEmpty else { return [] }
         recordings = (recordings + found).sorted { $0.manifest.startedAt > $1.manifest.startedAt }
         recoverAfterCrash(found.map(\.id))
+        // A deletion the app was stopped in the middle of.
+        for recording in found { if let scope = recording.upload?.deleting { deleteFiles(recording.id, everything: scope == "all") } }
         saveUnsaved()
         return found.map(\.id)
     }
@@ -298,7 +304,9 @@ final class RecordingStore: ObservableObject {
         let known = remember(id)
         Self.log.error("A recording is put together from its pieces")
         unsaved.insert(id)
-        return rebuild(id, apiUrl: known.apiUrl, match: known.match)
+        // Which club it was filmed for is known only from the match it was. The
+        // phone may have been paired with another since.
+        return rebuild(id, apiUrl: known.match == nil ? "" : known.apiUrl, match: known.match)
     }
 
     /// The phone has not been unlocked since it was restarted.

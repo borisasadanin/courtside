@@ -33,6 +33,9 @@ struct UploadProgress: Codable, Equatable {
     /// What was still on the phone after that: pieces the platform was never told
     /// about. They are not deleted until the photographer says so.
     var leftBytes: Int?
+    /// The files are being deleted: "all" that is on the phone, or the "known"
+    /// ones. Written down first, so a deletion cut off is finished at the next start.
+    var deleting: String?
     /// The viewers have been told that the rest of a broadcast match comes
     /// afterwards (#301), which has to be taken back if it is deleted.
     var promisedRest: Bool?
@@ -142,13 +145,6 @@ extension StoredRecording {
 
     /// The platform has said no to the change, and will not say anything else.
     var hasGivenUpNews: Bool { upload?.refusals != nil && upload?.announceAgainAt == nil }
-
-    /// Whether the platform has been told of exactly these files.
-    var isKnownToPlatform: Bool {
-        guard let upload else { return false }
-        guard let sent = upload.sentFiles else { return upload.sentManifest != nil }
-        return sent == UploadPlan.filesFingerprint(manifest)
-    }
 
     /// The club should have it and has not got any use of it yet: not uploaded,
     /// or the platform failed with it and it has to be sent again. Not when the
