@@ -1,0 +1,850 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Courtside – livesänd lagets matcher från mobilen</title>
+  <meta name="description" content="Livesänd lagets matcher med en iPhone. Matchen i webbläsaren, highlights direkt och allt sparat. Ingen app för tittarna, ingen reklam. Drift från 15 € i månaden.">
+  <meta name="theme-color" content="#0a0a0a">
+  <link rel="canonical" href="https://courtside.apps.osaas.io/sv/">
+  <link rel="alternate" hreflang="sv" href="https://courtside.apps.osaas.io/sv/">
+  <link rel="alternate" hreflang="en" href="https://courtside.apps.osaas.io/">
+  <link rel="alternate" hreflang="x-default" href="https://courtside.apps.osaas.io/">
+  <meta property="og:site_name" content="Courtside">
+  <meta property="og:title" content="Courtside – livesänd lagets matcher från mobilen">
+  <meta property="og:description" content="Livesänd lagets matcher med en iPhone. Matchen i webbläsaren, highlights direkt och allt sparat. Ingen app för tittarna, ingen reklam. Drift från 15 € i månaden.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://courtside.apps.osaas.io/sv/">
+  <meta property="og:locale" content="sv_SE">
+  <meta property="og:locale:alternate" content="en_GB">
+  <meta property="og:image" content="https://courtside.apps.osaas.io/og-image.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Courtside – livesändning för idrottsföreningar">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="/courtside.png" type="image/png">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="preload" href="/fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","@id":"https://courtside.apps.osaas.io/sv/#website","url":"https://courtside.apps.osaas.io/sv/","name":"Courtside","inLanguage":"sv"},{"@type":"SoftwareApplication","name":"Courtside","url":"https://courtside.apps.osaas.io/sv/","description":"Livesänd lagets matcher med en iPhone. Matchen i webbläsaren, highlights direkt och allt sparat. Ingen app för tittarna, ingen reklam. Drift från 15 € i månaden.","image":"https://courtside.apps.osaas.io/og-image.png","inLanguage":"sv","applicationCategory":"MultimediaApplication","operatingSystem":"iOS, Web","isAccessibleForFree":true,"license":"https://www.apache.org/licenses/LICENSE-2.0","offers":{"@type":"Offer","price":"0","priceCurrency":"EUR"}},{"@type":"FAQPage","@id":"https://courtside.apps.osaas.io/sv/#faq","inLanguage":"sv","mainEntity":[{"@type":"Question","name":"Vad behöver vi för utrustning?","acceptedAnswer":{"@type":"Answer","text":"En iPhone, ett stativ och uppkoppling via hallens Wi-Fi eller mobilnätet. En bra mobilhållare och en powerbank gör skillnad under en lång matchdag, men mer behövs inte."}},{"@type":"Question","name":"Var hittar vi kameraappen?","acceptedAnswer":{"@type":"Answer","text":"Kameraappen är gratis för iPhone och på väg in i App Store. Vill ni prova innan dess, hör av er. Ni kopplar appen till er Courtside genom att skanna QR-koden i adminvyn."}},{"@type":"Question","name":"Fungerar det med Android?","acceptedAnswer":{"@type":"Answer","text":"För tittarna, ja: sändningen visas i vilken webbläsare som helst. Kameraappen finns idag bara för iPhone."}},{"@type":"Question","name":"Hur snabbt kan man se en highlight?","acceptedAnswer":{"@type":"Answer","text":"Direkt. När den som filmar trycker på stjärnan klipps sekvensen ut och finns att se några sekunder senare, medan matchen pågår. I pauserna visas alla highlights i en karusell."}},{"@type":"Question","name":"Kan vi dela klippen?","acceptedAnswer":{"@type":"Answer","text":"Ja. Klippen går att ladda ner och dela. En delad klipplänk fungerar utan PIN-kod, så tänk efter vad ni delar och med vem."}},{"@type":"Question","name":"Kan motståndarlaget få sina klipp?","acceptedAnswer":{"@type":"Answer","text":"Ja. När den som filmar trycker på stjärnan kan hen välja motståndarlaget. De klippen hamnar i en gästyta för matchen, som deras ledare öppnar med en kod som ni skickar till dem. De ser bara sina egna klipp, kan ladda ner och dela dem, och allt raderas två veckor efter matchen."}},{"@type":"Question","name":"Vad kostar det egentligen?","acceptedAnswer":{"@type":"Answer","text":"Ingenting för själva Courtside. Det ni betalar för är driften. På Open Source Cloud kostar Personal-planen 15 € i månaden exkl. moms och räcker till ungefär 10 matcher i månaden. Professional, 69 € i månaden, ger plats för hundratals matcher, egen domän och e-post på föreningens domän. Inga avgifter per lag eller per tittare."}},{"@type":"Question","name":"Måste vi använda Open Source Cloud?","acceptedAnswer":{"@type":"Answer","text":"Nej. Courtside är öppen källkod och ni kan köra den var ni vill. På OSC sker installationen automatiskt, uppdateringar är ett klick och ni betalar bara de timmar ni sänder. Kör ni själva står ni för drift, uppdateringar och kostnader på egen hand."}},{"@type":"Question","name":"Kostar nya versioner något?","acceptedAnswer":{"@type":"Answer","text":"Nej. Nya funktioner och rättningar är gratis. Ni uppdaterar med ett klick när ni loggar in här på sidan. Det går inte mitt under en sändning, eftersom sidan är nere några minuter medan den byggs om."}},{"@type":"Question","name":"Vad är tokens?","acceptedAnswer":{"@type":"Answer","text":"Tokens är valutan på Open Source Cloud. Planen fyller på med ett fast antal varje dag. Courtside använder lite hela tiden och mer bara när ni sänder. Räknaren ovan visar vad ert upplägg kräver."}},{"@type":"Question","name":"Vad händer om tokens tar slut mitt i en match?","acceptedAnswer":{"@type":"Answer","text":"Planens tokens fylls på varje dag och det ni inte använder sparas. Ligger ni nära gränsen inför en cup kan ni köpa ett tokenpaket i förväg. Det går aldrig ut."}},{"@type":"Question","name":"Kan vem som helst se våra matcher?","acceptedAnswer":{"@type":"Answer","text":"Bara de som har länken, och med PIN-kod påslagen bara de som också har koden. Vi rekommenderar alltid PIN-kod när barn och ungdomar spelar."}},{"@type":"Question","name":"Hur hanterar vi GDPR och samtycke?","acceptedAnswer":{"@type":"Answer","text":"Föreningen är personuppgiftsansvarig och bestämmer över filmerna. Open Source Cloud lagrar dem åt er i Stockholm, enligt OSC:s biträdesavtal. Berätta för föräldrarna och motståndarlaget att matcherna sänds och spelas in, fyll i Om inspelningarna i adminvyn och ta bort klipp eller matcher om någon ber om det. Mallar finns på courtside.apps.osaas.io/gdpr."}},{"@type":"Question","name":"Vad händer om vi glömmer admin-koden?","acceptedAnswer":{"@type":"Answer","text":"Ägaren loggar in här på sidan med sitt OSC-konto och väljer Glömt admin-koden?. Tittarkoden och alla inspelningar finns kvar."}},{"@type":"Question","name":"Sparas filmerna säkert?","acceptedAnswer":{"@type":"Answer","text":"Filmerna ligger i föreningens egen lagring och finns kvar tills ni tar bort dem eller avslutar OSC-kontot. Det finns ingen automatisk säkerhetskopia av filmerna, så ladda ner de klipp ni vill spara för alltid. Läs mer om era filmer."}},{"@type":"Question","name":"Behöver vi någon som kan IT?","acceptedAnswer":{"@type":"Answer","text":"Nej. Den som sätter upp Courtside loggar in, väljer ett namn och klickar på Skapa. Alla nycklar och kopplingar ordnas automatiskt. Sedan är det en knapp i mobilen."}},{"@type":"Question","name":"Fungerar det för andra sporter än basket?","acceptedAnswer":{"@type":"Answer","text":"Sändning och inspelning fungerar för alla sporter, men perioder, pauser och klipplängd är idag anpassade för basket. Fler sporter är nästa steg."}}]}]}</script>
+  <link rel="stylesheet" href="/fonts/inter.css">
+  <link rel="stylesheet" href="/site.css">
+  <link rel="stylesheet" href="/films.css">
+</head>
+<body>
+<!-- Generated by landing/pages/build.mjs from page.mjs and strings.mjs. Edit those, not this file. -->
+
+<header class="site-header">
+  <div class="wrap header-inner">
+    <a class="wordmark" href="#top" aria-label="Courtside, till toppen">
+      <img src="/courtside.png" alt="" width="26" height="26">
+      Courtside
+    </a>
+    <nav class="site-nav" aria-label="Huvudmeny">
+      <a href="#funktioner">Funktioner</a>
+      <a href="#pris">Pris</a>
+      <a href="#sa-funkar-det">Så funkar det</a>
+      <a href="#faq">Frågor</a>
+      <a href="#kontakt">Kontakt</a>
+    </nav>
+    <div class="header-actions">
+      <a class="lang-switch" href="/" hreflang="en" lang="en" aria-label="Byt språk till engelska" title="English"><span aria-hidden="true">🇬🇧</span> EN</a>
+      <a class="btn btn-primary btn-sm" href="/auth/signin?returnTo=%2Fsv%2F%3Fstart%3D1" data-start id="header-cta">Kom igång</a>
+    </div>
+  </div>
+</header>
+
+<main id="top">
+
+  <!-- INSTALLER: shown when signed in -->
+  <section class="installer" id="installera" aria-labelledby="inst-h2" hidden>
+    <div class="wrap">
+      <div class="inst-panel">
+        <div class="inst-top">
+          <h2 id="inst-h2">Er Courtside</h2>
+          <div class="inst-account">
+            <span id="acc-plan"></span>
+            <span id="acc-tokens"></span>
+            <button type="button" id="signout">Logga ut</button>
+          </div>
+        </div>
+        <div class="inst-expired" id="inst-expired" role="alert" hidden>
+          <p>Du har loggats ut, eftersom sidan inte använts på en stund eller inloggningen har gått ut. Inget nytt har skapats. Logga in igen, så finns det du skrev kvar.</p>
+          <a class="btn btn-primary" id="inst-expired-signin" href="/auth/signin?returnTo=%2Fsv%2F%3Fstart%3D1">Logga in igen</a>
+        </div>
+        <div class="inst-grid">
+          <div class="inst-box">
+            <h3>Era plattformar</h3>
+            <p class="muted" id="inst-empty">Ni har ingen Courtside ännu. När den är skapad står er adress här, den som ni delar med alla som vill titta.</p>
+            <ul class="inst-list" id="inst-list"></ul>
+          </div>
+          <div class="inst-box">
+            <div id="create-view">
+              <h3>Starta en ny Courtside</h3>
+              <form id="create-form" novalidate>
+                <div class="field">
+                  <label for="f-display">Föreningens namn</label>
+                  <input type="text" id="f-display" maxlength="80" autocomplete="off" placeholder="Föreningens fullständiga namn" required>
+                </div>
+                <div class="field">
+                  <label for="f-club">Kortnamn</label>
+                  <input type="text" id="f-club" maxlength="21" autocomplete="off" autocapitalize="off" spellcheck="false" required aria-describedby="f-club-hint">
+                  <span class="hint" id="f-club-hint">Små bokstäver och siffror. Blir er adress, kortnamn.apps.osaas.io, och namnet på tjänsterna i ert konto.</span>
+                  <span class="avail" id="f-club-avail" aria-live="polite"></span>
+                </div>
+                <p class="form-error" id="create-error" role="alert"></p>
+                <button type="submit" class="btn btn-primary btn-block" id="create-btn">Skapa</button>
+              </form>
+              <p class="muted" style="margin-top:1rem">Tar oftast 4–6 minuter och sker helt automatiskt. Allt skapas i ert eget OSC-konto och drar tokens därifrån.</p>
+              <p class="muted inst-dpa">Föreningen ansvarar för det som spelas in. Filmerna lagras hos Open Source Cloud i Stockholm, och Eyevinn behandlar dem åt er enligt <a href="https://www.osaas.io/dpa" target="_blank" rel="noopener">OSC:s biträdesavtal</a>. Godkänn det för ert konto i OSC-konsolen. <a href="/gdpr/">Mer om GDPR</a></p>
+            </div>
+            <div id="progress-view" hidden>
+              <h3 id="progress-h">Skapar <span id="progress-club"></span></h3>
+              <ol class="steps" id="steps">
+                <li data-step="check">Kontrollerar namnet</li>
+                <li data-step="storage">Lagring för inspelningar</li>
+                <li data-step="token">Åtkomst för sändningsmotorn</li>
+                <li data-step="config">Inställningar</li>
+                <li data-step="app">Webbplats och backend</li>
+                <li data-step="build">Bygger (flera minuter)</li>
+                <li data-step="online">Startar</li>
+              </ol>
+              <p class="progress-meta" id="progress-meta" aria-live="off"></p>
+              <p class="progress-now" id="progress-now" aria-live="polite"></p>
+              <div class="progress-calm" id="progress-calm">
+                <p><b>Allt sker automatiskt.</b> Ni behöver inte göra något medan plattformen sätts upp. Det mesta av tiden går åt till att bygga er webbplats, och det är normalt att ett steg står still i flera minuter. Ni kan stänga sidan, installationen fortsätter ändå och syns under Era plattformar när den är klar. Går något fel säger vi till här, och tar då bort det som hann skapas.</p>
+              </div>
+              <div class="progress-fail" id="progress-fail" role="alert" hidden>
+                <p class="progress-fail-h">Plattformen kunde inte skapas</p>
+                <p id="progress-error"></p>
+                <p id="progress-advice"></p>
+                <p class="muted">Det som hann skapas i ert konto har tagits bort, så inget ligger kvar och drar tokens.</p>
+              </div>
+              <div class="done-box" id="done-box" hidden>
+                <p class="done-label">Er adress, dela den med alla som vill titta</p>
+                <p class="done-share"><a id="done-url"></a> <button type="button" class="btn btn-secondary btn-sm" id="done-copy">Kopiera</button></p>
+                <p class="done-warn" id="done-noown" hidden>Er egen adress hann inte bli klar, så det här är plattformens tekniska adress. Dela den inte än: gå till Era plattformar och klicka på Skaffa egen adress.</p>
+                <p class="muted">Föräldrar, spelare och supportrar öppnar den i webbläsaren. Ingen app behövs. Där ser de livesändningar, highlights och alla sparade matcher.</p>
+                <p class="done-label" style="margin-top:1rem">Er uppsättningskod. Den visas bara nu, så skriv upp den.</p>
+                <p class="code" id="done-code"></p>
+                <p class="done-label" style="margin-top:1rem">Nästa steg: välj två koder</p>
+                <ul class="done-codes">
+                  <li><b>Admin-kod:</b> för er som hanterar inspelningar och lägger till kameror. Dela den inte med tittarna.</li>
+                  <li><b>Tittarkod:</b> för alla som bara ska titta på livesändningar och inspelningar. Dela den tillsammans med adressen.</li>
+                </ul>
+                <a class="btn btn-primary btn-block" id="done-open">Öppna er plattform och välj koderna</a>
+              </div>
+              <button type="button" class="btn btn-secondary btn-block" id="progress-back" hidden style="margin-top:1rem">Tillbaka</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- GUEST WELCOME: only visible at #gast, where a shared guest clip from another club links -->
+  <aside class="guest-welcome" id="gast" aria-labelledby="gast-h2">
+    <div class="wrap guest-welcome-inner">
+      <h2 id="gast-h2">Har ni fått highlights från en annan klubb?</h2>
+      <p>Så startar ni er egen. Ställ en iPhone på stativet och tryck på en knapp: ert lag får livesändning, highlights direkt och alla matcher sparade. Gratis att använda, ni betalar bara för driften.</p>
+      <div class="actions">
+        <a class="btn btn-primary" href="/auth/signin?returnTo=%2Fsv%2F%3Fstart%3D1" data-start>Kom igång</a>
+        <a class="btn btn-secondary" href="#sa-funkar-det">Så funkar det</a>
+      </div>
+    </div>
+  </aside>
+
+  <!-- HERO -->
+  <section class="hero" aria-labelledby="hero-h1">
+    <div class="wrap hero-grid">
+      <div>
+        <span class="eyebrow">Livesändning för idrottsföreningar</span>
+        <h1 id="hero-h1">Hela laget på läktaren. Även de som inte kan komma.</h1>
+        <p class="hero-sub">Ställ en iPhone på stativet och tryck på en knapp. Matchen går live i webbläsaren, highlights finns att se direkt och hela matchen sparas. Utan app för tittarna och utan reklam.</p>
+        <a class="price-badge" href="#pris"><b>Courtside är gratis</b> Ni betalar bara för driften, från 15 € i månaden för hela föreningen. Inga avgifter per lag eller per tittare.</a>
+        <div class="actions">
+          <a class="btn btn-primary" href="/auth/signin?returnTo=%2Fsv%2F%3Fstart%3D1" data-start>Kom igång</a>
+          <a class="btn btn-secondary" href="#sa-funkar-det">Se hur enkelt det är</a>
+        </div>
+        <p class="fineprint"><span>Ingen app för tittarna</span><span>Ingen reklam</span><span>Filmerna är föreningens</span></p>
+      </div>
+      <div class="hero-art">
+        
+<div class="film film-live" role="img" aria-label="Animation: en mobil på stativ startar en sändning och matchen visas live i webbläsaren">
+  <div class="film-bar"></div>
+  <div class="scene a1" data-dur="3200" data-caption="En mobil på stativet. En knapp.">
+    <div class="court"><div class="vignette"></div></div>
+    <div class="tripod"></div>
+    <div class="phone"><div class="screen">
+      <div class="court"></div>
+      <span class="rec-label">● SÄNDER</span>
+      <span class="btn-pause">❚❚</span><span class="btn-rec"></span><span class="btn-star">★</span>
+    </div></div>
+    <span class="tap"></span>
+  </div>
+  <div class="scene a2" data-dur="3600" data-caption="Live i webbläsaren. Hela familjen tittar, var de än är.">
+    <div class="browser">
+      <div class="bar"><b></b><b></b><b></b><span>live.dinforening.se</span></div>
+      <div class="view">
+        <div class="court"><div class="vignette"></div></div>
+        <span class="p home run1" style="left:30%;top:46%"></span><span class="p away run2" style="left:42%;top:52%"></span>
+        <span class="p home run3" style="left:58%;top:44%"></span><span class="p away run1" style="left:66%;top:56%"></span>
+        <span class="ball dribble" style="left:56%;top:58%"></span>
+        <span class="chip-live"><i></i>LIVE</span>
+        <span class="chip-dark viewers" data-count="148">0 tittar</span>
+        <div class="devices"><span>📱 Mormor i Luleå</span><span>💻 Pappa på jobbet</span><span>📱 Skadad spelare</span></div>
+      </div>
+    </div>
+  </div>
+  <div class="scene a3" data-dur="3800" data-caption="Spola tillbaka. Hoppa till live.">
+    <div class="browser">
+      <div class="bar"><b></b><b></b><b></b><span>live.dinforening.se</span></div>
+      <div class="view">
+        <div class="court"><div class="vignette"></div></div>
+        <span class="p home run2" style="left:36%;top:50%"></span><span class="p away run3" style="left:48%;top:46%"></span>
+        <span class="p home run1" style="left:62%;top:52%"></span>
+        <span class="chip-live"><i></i>LIVE</span>
+        <span class="chip-dark rewind">−2:30 · Tillbaka till live</span>
+        <div class="scrub"><i></i><b></b></div>
+      </div>
+    </div>
+  </div>
+  <div class="scene a4" data-dur="3600" data-caption="Slutsignal: hela matchen sparad som repris.">
+    <div class="browser">
+      <div class="bar"><b></b><b></b><b></b><span>live.dinforening.se</span></div>
+      <div class="view" style="background:#101013">
+        <span class="chip-dark saved">✓ Matchen är sparad</span>
+        <div class="archive">
+          <div><b>Hemma – Borta</b><small>Idag · 1:52:10</small></div>
+          <div><b>Seriematch</b><small>Lör 18 okt</small></div>
+          <div><b>Cup, final</b><small>Sön 5 okt</small></div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="film-caption"><span></span><button type="button" class="film-toggle" aria-label="Spela filmen">▶</button></div>
+</div>
+
+      </div>
+    </div>
+  </section>
+
+  <!-- PROOF -->
+  <section class="proof" id="bevis" aria-label="Byggt på läktaren, inte i ett konferensrum.">
+    <div class="wrap proof-inner">
+      <div class="proof-badge" aria-hidden="true">
+        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3v18M5.6 5.6c3 3 3 9.8 0 12.8M18.4 5.6c-3 3-3 9.8 0 12.8"/></svg>
+      </div>
+      <p><strong>Byggt på läktaren, inte i ett konferensrum.</strong> Courtside började som en förälders lösning för ett basketlag i Stockholm och har sänt lagets matcher varje helg sedan början av 2026. Nu kan fler föreningar göra samma sak.</p>
+    </div>
+    <div class="wrap facts">
+      <div class="fact"><b>1 knapp</b><span>för att gå live</span></div>
+      <div class="fact"><b>0 appar</b><span>för tittarna</span></div>
+      <div class="fact"><b>≈ 1,50 €</b><span>i drift per match på Personal-planen</span></div>
+    </div>
+  </section>
+
+  <!-- FEATURES -->
+  <section id="funktioner" aria-labelledby="feat-h2">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="eyebrow">Funktioner</span>
+        <h2 id="feat-h2">Allt en förening behöver. Inget den inte behöver.</h2>
+        <p class="subline">Byggt för hur en ungdomsmatch faktiskt går till, med uppvärmning, periodvilor och en förälder som filmar.</p>
+      </div>
+
+      <div class="split">
+        <div class="split-text">
+          <h3>Live i webbläsaren, med spola tillbaka</h3>
+          <p>Tittarna öppnar en länk, i vilken webbläsare som helst. Ingen app att ladda ner, inget konto att skapa. Den som missade en sekvens spolar tillbaka under pågående match och hoppar sedan tillbaka till live.</p>
+          <ul class="ticks"><li>Fungerar i mobil, surfplatta och dator, även Android</li><li>Spola tillbaka under matchen</li><li>Hela matchen sparas automatiskt som repris</li></ul>
+        </div>
+        <div class="panel" aria-hidden="true">
+          <svg viewBox="0 0 480 260">
+            <rect x="0" y="0" width="480" height="200" rx="10" fill="#1a1a1e"/>
+            <rect x="0" y="0" width="480" height="200" rx="10" fill="url(#floor)" opacity=".75"/>
+            <rect x="14" y="14" width="54" height="22" rx="5" fill="#ef4444"/><text x="41" y="29.5" text-anchor="middle" font-family="Inter" font-weight="700" font-size="11" fill="#fff">LIVE</text>
+            <circle cx="240" cy="100" r="30" fill="rgba(0,0,0,.5)"/><path d="M232 86 L254 100 L232 114z" fill="#fff"/>
+            <rect x="14" y="220" width="452" height="6" rx="3" fill="rgba(255,255,255,.12)"/>
+            <rect x="14" y="220" width="300" height="6" rx="3" fill="#ff5f02"/>
+            <rect x="314" y="220" width="152" height="6" rx="3" fill="rgba(255, 95, 2, .35)"/>
+            <circle cx="314" cy="223" r="9" fill="#fff"/>
+            <text x="14" y="252" font-family="Inter" font-size="12" fill="#a1a1aa">Start</text>
+            <text x="314" y="252" text-anchor="middle" font-family="Inter" font-size="12" fill="#fff" font-weight="600">Du är här</text>
+            <text x="466" y="252" text-anchor="end" font-family="Inter" font-size="12" fill="#ff9a5c" font-weight="600">Live ●</text>
+          </svg>
+        </div>
+      </div>
+
+      <div class="split reverse">
+        <div class="split-text">
+          <span class="badge-now">★ Klart direkt</span>
+          <h3>Highlights som går att se direkt</h3>
+          <p>Den som filmar trycker på stjärnan. Klippet skärs ut på en gång och <strong>finns att se direkt efter att det hänt</strong>, medan matchen fortsätter. I periodvilor och timeouts byts sändningen mot ett karusellflöde med matchens highlights. En pausskylt visar att matchen står still, och en ljudsignal hörs när spelet börjar igen. Klipp för motståndarlaget hamnar i en egen gästyta, som deras ledare öppnar med en kod.</p>
+          <ul class="ticks"><li>En knapptryckning, ingen redigering</li><li>Klippet finns att se några sekunder efter att det hänt</li><li>Karusell med highlights i varje paus</li><li>Ladda ner och dela klippen. En delad länk fungerar utan PIN-kod</li><li>Motståndarlagets klipp i en gästyta bakom kod, som raderas två veckor efter matchen</li></ul>
+        </div>
+        <div class="split-film">
+<div class="film film-clip" role="img" aria-label="Animation: den som filmar trycker på stjärnan, klippet dyker upp i highlightlistan och visas i pausen">
+  <div class="film-bar"></div>
+  <div class="scene b1" data-dur="3000" data-caption="Något bra händer.">
+    <div class="court"><div class="vignette"></div></div>
+    <span class="hoop"></span>
+    <span class="p home run1" style="left:52%;top:50%"></span><span class="p away run2" style="left:60%;top:46%"></span>
+    <span class="p away run3" style="left:40%;top:56%"></span>
+    <span class="ball" style="left:54%;top:58%"></span>
+    <span class="chip-live"><i></i>LIVE</span>
+  </div>
+  <div class="scene b2" data-dur="2800" data-caption="Tryck på stjärnan.">
+    <div class="court"><div class="vignette"></div></div>
+    <span class="flash">★ Klipp sparat</span>
+    <div class="phone"><div class="screen">
+      <div class="court"></div>
+      <span class="rec-label" style="opacity:1">● SÄNDER</span>
+      <span class="btn-pause">❚❚</span><span class="btn-rec"></span><span class="btn-star">★</span>
+    </div></div>
+    <span class="tap"></span>
+  </div>
+  <div class="scene b3" data-dur="3400" data-caption="Klippet går att se direkt.">
+    <div class="browser">
+      <div class="bar"><b></b><b></b><b></b><span>live.dinforening.se</span></div>
+      <div class="view">
+        <div class="court"><div class="vignette"></div></div>
+        <span class="chip-dark counter">Highlights</span>
+        <div class="list">
+          <div class="new">★ Trepoängare<small>just nu</small></div>
+          <div>▶ Block, #7</div><div>▶ Snabbt anfall</div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="scene b4" data-dur="4200" data-caption="I pausen rullar matchens highlights. En signal när spelet är igång igen.">
+    <div class="browser">
+      <div class="bar"><b></b><b></b><b></b><span>live.dinforening.se</span></div>
+      <div class="view">
+        <div class="zoom"><div class="court"><div class="vignette"></div></div>
+          <span class="p home" style="left:62%;top:40%"></span><span class="ball" style="left:66%;top:34%"></span></div>
+        <span class="sign">⏸ Periodvila · matchen fortsätter snart</span>
+        <span class="chip-dark chime">🔔 Spelet är igång</span>
+        <div class="hl"><small>★ HIGHLIGHT</small><b>Trepoängare</b></div>
+      </div>
+    </div>
+  </div>
+  <div class="film-caption"><span></span><button type="button" class="film-toggle" aria-label="Spela filmen">▶</button></div>
+</div>
+</div>
+      </div>
+
+      <div class="card-grid three" style="margin-top:5rem">
+        
+        <article class="card">
+          <div class="chip" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2" width="14" height="20" rx="3"/><path d="M11 18h2"/></svg></div>
+          <h3>En knapp i mobilen</h3>
+          <p>Kameraappen är gjord för en förälder med kaffe i andra handen. Sänd, pausa, klipp. Mer är det inte.</p>
+        </article>
+        <article class="card">
+          <div class="chip" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></div>
+          <h3>PIN-kod för tittare</h3>
+          <p>Det är ofta barn på bild. Lås sändningen med en kod som bara lagets familjer får. Vi rekommenderar det alltid.</p>
+        </article>
+        <article class="card">
+          <div class="chip" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="13.5" cy="6.5" r="2.5"/><circle cx="19" cy="13" r="2.5"/><circle cx="6" cy="12" r="2.5"/><circle cx="10" cy="19" r="2.5"/></svg></div>
+          <h3>Er logga, era färger</h3>
+          <p>Välj namn, ladda upp loggan och välj klubbfärg i adminvyn. Ändringen syns direkt för alla tittare.</p>
+        </article>
+        <article class="card">
+          <div class="chip" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg></div>
+          <h3>Matcharkiv</h3>
+          <p>Alla matcher samlade och sparade. Perfekt inför returmatchen eller säsongsavslutningen.</p>
+        </article>
+        <article class="card">
+          <div class="chip" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20V10M18 20V4M6 20v-4"/></svg></div>
+          <h3>Adminvy</h3>
+          <p>Byt namn på matcher, ta bort det som inte ska ligga kvar och koppla nya kameror genom att skanna en QR-kod.</p>
+        </article>
+        <article class="card">
+          <div class="chip" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg></div>
+          <h3>Fler sporter på väg</h3>
+          <p>Idag anpassat för basket. Perioder, pauser och klipplängd är inställningar, så fler sporter står på tur.</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- PRICE -->
+  <section id="pris" aria-labelledby="price-h2">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="eyebrow">Pris</span>
+        <h2 id="price-h2">Courtside är gratis. Ni betalar bara för driften.</h2>
+        <p class="subline">Det finns ingen licens och inget abonnemang för Courtside. Det enda som kostar är driften, alltså servrarna som sänder och sparar era matcher. Och den kostar bara så mycket som ni sänder och spelar in.</p>
+      </div>
+
+      <div class="card-grid three price-explain">
+        
+        <article class="card">
+          <p class="pe-big">0 €</p>
+          <p class="pe-label">för Courtside</p>
+          <p>Programvaran är gratis och öppen källkod. Alla funktioner ingår. Inga licenser, inga avgifter per lag eller per tittare.</p>
+        </article>
+        <article class="card">
+          <p class="pe-big">Drift</p>
+          <p class="pe-label">efter hur mycket ni sänder</p>
+          <p>Ni betalar för servrarna som sänder och sparar matcherna, inget annat. Sänder ni lite kostar det lite. Ett lag med hemmamatcher klarar sig på 15 € i månaden.</p>
+        </article>
+        <article class="card">
+          <p class="pe-big">Uppdateringar</p>
+          <p class="pe-label">ingår på Open Source Cloud</p>
+          <p>Nya versioner kommer till er, och ett klick räcker för att uppdatera. Kör ni själva får ni hämta, bygga och installera varje ny version på egen hand.</p>
+        </article>
+      </div>
+
+      <div class="host-head plans-head">
+        <h3>Välj driftplan</h3>
+        <p>Planen betalas till Open Source Cloud och avgör hur mycket ni kan sända. Courtside ingår gratis i båda.</p>
+      </div>
+      <div class="plans" id="pris-planer">
+        <article class="plan-card featured" id="card-personal">
+          <span class="plan-flag" id="flag-personal">Passar de flesta</span>
+          <h3>Personal</h3>
+          <p class="plan-price"><b>15</b> € / månad för drift <small>exkl. moms</small></p>
+          <p class="for">Laget eller den mindre föreningen som sänder sina hemmamatcher.</p>
+          <dl class="plan-rows"><div><dt>Courtside</dt><dd>Gratis</dd></div><div><dt>Matcher</dt><dd>Ungefär 10 i månaden (2–3 i veckan)</dd></div><div><dt>Pris per match</dt><dd>≈ 1,50 €</dd></div><div><dt>Alla funktioner</dt><dd>✓</dd></div><div><dt>Egen domän</dt><dd class="no">–</dd></div><div><dt>E-post på föreningens domän</dt><dd class="no">–</dd></div><div><dt>Tokens per dygn</dt><dd>40</dd></div></dl>
+          <button type="button" class="btn btn-primary btn-block" data-plan="PERSONAL">Kom igång med Personal</button>
+        </article>
+        <article class="plan-card" id="card-professional">
+          <span class="plan-flag" id="flag-professional">För stora föreningar</span>
+          <h3>Professional</h3>
+          <p class="plan-price"><b>69</b> € / månad för drift <small>exkl. moms</small></p>
+          <p class="for">Föreningen med många lag som sänder både hemma och borta.</p>
+          <dl class="plan-rows"><div><dt>Courtside</dt><dd>Gratis</dd></div><div><dt>Matcher</dt><dd>Plats för hundratals i månaden</dd></div><div><dt>Pris per match</dt><dd>Sjunker ju mer ni sänder</dd></div><div><dt>Alla funktioner</dt><dd>✓</dd></div><div><dt>Egen domän, t.ex. live.dinforening.se</dt><dd>✓</dd></div><div><dt>E-post på föreningens domän</dt><dd>✓</dd></div><div><dt>Tokens per dygn</dt><dd>300</dd></div></dl>
+          <button type="button" class="btn btn-secondary btn-block" data-plan="PROFESSIONAL">Kom igång med Professional</button>
+        </article>
+      </div>
+      <div class="try-free card">
+        <div>
+          <h3>Vill ni prova först?</h3>
+          <p>OSC:s gratisnivå ger 100 tokens. Det räcker för att sätta upp Courtside och sända en träningsmatch innan ni bestämmer er.</p>
+        </div>
+        <a class="btn btn-secondary" href="/auth/signin?returnTo=%2Fsv%2F%3Fstart%3D1" data-start>Prova gratis</a>
+      </div>
+
+      <p class="calc-explain" id="pris-raknare">Open Source Cloud räknar i tokens: Courtside använder 31 om dygnet för webbplats och lagring och ungefär 7 per sändningstimme, och Personal-planen ger 40 om dygnet.</p>
+      <div class="calc" aria-labelledby="calc-h3">
+        <div>
+          <h3 id="calc-h3">Hur mycket räcker planen till?</h3>
+          <p class="subline">Dra i reglagen eller välj ett exempel.</p>
+          <div class="field">
+            <div class="presets" role="group" aria-label="Exempel">
+              <button type="button" class="preset" data-m="2" data-h="2">Ett lag, hemmamatcher</button>
+              <button type="button" class="preset" data-m="5" data-h="2">Några lag</button>
+              <button type="button" class="preset" data-m="20" data-h="2">Hela föreningen</button>
+            </div>
+          </div>
+          <div class="field">
+            <div class="field-top"><label for="matches">Matcher per vecka</label><output id="matches-out" for="matches">2</output></div>
+            <input type="range" id="matches" min="1" max="40" step="1" value="2">
+            <div class="hint">Alla lag tillsammans, under säsong.</div>
+          </div>
+          <div class="field">
+            <div class="field-top"><label for="hours">Sändningstid per match</label><output id="hours-out" for="hours">2 h</output></div>
+            <input type="range" id="hours" min="1" max="4" step="0.5" value="2">
+            <div class="hint">Med uppvärmning och periodvilor. Sändningsmotorn står redo en kvart efter matchen, det räknas in.</div>
+          </div>
+        </div>
+        <div class="result" aria-live="polite">
+          <div class="result-big">Ni behöver ungefär<strong><span id="tok-month">1 103</span> tokens / månad</strong></div>
+          <div class="bar" aria-hidden="true"><span class="base" id="bar-base"></span><span class="live" id="bar-live"></span></div>
+          <div class="legend">
+            <span><i style="background:#6b7280"></i>Grund (alltid på) <b id="tok-base">930</b></span>
+            <span><i style="background:var(--accent)"></i>Sändning <b id="tok-live">173</b></span>
+            <span>av <b id="tok-plan">1 200</b> i planen</span>
+          </div>
+          <div class="reco">
+            <div class="k">Rekommenderad OSC-plan</div>
+            <div class="plan" id="reco-plan">Personal <em>15 €/mån</em></div>
+            <p id="reco-text"></p>
+          </div>
+        </div>
+      </div>
+
+      <div class="extras">
+        
+        <div class="card extra">
+          <div class="chip" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12v10H4V12M2 7h20v5H2zM12 22V7M12 7H7.5a2.5 2.5 0 0 1 0-5C11 2 12 7 12 7zM12 7h4.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7z"/></svg></div>
+          <div>
+            <h3>Cup-helg? Fyll på.</h3>
+            <p>Tokenpaket kostar 9,90 € för 100 tokens och går aldrig ut. Ett paket räcker till ungefär 5 matcher till, perfekt för en turnering från morgon till kväll.</p>
+          </div>
+        </div>
+        <div class="card extra">
+          <div class="chip" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 3 14h9l-1 8 10-12h-9z"/></svg></div>
+          <div>
+            <h3>Lugn vecka betalar för en intensiv helg.</h3>
+            <p>Tokens ni inte använder sparas och rullar vidare.</p>
+          </div>
+        </div>
+      </div>
+      <p class="note">Uppskattningen bygger på Open Source Clouds listpriser och räknar med att sändningsmotorn bara körs under matcher, plus en kvart efteråt. Alla priser i euro exkl. moms.</p>
+
+      <div class="included" id="pris-ingar">
+        <div class="included-head">
+          <h3>Det här ingår, utan kostnad</h3>
+          <p>Allt. Det finns inga betalfunktioner att låsa upp. Driftplanen avgör bara hur mycket ni kan sända.</p>
+        </div>
+        <ul class="included-list">
+          <li><strong>En egen webbadress för föreningen</strong><span>med er logga, ert namn och er klubbfärg</span></li>
+          <li><strong>Livesändning i webbläsaren</strong><span>utan app och utan konto för tittarna</span></li>
+          <li><strong>Spola tillbaka under matchen</strong><span>och hoppa tillbaka till live</span></li>
+          <li><strong>Highlights direkt</strong><span>en tryckning på stjärnan, klippet finns att se på en gång</span></li>
+          <li><strong>Highlightkarusell i pauserna</strong><span>med pausskylt och ljudsignal när spelet börjar igen</span></li>
+          <li><strong>Ladda ner och dela klipp</strong><span>delade länkar fungerar utan PIN-kod</span></li>
+          <li><strong>Hela matchen sparad som repris</strong><span>automatiskt, i ett matcharkiv</span></li>
+          <li><strong>PIN-kod för tittare</strong><span>så att bara lagets familjer ser</span></li>
+          <li><strong>Adminvy</strong><span>byt namn på och ta bort matcher, koppla kameror med QR-kod</span></li>
+          <li><strong>Kameraappen för iPhone</strong><span>kostnadsfri, på väg in i App Store</span></li>
+          <li><strong>Lagring för inspelningarna</strong><span>i föreningens eget konto</span></li>
+          <li><strong>Automatisk installation</strong><span>alla nycklar och kopplingar ställs in åt er</span></li>
+          <li><strong>Aldrig utelåst</strong><span>glömd admin-kod återställs med ert OSC-konto</span></li>
+          <li><strong>Ingen reklam</strong><span>och ingen annan, inte heller Eyevinn, använder era filmer</span></li>
+        </ul>
+        <p class="note">15 € är Open Source Clouds Personal-plan exkl. moms och betalas till OSC för driften. Courtside körs i ert eget OSC-konto.</p>
+      </div>
+
+      <div class="host" id="pris-drift">
+        <div class="host-head">
+          <h3>Därför lönar det sig att köra på Open Source Cloud</h3>
+          <p>Courtside är lika gratis var ni än kör den. Skillnaden är vem som sköter driften och uppdateringarna.</p>
+        </div>
+        <div class="card-grid two">
+          
+          <article class="card host-card us">
+            <h4>Kör på Open Source Cloud</h4>
+            <ul><li><strong>Nya versioner kommer till er.</strong> När vi släpper en uppdatering dyker knappen Uppdatera upp i er Courtside. Ett klick, så har ni de nya funktionerna. Det kostar inget extra.</li><li><strong>Igång på några minuter.</strong> Logga in, välj ett namn och klicka på Skapa. Alla nycklar och kopplingar ställs in åt er.</li><li><strong>Ni betalar bara för det ni använder.</strong> Sändningsmotorn startas till matchen och stängs efteråt.</li><li><strong>Filmerna stannar i Sverige.</strong> De lagras i Stockholm enligt OSC:s biträdesavtal.</li></ul>
+          </article>
+          <article class="card host-card">
+            <h4>Kör själva</h4>
+            <ul><li><strong>Koden är er att använda.</strong> Den finns öppet <a href="https://github.com/borisasadanin/courtside" rel="noopener">på GitHub</a>, och ni får ladda ner och köra den var ni vill.</li><li><strong>Varje uppdatering är ert jobb.</strong> Nya versioner kommer inte av sig själva. Ni får hämta, bygga och installera dem, varje gång.</li><li><strong>Ni sköter driften.</strong> Servrar, sändningsmotor och lagring är ert ansvar.</li><li><strong>Drift kostar också där.</strong> Servrar, lagring och trafik kostar pengar hos alla leverantörer, plus tiden det tar att hålla allt igång.</li></ul>
+          </article>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- HOW -->
+  <section id="sa-funkar-det" aria-labelledby="how-h2">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="eyebrow">Så funkar det</span>
+        <h2 id="how-h2">Från idé till livesändning på en kväll</h2>
+        <p class="subline">Ingen kameraman, ingen fast kamera i hallen och ingen som behöver kunna IT. En iPhone, ett stativ och Wi-Fi eller 4G räcker.</p>
+      </div>
+      <div class="how-grid">
+        <div class="steps">
+          
+          <div class="step">
+            <div class="step-num">1</div>
+            <h3>Skapa er Courtside</h3>
+            <p>Logga in med ett Open Source Cloud-konto, välj ett namn och klicka på Skapa. Några minuter senare har föreningen en egen webbadress. Alla nycklar ställs in automatiskt.</p>
+            <span class="time">En gång per förening</span>
+          </div>
+          <div class="step">
+            <div class="step-num">2</div>
+            <h3>Koppla mobilen</h3>
+            <p>Installera den kostnadsfria kameraappen och skanna QR-koden i adminvyn. Sedan vet mobilen vart den ska sända. Dela länken i lagets chatt.</p>
+            <span class="time">Två minuter före match</span>
+          </div>
+          <div class="step">
+            <div class="step-num">3</div>
+            <h3>Tryck på Sänd</h3>
+            <p>Matchen är live. Tryck på stjärnan när något bra händer. När slutsignalen går sparas hela matchen automatiskt.</p>
+            <span class="time">En knapp under matchen</span>
+          </div>
+        </div>
+        <div class="how-film">
+<div class="film film-setup" role="img" aria-label="Animation: inloggning, val av namn, föreningens adress blir klar, mobilen skannar en QR-kod och kopplas">
+  <div class="film-bar"></div>
+  <div class="scene c1" data-dur="3000" data-caption="Logga in med ert OSC-konto.">
+    <div class="browser"><div class="bar"><b></b><b></b><b></b><span>courtside.apps.osaas.io</span></div></div>
+    <div class="screen-ui"><div class="card">
+      <h4>Starta er Courtside</h4>
+      <div class="go">Logga in med OSC</div>
+    </div></div>
+    <span class="tap"></span>
+  </div>
+  <div class="scene c2" data-dur="3200" data-caption="Välj ett namn. Klicka på Skapa.">
+    <div class="browser"><div class="bar"><b></b><b></b><b></b><span>courtside.apps.osaas.io</span></div></div>
+    <div class="screen-ui"><div class="card">
+      <h4>Föreningens namn</h4>
+      <div class="field"><span class="typed">Hornets Basket</span></div>
+      <div class="go">Skapa</div>
+    </div></div>
+    <span class="tap"></span>
+  </div>
+  <div class="scene c3" data-dur="3600" data-caption="Några minuter senare: er egen adress.">
+    <div class="browser"><div class="bar"><b></b><b></b><b></b><span>courtside.apps.osaas.io</span></div></div>
+    <div class="screen-ui"><div class="card checks">
+      <h4>Skapar Hornets Basket</h4>
+      <div>Lagring</div><div>Inställningar</div><div>Webbplats</div><div>Er adress är klar</div>
+    </div></div>
+  </div>
+  <div class="scene c4" data-dur="4000" data-caption="Skanna koden med mobilen. Klart.">
+    <div class="browser"><div class="bar"><b></b><b></b><b></b><span>hornets.apps.osaas.io</span></div></div>
+    <div class="screen-ui"><div class="card" style="text-align:center;width:50%;margin-right:22%">
+      <h4>Lägg till kamera</h4>
+      <div class="qr"></div>
+    </div></div>
+    <div class="phone"><div class="screen"><div class="court"></div><span class="scanline"></span><span class="paired">✓ Kopplad</span></div></div>
+  </div>
+  <div class="film-caption"><span></span><button type="button" class="film-toggle" aria-label="Spela filmen">▶</button></div>
+</div>
+</div>
+      </div>
+      <div class="section-cta">
+        <a class="btn btn-primary" href="/auth/signin?returnTo=%2Fsv%2F%3Fstart%3D1" data-start>Kom igång</a>
+        <p class="muted">Kameraappen är gratis för iPhone och på väg in i App Store.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- WHO -->
+  <section id="for-vem" aria-labelledby="who-h2">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="eyebrow">För alla runt laget</span>
+        <h2 id="who-h2">En sändning, fyra vinnare</h2>
+        <p class="subline">Ungdomsidrott har alltid haft fler supportrar än platser på läktaren.</p>
+      </div>
+      <div class="card-grid four">
+        
+        <article class="card">
+          <div class="chip" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1.1L12 21l7.8-7.5 1-1.1a5.5 5.5 0 0 0 0-7.8z"/></svg></div>
+          <h3>Familj och släkt</h3>
+          <p>Mormor i Luleå, pappan som jobbar och syskonet på en annan match ser allt live, var de än är. Den som kommer in sent spolar tillbaka.</p>
+          <p class="quote">”Farmor har inte missat en match sedan i våras.”</p>
+        </article>
+        <article class="card">
+          <div class="chip" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg></div>
+          <h3>Tränaren</h3>
+          <p>Hela matchen finns som repris. Gå igenom försvaret på nästa träning och visa vad som funkade.</p>
+        </article>
+        <article class="card">
+          <div class="chip" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m12 2 3.1 6.3 6.9 1-5 4.9 1.2 6.8L12 17.8 5.8 21l1.2-6.8-5-4.9 6.9-1z"/></svg></div>
+          <h3>Spelarna</h3>
+          <p>Highlights som går att se direkt, laddas ner och delas i gruppchatten samma kväll.</p>
+        </article>
+        <article class="card">
+          <div class="chip" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18M5 21V7l7-4 7 4v14M9 21v-6h6v6"/></svg></div>
+          <h3>Föreningen</h3>
+          <p>En egen kanal i klubbens färger och med klubbens logga, på er egen adress. Fler som följer laget, mer att visa sponsorerna.</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- OWNERSHIP -->
+  <section class="trust" id="agarskap" aria-labelledby="trust-h2">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="eyebrow">Er film, era regler</span>
+        <h2 id="trust-h2">Föreningen äger sina matcher</h2>
+        <p class="subline">Courtside körs i föreningens eget konto på Open Source Cloud. Ingen annan plattform sitter på era filmer, visar reklam runt era barn eller bestämmer vad som händer med materialet. Inte heller vi: Eyevinn tittar inte på och använder inte era filmer.</p>
+      </div>
+      <div class="card-grid four">
+        
+        <article class="card">
+          <div class="chip" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></div>
+          <h3>Er lagring, ert beslut</h3>
+          <p>Inspelningarna ligger i föreningens egen lagring. Ni bestämmer hur länge de sparas och raderar en match när en förälder ber om det.</p>
+        </article>
+        <article class="card">
+          <div class="chip" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M4.9 4.9l14.2 14.2"/></svg></div>
+          <h3>Ingen reklam, ingen algoritm</h3>
+          <p>Sidan visar er match och era highlights. Inget annat.</p>
+        </article>
+        <article class="card">
+          <div class="chip" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg></div>
+          <h3>Aldrig utelåst</h3>
+          <p>Glömt admin-koden? Ägaren loggar in med sitt OSC-konto här på sidan och kommer in igen. Filmer och tittarkod finns kvar.</p>
+        </article>
+        <article class="card">
+          <div class="chip" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 18l6-6-6-6M8 6l-6 6 6 6"/></svg></div>
+          <h3>Gratis och öppen källkod</h3>
+          <p>Courtside kostar ingenting att använda och bygger på öppen källkod (Apache-2.0). Ni kan ladda ner allt och köra det var ni vill. Ingen inlåsning.</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- COMPARE -->
+  <section id="jamfor" aria-labelledby="cmp-h2">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="eyebrow">Jämför</span>
+        <h2 id="cmp-h2">Varför inte bara sända i sociala medier?</h2>
+        <p class="subline">Det går, och många gör det. Så här skiljer det sig.</p>
+      </div>
+      <div class="table-scroll">
+        <table class="cmp">
+          <thead><tr><th scope="col"></th><th scope="col" class="us">Courtside</th><th scope="col">Sociala medier</th><th scope="col">Kommersiell sportkanal</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">Vem äger filmen</th><td class="us">Föreningen</td><td>Plattformen, på deras villkor</td><td>Leverantören</td></tr>
+            <tr><th scope="row">Reklam runt sändningen</th><td class="us">Nej</td><td>Ja</td><td>Ofta</td></tr>
+            <tr><th scope="row">Vem kan titta</th><td class="us">Bara lagets familjer, med PIN-kod</td><td>Svårt att begränsa</td><td>Betalvägg</td></tr>
+            <tr><th scope="row">Highlights</th><td class="us">Direkt, med en knapptryckning</td><td>Nej</td><td>Ibland, mot tillägg</td></tr>
+            <tr><th scope="row">Spola tillbaka under match</th><td class="us">Ja</td><td>Varierar</td><td>Ja</td></tr>
+            <tr><th scope="row">Utrustning</th><td class="us">En iPhone och ett stativ</td><td>En mobil</td><td>Ofta fast kamera i hallen</td></tr>
+            <tr><th scope="row">Licens eller abonnemang</th><td class="us">Ingen, öppen källkod</td><td>Ingen</td><td>Ja</td></tr>
+            <tr><th scope="row">Kostnad</th><td class="us">Gratis att använda. Drift från 15 € i månaden för hela föreningen</td><td>Gratis</td><td>Abonnemang per lag eller hall</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="section-cta"><a class="btn btn-secondary" href="#pris">Se vad driften kostar</a></div>
+    </div>
+  </section>
+
+  <!-- WORRIES -->
+  <section id="oro" aria-labelledby="worry-h2">
+    <div class="wrap">
+      <div class="section-head"><h2 id="worry-h2">Det brukar folk undra</h2></div>
+      <div class="worries">
+        <div class="worry"><h3>”Vi har ingen som kan IT.”</h3><p>Ni behöver ingen. Logga in, välj ett namn, klicka på Skapa. Resten ordnas automatiskt.</p></div>
+        <div class="worry"><h3>”Det är barn på bild.”</h3><p>Slå på PIN-kod så ser bara lagets familjer. Filmerna ligger i ert eget konto, och ni raderar en match när någon ber om det.</p></div>
+        <div class="worry"><h3>”Tänk om vi glömmer koden.”</h3><p>Ägaren loggar in med sitt OSC-konto och kommer in igen. Ni blir aldrig utelåsta.</p></div>
+        <div class="worry"><h3>”Det blir säkert dyrt.”</h3><p>Courtside är gratis. Driften kostar 15 € i månaden för hela föreningen, runt 1,50 € per match. Inga avgifter per lag eller tittare.</p></div>
+      </div>
+      <div class="section-cta"><a class="btn btn-primary" href="/auth/signin?returnTo=%2Fsv%2F%3Fstart%3D1" data-start>Kom igång</a></div>
+    </div>
+  </section>
+
+  <!-- FAQ -->
+  <section id="faq" aria-labelledby="faq-h2">
+    <div class="wrap faq-wrap">
+      <div class="section-head"><h2 id="faq-h2">Vanliga frågor</h2></div>
+      <div class="faq">
+        <details>
+          <summary>Vad behöver vi för utrustning?</summary>
+          <p>En iPhone, ett stativ och uppkoppling via hallens Wi-Fi eller mobilnätet. En bra mobilhållare och en powerbank gör skillnad under en lång matchdag, men mer behövs inte.</p>
+        </details>
+        <details>
+          <summary>Var hittar vi kameraappen?</summary>
+          <p>Kameraappen är gratis för iPhone och på väg in i App Store. Vill ni prova innan dess, hör av er. Ni kopplar appen till er Courtside genom att skanna QR-koden i adminvyn.</p>
+        </details>
+        <details>
+          <summary>Fungerar det med Android?</summary>
+          <p>För tittarna, ja: sändningen visas i vilken webbläsare som helst. Kameraappen finns idag bara för iPhone.</p>
+        </details>
+        <details>
+          <summary>Hur snabbt kan man se en highlight?</summary>
+          <p>Direkt. När den som filmar trycker på stjärnan klipps sekvensen ut och finns att se några sekunder senare, medan matchen pågår. I pauserna visas alla highlights i en karusell.</p>
+        </details>
+        <details>
+          <summary>Kan vi dela klippen?</summary>
+          <p>Ja. Klippen går att ladda ner och dela. En delad klipplänk fungerar utan PIN-kod, så tänk efter vad ni delar och med vem.</p>
+        </details>
+        <details>
+          <summary>Kan motståndarlaget få sina klipp?</summary>
+          <p>Ja. När den som filmar trycker på stjärnan kan hen välja motståndarlaget. De klippen hamnar i en gästyta för matchen, som deras ledare öppnar med en kod som ni skickar till dem. De ser bara sina egna klipp, kan ladda ner och dela dem, och allt raderas två veckor efter matchen.</p>
+        </details>
+        <details>
+          <summary>Vad kostar det egentligen?</summary>
+          <p>Ingenting för själva Courtside. Det ni betalar för är driften. På Open Source Cloud kostar Personal-planen 15 € i månaden exkl. moms och räcker till ungefär 10 matcher i månaden. Professional, 69 € i månaden, ger plats för hundratals matcher, egen domän och e-post på föreningens domän. Inga avgifter per lag eller per tittare.</p>
+        </details>
+        <details>
+          <summary>Måste vi använda Open Source Cloud?</summary>
+          <p>Nej. Courtside är öppen källkod och ni kan köra den var ni vill. På OSC sker installationen automatiskt, uppdateringar är ett klick och ni betalar bara de timmar ni sänder. Kör ni själva står ni för drift, uppdateringar och kostnader på egen hand.</p>
+        </details>
+        <details>
+          <summary>Kostar nya versioner något?</summary>
+          <p>Nej. Nya funktioner och rättningar är gratis. Ni uppdaterar med ett klick när ni loggar in här på sidan. Det går inte mitt under en sändning, eftersom sidan är nere några minuter medan den byggs om.</p>
+        </details>
+        <details>
+          <summary>Vad är tokens?</summary>
+          <p>Tokens är valutan på Open Source Cloud. Planen fyller på med ett fast antal varje dag. Courtside använder lite hela tiden och mer bara när ni sänder. Räknaren ovan visar vad ert upplägg kräver.</p>
+        </details>
+        <details>
+          <summary>Vad händer om tokens tar slut mitt i en match?</summary>
+          <p>Planens tokens fylls på varje dag och det ni inte använder sparas. Ligger ni nära gränsen inför en cup kan ni köpa ett tokenpaket i förväg. Det går aldrig ut.</p>
+        </details>
+        <details>
+          <summary>Kan vem som helst se våra matcher?</summary>
+          <p>Bara de som har länken, och med PIN-kod påslagen bara de som också har koden. Vi rekommenderar alltid PIN-kod när barn och ungdomar spelar.</p>
+        </details>
+        <details>
+          <summary>Hur hanterar vi GDPR och samtycke?</summary>
+          <p>Föreningen är personuppgiftsansvarig och bestämmer över filmerna. Open Source Cloud lagrar dem åt er i Stockholm, enligt OSC:s biträdesavtal. Berätta för föräldrarna och motståndarlaget att matcherna sänds och spelas in, fyll i Om inspelningarna i adminvyn och ta bort klipp eller matcher om någon ber om det. Mallar finns på courtside.apps.osaas.io/gdpr.</p>
+        </details>
+        <details>
+          <summary>Vad händer om vi glömmer admin-koden?</summary>
+          <p>Ägaren loggar in här på sidan med sitt OSC-konto och väljer <em>Glömt admin-koden?</em>. Tittarkoden och alla inspelningar finns kvar.</p>
+        </details>
+        <details>
+          <summary>Sparas filmerna säkert?</summary>
+          <p>Filmerna ligger i föreningens egen lagring och finns kvar tills ni tar bort dem eller avslutar OSC-kontot. Det finns ingen automatisk säkerhetskopia av filmerna, så ladda ner de klipp ni vill spara för alltid. <a href="/data/">Läs mer om era filmer</a>.</p>
+        </details>
+        <details>
+          <summary>Behöver vi någon som kan IT?</summary>
+          <p>Nej. Den som sätter upp Courtside loggar in, väljer ett namn och klickar på Skapa. Alla nycklar och kopplingar ordnas automatiskt. Sedan är det en knapp i mobilen.</p>
+        </details>
+        <details>
+          <summary>Fungerar det för andra sporter än basket?</summary>
+          <p>Sändning och inspelning fungerar för alla sporter, men perioder, pauser och klipplängd är idag anpassade för basket. Fler sporter är nästa steg.</p>
+        </details>
+      </div>
+    </div>
+  </section>
+
+  <!-- CONTACT -->
+  <section id="kontakt" aria-labelledby="contact-h2">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="eyebrow">Kontakt</span>
+        <h2 id="contact-h2">Hör av er</h2>
+        <p class="subline">Har ni frågor, önskemål om nya funktioner eller vill ha hjälp att komma igång? Skriv några rader så svarar vi så snart vi kan.</p>
+      </div>
+      <form class="contact card" id="contact-form" novalidate>
+        <div class="contact-row">
+          <div class="field"><label for="c-name">Namn</label><input type="text" id="c-name" name="name" autocomplete="name" maxlength="100" required></div>
+          <div class="field"><label for="c-email">E-post</label><input type="email" id="c-email" name="email" autocomplete="email" maxlength="200" required></div>
+        </div>
+        <div class="field"><label for="c-club">Förening <span class="hint">(frivilligt)</span></label><input type="text" id="c-club" name="club" autocomplete="organization" maxlength="120"></div>
+        <div class="field"><label for="c-message">Meddelande</label><textarea id="c-message" name="message" rows="5" maxlength="5000" required></textarea></div>
+        <div class="hp" aria-hidden="true"><label for="c-website">Lämna det här fältet tomt</label><input type="text" id="c-website" name="website" tabindex="-1" autocomplete="off"></div>
+        <p class="form-error" id="contact-error" role="alert"></p>
+        <div class="contact-actions">
+          <button type="submit" class="btn btn-primary" id="contact-send">Skicka</button>
+          <p class="muted">Vi använder bara uppgifterna för att svara er.</p>
+        </div>
+      </form>
+      <div class="contact card contact-done" id="contact-done" role="status" tabindex="-1" hidden>
+        <h3>Tack, meddelandet är skickat!</h3>
+        <p>Ni får ett kvitto till e-postadressen ni angav, och vi svarar så fort vi kan.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- CTA -->
+  <section class="cta-band" id="kom-igang" aria-labelledby="cta-h2">
+    <div class="wrap">
+      <h2 id="cta-h2">Nästa hemmamatch kan vara live.</h2>
+      <p>Sätt upp Courtside en kväll i veckan och sänd på helgen. Gratis att använda, 15 € i månaden i drift för hela föreningen.</p>
+      <p class="auth-notice" id="auth-notice" role="alert" hidden></p>
+      <div class="actions">
+        <a class="btn btn-primary" href="/auth/signin?returnTo=%2Fsv%2F%3Fstart%3D1" data-start>Kom igång</a>
+        <a class="btn btn-secondary" href="#kontakt">Prata med oss</a>
+      </div>
+      <p class="muted" style="margin-top:1rem">Prova gratis med OSC:s gratisnivå.</p>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>Courtside körs på <a href="https://www.osaas.io" rel="noopener">Eyevinn Open Source Cloud</a> · Öppen källkod (Apache-2.0)</p>
+    <p><a href="/data/">Era filmer</a> · <a href="/gdpr/">GDPR</a> · <a href="/integritet/">Integritet</a> · <a href="/support/">Support</a> · <a href="/" hreflang="en">🇬🇧 English</a></p>
+    <p>Fler tjänster: <a href="https://openlive.apps.osaas.io/" rel="noopener">Open Live</a> · <a href="https://intercom.apps.osaas.io/" rel="noopener">Open Intercom</a></p>
+  </div>
+</footer>
+
+<script src="/site.js"></script>
+<script src="/films.js"></script>
+</body>
+</html>
