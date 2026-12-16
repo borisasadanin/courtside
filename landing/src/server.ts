@@ -150,6 +150,12 @@ function backTo(returnTo: string, reason: "denied" | "failed" | "unavailable"): 
   return `${returnTo.split(/[?#]/)[0]}?auth=${reason}#kom-igang`;
 }
 
+// The start page is English at / and Swedish at /sv/. English used to be at
+// /en/, so old links go on to /, with their query; the browser keeps the #.
+for (const [from, to] of [["/en", "/"], ["/en/", "/"], ["/sv", "/sv/"]]) {
+  app.get(from, async (req, reply) => reply.redirect(to + (req.url.match(/\?.*/)?.[0] ?? ""), 301));
+}
+
 app.get("/health", async () => ({ ok: true }));
 
 const sendContact = contact(smtpFromEnv(), undefined, (err) => app.log.error({ err }, "Contact form could not send"));

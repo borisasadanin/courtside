@@ -69,8 +69,8 @@ export function page(t) {
   <meta name="description" content="${t.description}">
   <meta name="theme-color" content="#0a0a0a">
   <link rel="canonical" href="${SITE}${t.path}">
-  <link rel="alternate" hreflang="sv" href="${SITE}/">
-  <link rel="alternate" hreflang="en" href="${SITE}/en/">
+  <link rel="alternate" hreflang="sv" href="${SITE}/sv/">
+  <link rel="alternate" hreflang="en" href="${SITE}/">
   <link rel="alternate" hreflang="x-default" href="${SITE}/">
   <meta property="og:site_name" content="Courtside">
   <meta property="og:title" content="${t.title}">
@@ -78,7 +78,7 @@ export function page(t) {
   <meta property="og:type" content="website">
   <meta property="og:url" content="${SITE}${t.path}">
   <meta property="og:locale" content="${t.locale}">
-  <meta property="og:locale:alternate" content="${t.other.path === "/" ? "sv_SE" : "en_GB"}">
+  <meta property="og:locale:alternate" content="${t.lang === "en" ? "sv_SE" : "en_GB"}">
   <meta property="og:image" content="${SITE}${t.image}">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
