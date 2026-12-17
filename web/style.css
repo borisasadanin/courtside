@@ -2085,18 +2085,24 @@ footer a.sponsor-mark.is-name { color: var(--text); }
 /* --- Header logout button --- */
 
 .header-logout-btn {
+  flex-shrink: 0;
   margin-left: auto;
   background: none;
-  border: none;
-  color: var(--text-muted);
+  border: 1px solid var(--line);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 0.85rem;
+  font-weight: 600;
+  white-space: nowrap;
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 10px;
   cursor: pointer;
-  padding: 6px;
-  opacity: 0.5;
-  transition: opacity 0.2s, color 0.2s;
+  transition: border-color 0.15s, color 0.15s;
 }
 
 .header-logout-btn:hover {
-  opacity: 1;
+  border-color: var(--red);
   color: var(--red);
 }
 
@@ -2115,25 +2121,6 @@ footer a.sponsor-mark.is-name { color: var(--text); }
   font-weight: 800;
   line-height: 1;
   text-transform: uppercase;
-}
-
-.admin-logout-btn {
-  background: none;
-  border: 1px solid var(--line);
-  color: var(--text);
-  font-family: inherit;
-  font-size: 0.85rem;
-  font-weight: 600;
-  min-height: 40px;
-  padding: 0 14px;
-  border-radius: 10px;
-  cursor: pointer;
-  transition: border-color 0.15s, color 0.15s;
-}
-
-.admin-logout-btn:hover {
-  border-color: var(--red);
-  color: var(--red);
 }
 
 .admin-storage-summary {
