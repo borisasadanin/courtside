@@ -26,6 +26,7 @@ final class EventOutbox: ObservableObject {
         let apiUrl: String
         let at: Date
         let action: Action
+        var joinId: String?
     }
 
     /// How an item went. `queued`: no network now, it is sent later by itself.
@@ -64,6 +65,8 @@ final class EventOutbox: ObservableObject {
     private var failures: [String: Int] = [:]
     /// Items whose request is on its way.
     private var sending: Set<String> = []
+    /// Number of unanswered starts which may reclaim each queued stop.
+    private var held: [String: Int] = [:]
     private var rtmpUrls: [String: String] = [:]
     private var retry: Task<Void, Never>?
     private var retryDelay: TimeInterval = 5
@@ -85,23 +88,34 @@ final class EventOutbox: ObservableObject {
     }
 
     /// Keep an item and try to send it now, after everything before it.
-    func send(_ action: Item.Action, streamId: String, id: String = UUID().uuidString.lowercased(), at: Date = Date()) async -> Outcome {
+    func send(
+        _ action: Item.Action, streamId: String, joinId: String? = nil, id: String = UUID().uuidString.lowercased(), at: Date = Date()
+    ) async -> Outcome {
+        await enqueue(action, streamId: streamId, joinId: joinId, id: id, at: at).value
+    }
+
+    /// Persist the press synchronously so pausing RTMP never waits for an HTTP response.
+    func enqueue(
+        _ action: Item.Action, streamId: String, joinId: String? = nil, id: String = UUID().uuidString.lowercased(), at: Date = Date()
+    ) -> Task<Outcome, Never> {
         guard let apiUrl = api.apiUrl else {
-            return .refused(message: APIError.notPaired.localizedDescription)
+            return Task { .refused(message: APIError.notPaired.localizedDescription) }
         }
-        noteMatch(action, streamId: streamId)
+        noteMatch(action, streamId: streamId, joinId: joinId)
         load()
-        let item = Item(id: id, streamId: streamId, apiUrl: apiUrl, at: at, action: action)
-        guard keepsItems() else { return await sendOnce(item) }
+        let item = Item(id: id, streamId: streamId, apiUrl: apiUrl, at: at, action: action, joinId: joinId)
+        guard keepsItems() else { return Task { await sendOnce(item) } }
 
         if !items.contains(where: { $0.id == id }) {
             items.append(item)
             save()
         }
         awaited.insert(id)
-        _ = await run(Lane(apiUrl: apiUrl, streamId: streamId))
-        awaited.remove(id)
-        return outcomes.removeValue(forKey: id) ?? .queued
+        return Task {
+            _ = await run(Lane(apiUrl: apiUrl, streamId: streamId))
+            awaited.remove(id)
+            return outcomes.removeValue(forKey: id) ?? .queued
+        }
     }
 
     /// Send what is waiting, in order. Returns whether everything went.
@@ -118,37 +132,29 @@ final class EventOutbox: ObservableObject {
         return all
     }
 
-    /// Takes out the stops that wait, except one on its way. A broadcast that is
-    /// started now may be the very one a stop is for: the platform goes back to a
-    /// broadcast of the same camera and match. Sent after the start, the stop
-    /// would end it. They are given back with `putBack` if they are still wanted.
-    func takeStops() -> [Item] {
+    /// A new start may return the very broadcast a stop was meant for.
+    /// Suspend delivery, keeping each press on disk even if the app exits (#318).
+    func holdStops() -> Set<String> {
         load()
-        let stops = items.filter { $0.action == .stop && !sending.contains($0.id) }
-        guard !stops.isEmpty else { return [] }
-        let ids = Set(stops.map(\.id))
-        items.removeAll { ids.contains($0.id) }
-        save()
-        return stops
+        let ids = Set(items.filter {
+            $0.apiUrl == api.apiUrl && $0.action == .stop && !sending.contains($0.id)
+        }.map(\.id))
+        for id in ids { held[id, default: 0] += 1 }
+        return ids
     }
 
-    /// Stops taken out by `takeStops` that may still be sent, with their own times.
-    func putBack(_ stops: [Item]) {
-        guard !stops.isEmpty else { return }
-        load()
-        items.append(contentsOf: stops.filter { stop in !items.contains { $0.id == stop.id } })
-        items.sort { $0.at < $1.at }
-        save()
-        Task { await flush() }
-    }
-
-    /// A broadcast the platform has just given back is not to be stopped by an
-    /// earlier press.
-    func dropStops(of streamId: String) {
-        load()
+    func releaseStops(_ ids: Set<String>, reclaimed streamId: String?) {
+        guard !ids.isEmpty else { return }
+        for id in ids {
+            let count = (held[id] ?? 1) - 1
+            held[id] = count > 0 ? count : nil
+        }
         let before = items.count
-        items.removeAll { $0.streamId == streamId && $0.action == .stop && !sending.contains($0.id) }
+        items.removeAll { ids.contains($0.id) && $0.streamId == streamId }
         if items.count != before { save() }
+        if items.contains(where: { ids.contains($0.id) && held[$0.id] == nil }) {
+            Task { await flush() }
+        }
     }
 
     /// Where to send the picture after a `resume` the platform has answered. Nil
@@ -177,6 +183,7 @@ final class EventOutbox: ObservableObject {
         while let item = items.first(where: {
             $0.apiUrl == lane.apiUrl && $0.streamId == lane.streamId && !passed.contains($0.id)
         }) {
+            guard held[item.id] == nil else { return false }
             sending.insert(item.id)
             let outcome = await attempt(item)
             sending.remove(item.id)
@@ -253,6 +260,7 @@ final class EventOutbox: ObservableObject {
             var clientId: String?, timestamp: String?, at: String?
             var team: String?, label: String?, type: String?
             var home: Int?, away: Int?
+            var joinId: String?
         }
         let at = RecordingManifest.timestamp(item.at)
         let method: String, path: String
@@ -266,10 +274,10 @@ final class EventOutbox: ObservableObject {
             timeout = 30
         case .pause(let type):
             (method, path) = ("PATCH", "/api/streams/\(item.streamId)/pause")
-            body = Body(at: at, type: type.rawValue)
+            body = Body(at: at, type: type.rawValue, joinId: item.joinId)
         case .resume:
             (method, path) = ("PATCH", "/api/streams/\(item.streamId)/resume")
-            body = Body(at: at)
+            body = Body(at: at, joinId: item.joinId)
         case .result(let home, let away):
             (method, path) = ("PUT", "/api/vod/\(item.streamId)/result")
             body = Body(at: at, home: home, away: away)
@@ -277,7 +285,7 @@ final class EventOutbox: ObservableObject {
             // The platform leaves a broadcast that has been started or gone back to
             // since this was pressed. One from before this ignores `at`.
             (method, path) = ("DELETE", "/api/streams/\(item.streamId)")
-            body = Body(at: at)
+            body = Body(at: at, joinId: item.joinId)
         }
         return try await api.call(
             method, path, body: body.map { try JSONEncoder().encode($0) }, to: item.apiUrl, timeout: timeout
@@ -311,8 +319,8 @@ final class EventOutbox: ObservableObject {
 
     /// The match on disk follows the buttons, so "Fortsätt matchen?" knows about
     /// a pause and is not asked for a match that was stopped.
-    private func noteMatch(_ action: Item.Action, streamId: String) {
-        guard match.match?.streamId == streamId else { return }
+    private func noteMatch(_ action: Item.Action, streamId: String, joinId: String?) {
+        guard match.match?.streamId == streamId, match.match?.joinId == joinId else { return }
         switch action {
         case .pause(let type): match.setPaused(type)
         case .resume: match.setPaused(nil)

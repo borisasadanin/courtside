@@ -69,6 +69,53 @@ final class RecordingCopyTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: RecordingCopy.folder.path))
     }
 
+    @MainActor
+    func testExportHoldsPiecesUntilDeliveryAndChecksCurrentPermission() async throws {
+        let store = RecordingStore(root: temporaryFolder())
+        let id = "x"
+        let part = try await PieceMaker.part(1, seconds: 6, in: store.folder(id))
+        try store.add(StoredRecording(manifest: manifest([part]), apiUrl: "club", isFinished: true))
+        var allowed = true
+        var delivered = false
+        func copy() async throws {
+            try await store.exportCopy(id, allowed: {
+                $0.permitsExport(apiUrl: "club", clubAllows: allowed)
+            }, free: nil, progress: { _ in }) { url in
+                delivered = true
+                XCTAssertTrue(store.hasPieces(id))
+                let length = try await AVURLAsset(url: url).load(.duration).seconds
+                XCTAssertEqual(length, 6, accuracy: 0.2)
+            }
+        }
+        let revoked = Task { @MainActor in allowed = false }
+        do { try await copy(); XCTFail("revoked") } catch RecordingCopy.Failure.unavailable {}
+        await revoked.value
+        XCTAssertFalse(delivered)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: RecordingCopy.folder.appendingPathComponent(RecordingCopy.fileName(manifest([part]))).path))
+        allowed = true
+        let cleanup = Task { @MainActor in store.deleteFiles(id, everything: true) }
+        try await copy()
+        await cleanup.value
+        XCTAssertTrue(delivered)
+        XCTAssertFalse(store.hasPieces(id))
+        XCTAssertNil(store[id]?.upload?.deleting)
+    }
+
+    @MainActor
+    func testOldSheetCannotExportADeletedMatch() async throws {
+        let store = RecordingStore(root: temporaryFolder())
+        let id = try TestRecording.make(in: store, apiUrl: "club")
+        let stale = try XCTUnwrap(store[id])
+        store.update(id) { $0.status = .init(recordingId: id, state: .deleted, need: "none", missing: [], streamId: nil,
+                                           receivedBytes: 0, totalBytes: 0, error: nil) }
+        XCTAssertTrue(stale.mayBeCopied(apiUrl: "club", clubAllows: true))
+        do {
+            try await store.exportCopy(id, allowed: { $0.permitsExport(apiUrl: "club", clubAllows: true) },
+                                       free: nil, progress: { _ in }) { _ in XCTFail("delivered") }
+            XCTFail("deleted")
+        } catch RecordingCopy.Failure.unavailable {}
+    }
+
     func testSaysWhenThereIsNoRoom() async throws {
         let folder = temporaryFolder()
         let part = try await PieceMaker.part(1, seconds: 2, in: folder)

@@ -52,10 +52,10 @@ final class LocalRecorderTests: XCTestCase {
         if ProcessInfo.processInfo.environment["RECORDER_OUT"] == nil { try? FileManager.default.removeItem(at: folder) }
     }
 
-    private func measure(_ part: Int) async throws -> Measurement {
+    private func measure(_ part: Int, frequency: Bool = false) async throws -> Measurement {
         let pieces = try XCTUnwrap(log.parts[part]).pieces
         return try await Measurement(files: [folder.appendingPathComponent(RecordingManifest.initFile(part: part))]
-            + pieces.map { folder.appendingPathComponent(RecordingManifest.pieceFile(part: part, piece: $0.n)) })
+            + pieces.map { folder.appendingPathComponent(RecordingManifest.pieceFile(part: part, piece: $0.n)) }, measureFrequency: frequency)
     }
 
     private func checkSync(_ measurement: Measurement, flashes: Int, file: StaticString = #filePath, line: UInt = #line) {
@@ -205,6 +205,28 @@ final class LocalRecorderTests: XCTestCase {
         XCTAssertEqual(measurement.flashes.count, 4)
         XCTAssertEqual(measurement.tones.count, 3)
         XCTAssertEqual(try XCTUnwrap(measurement.flashes.last), try XCTUnwrap(measurement.tones.last), accuracy: 2.0 / 30)
+    }
+
+    func testLateStereoMicrophone() async throws { try await checkLateAudio(rate: 48_000, channels: 2) }
+    func testLate44100Microphone() async throws { try await checkLateAudio(rate: 44_100, channels: 1) }
+    func testLateMonoMicrophone() async throws { try await checkLateAudio(rate: 48_000, channels: 1) }
+
+    private func checkLateAudio(rate: Double, channels: Int) async throws {
+        let camera = SyntheticCamera(mixer: mixer, videoDelay: 0.1, width: 640, height: 360)
+        await camera.setSound(false)
+        await camera.run()
+        recorder.record(.low)
+        try await Task.sleep(for: .seconds(3.5))
+        XCTAssertNotNil(log.parts[1], "the writer should already have opened without a microphone")
+        try await BroadcastRecoveryTests.tone(mixer, seconds: 2.5, rate: rate, channels: channels)
+        recorder.close(.stop)
+        await recorder.settle()
+        await camera.stop()
+        let measurement = try await measure(1, frequency: true)
+        try checkWhole(1, measurement)
+        print("Late mic", rate, channels, "Hz", measurement.measuredHz ?? 0, "measured seconds", measurement.measuredSeconds)
+        XCTAssertGreaterThan(measurement.measuredSeconds, 2)
+        XCTAssertEqual(try XCTUnwrap(measurement.measuredHz), 1_000, accuracy: 12)
     }
 
     func testRecordsWithoutAMicrophone() async throws {

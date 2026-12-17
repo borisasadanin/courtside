@@ -117,7 +117,17 @@ struct PicturePanel: View {
         }
     }
 
-    private func name(_ quality: StreamQuality?) -> String { quality.map { "\($0.label) (\($0.shortLabel))" } ?? "" }
+    private func name(_ quality: StreamQuality?) -> String {
+        guard let quality else { return "" }
+        return Self.name(quality, cameraHeight: service.capture?.size.map { Int(min($0.width, $0.height)) })
+    }
+
+    static func name(_ quality: StreamQuality, cameraHeight: Int?) -> String {
+        if let cameraHeight, cameraHeight < Int(quality.videoSize.height) {
+            return "\(cameraHeight)p (begränsas av kameran)"
+        }
+        return "\(quality.label) (\(quality.shortLabel))"
+    }
 
     private func row(_ title: String, detail: String, isOn: Binding<Bool>) -> some View {
         Toggle(isOn: isOn) {

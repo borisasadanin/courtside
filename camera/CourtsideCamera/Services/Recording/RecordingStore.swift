@@ -155,6 +155,33 @@ final class RecordingStore: ObservableObject {
         }
     }
 
+    /// Export reads the pieces one by one. A pending deletion is still
+    /// journaled immediately so a crash cannot strand an uploaded film.
+    private var copying: Set<String> = []
+
+    func exportCopy(
+        _ id: String, allowed: (StoredRecording) -> Bool, free: Int64?,
+        progress: @escaping @Sendable (Double) -> Void,
+        deliver: (URL) async throws -> Void
+    ) async throws {
+        guard let current = self[id], current.hasFiles, allowed(current), copying.insert(id).inserted else {
+            throw RecordingCopy.Failure.unavailable
+        }
+        defer {
+            copying.remove(id)
+            if let scope = self[id]?.upload?.deleting { deleteFiles(id, everything: scope == "all") }
+        }
+        let url = try await RecordingCopy.make(current.manifest, from: folder(id), free: free, progress: progress)
+        do {
+            try Task.checkCancellation()
+            guard let latest = self[id], allowed(latest) else { throw RecordingCopy.Failure.unavailable }
+            try await deliver(url)
+        } catch {
+            try? FileManager.default.removeItem(at: url)
+            throw error
+        }
+    }
+
     /// Delete a recording's files for good.
     func delete(_ id: String) throws {
         let url = folder(id)
@@ -174,6 +201,7 @@ final class RecordingStore: ObservableObject {
     func deleteFiles(_ id: String, everything: Bool = false) {
         guard let recording = self[id], recording.hasFiles || recording.upload?.deleting != nil else { return }
         update(id, flushed: true) { $0.note { $0.deleting = everything ? "all" : "known" } }
+        guard !copying.contains(id) else { return }
         if everything {
             for n in partsOnDisk(id) { try? FileManager.default.removeItem(at: url("p\(n)", of: id)) }
         } else {

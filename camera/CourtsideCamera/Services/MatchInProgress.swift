@@ -10,6 +10,7 @@ final class MatchInProgress: ObservableObject {
         let apiUrl: String
         /// Nil when it is filmed without being broadcast.
         var streamId: String?
+        var joinId: String?
         var matchId: String?
         var cameraName: String
         var team: String
@@ -67,6 +68,7 @@ final class MatchInProgress: ObservableObject {
         save(Match(
             apiUrl: apiUrl,
             streamId: session.stream?.id,
+            joinId: session.stream?.joinId,
             matchId: session.matchId,
             cameraName: session.cameraName,
             team: session.team,
@@ -88,7 +90,12 @@ final class MatchInProgress: ObservableObject {
 
     /// "Sluta sända, fortsätt spela in" (#301): the match goes on without its
     /// stream. Before the stop is sent, which otherwise ends the match here too.
-    func leaveBroadcast() { change { $0.streamId = nil } }
+    func leaveBroadcast() {
+        change {
+            $0.streamId = nil
+            $0.joinId = nil
+        }
+    }
 
     /// The match is over.
     func clear() { save(nil) }

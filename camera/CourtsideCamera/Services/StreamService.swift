@@ -58,6 +58,8 @@ final class StreamService: ObservableObject {
     /// Set while `connect` runs, so the network monitor, an audio interruption
     /// and the retry loop never open two connections at once.
     private var isConnecting = false
+    /// Invalidates in-flight work even if a resume follows a pause immediately.
+    private var generation = 0
     /// Watches the current connection's RTMP status for a dropped connection.
     private var statusTask: Task<Void, Never>?
 
@@ -98,6 +100,7 @@ final class StreamService: ObservableObject {
             break
         }
 
+        guard !Task.isCancelled else { return }
         // Check microphone permission
         let audioStatus = AVCaptureDevice.authorizationStatus(for: .audio)
         switch audioStatus {
@@ -116,25 +119,32 @@ final class StreamService: ObservableObject {
             break
         }
 
+        guard !Task.isCancelled else { return }
         let session = AVAudioSession.sharedInstance()
         try? session.setCategory(.playAndRecord, options: [.defaultToSpeaker, .allowBluetoothA2DP])
         try? session.setActive(true)
 
         selectedQuality = StreamQuality.saved
-        let camera = await attachCamera()
+        guard let camera = await attachCamera() else {
+            cameraError = "Kameran gick inte att starta. Försök igen."
+            return
+        }
         try? await mixer.attachAudio(AVCaptureDevice.default(for: .audio))
 
         // Always use landscape orientation (locked in StreamView)
-        Task { await mixer.setVideoOrientation(.landscapeRight) }
+        await mixer.setVideoOrientation(.landscapeRight)
 
+        guard !Task.isCancelled else { return }
         await mixer.startRunning()
+        guard !Task.isCancelled else {
+            await mixer.stopRunning()
+            return
+        }
         reportCapture()
 
         // Capture zoom limits for the initial camera
-        if let camera {
-            maxZoom = min(camera.activeFormat.videoMaxZoomFactor, 10.0)
-            currentZoom = 1.0
-        }
+        maxZoom = min(camera.activeFormat.videoMaxZoomFactor, 10.0)
+        currentZoom = 1.0
 
         isMixerReady = true
         startCaptureWatch()
@@ -143,6 +153,7 @@ final class StreamService: ObservableObject {
             self.pendingView = nil
         }
 
+        guard !Task.isCancelled else { return }
         // Handle audio interruptions (phone calls, alarms, Siri, etc.)
         interruptionObserver = NotificationCenter.default.addObserver(
             forName: AVAudioSession.interruptionNotification,
@@ -195,19 +206,21 @@ final class StreamService: ObservableObject {
     }
 
     func start(rtmpUrl: String, streamId: String) async {
+        guard cameraError == nil, !Task.isCancelled else { return }
         selectedQuality = StreamQuality.saved
         currentRtmpUrl = rtmpUrl
         currentStreamId = streamId
         shouldReconnect = true
         startNetworkMonitor()
         startViewerPolling(streamId: streamId)
-        await connectOrRetry(rtmpUrl: rtmpUrl)
         startBitrateMonitoring()
+        await connectOrRetry(rtmpUrl: rtmpUrl)
     }
 
     /// Connect, and keep trying in the background if that fails.
     private func connectOrRetry(rtmpUrl: String) async {
-        if !(await connect(rtmpUrl: rtmpUrl)) {
+        let attempt = generation
+        if !(await connect(rtmpUrl: rtmpUrl)), generation == attempt {
             scheduleReconnect()
         }
     }
@@ -217,13 +230,14 @@ final class StreamService: ObservableObject {
     /// for nothing and reports the current state.
     @discardableResult
     private func connect(rtmpUrl: String) async -> Bool {
-        guard !isConnecting else { return isConnected }
+        guard shouldReconnect, !isConnecting else { return isConnected }
+        let attempt = generation
         isConnecting = true
-        defer { isConnecting = false }
+        defer { if generation == attempt { isConnecting = false } }
 
         let rtmpUrl = await beforeConnecting?() ?? rtmpUrl
         // Paused or stopped in the meantime.
-        guard shouldReconnect else { return false }
+        guard shouldReconnect, generation == attempt else { return false }
         currentRtmpUrl = rtmpUrl
 
         guard let url = URL(string: rtmpUrl),
@@ -252,11 +266,8 @@ final class StreamService: ObservableObject {
         // reports "closed", which is not a drop.
         statusTask?.cancel()
         statusTask = nil
-        await detachStreamFromMixer()
-        if let stream {
-            _ = try? await stream.close()
-        }
-        try? await connection?.close()
+        await closeConnection()
+        guard shouldReconnect, generation == attempt else { return false }
 
         let conn = RTMPConnection(
             fourCcList: nil,
@@ -273,21 +284,26 @@ final class StreamService: ObservableObject {
         videoSettings.bitRate = maxVideoBitRate
         try? await str.setVideoSettings(videoSettings)
         try? await str.setAudioSettings(selectedQuality.audioCodecSettings)
-        let abr = StreamVideoAdaptiveBitRateStrategy(mamimumVideoBitrate: maxVideoBitRate)
+        let abr = BroadcastBitRate(maximum: maxVideoBitRate)
         await str.setBitRateStrategy(abr)
 
+        guard shouldReconnect, generation == attempt else { return false }
         let output = SyncedStreamOutput(stream: str)
         syncedOutput = output
         await mixer.addOutput(output)
 
         do {
+            guard shouldReconnect, generation == attempt else { return false }
             _ = try await conn.connect(connectUrl)
             await output.prime()
+            guard shouldReconnect, generation == attempt else {
+                try? await conn.close()
+                return false
+            }
             _ = try await str.publish(publishName)
             // Paused or given up while this was on its way: there is nothing to
             // send, and nothing to say about it.
-            guard shouldReconnect else {
-                await detachStreamFromMixer()
+            guard shouldReconnect, generation == attempt else {
                 _ = try? await str.close()
                 try? await conn.close()
                 return false
@@ -300,10 +316,10 @@ final class StreamService: ObservableObject {
             watchStatus(of: conn)
             return true
         } catch {
+            // Closed by a pause or by giving up the broadcast, which is no error.
+            guard shouldReconnect, generation == attempt else { return false }
             Self.log.error("Could not connect: \(error.localizedDescription, privacy: .public)")
             isConnected = false
-            // Closed by a pause or by giving up the broadcast, which is no error.
-            guard shouldReconnect else { return false }
             self.error = "Når inte sändningen. Appen försöker igen."
             return false
         }
@@ -390,6 +406,7 @@ final class StreamService: ObservableObject {
         viewerPollTask = Task {
             while !Task.isCancelled {
                 if let status = try? await APIService.shared.getStream(id: streamId) {
+                    guard !Task.isCancelled else { return }
                     viewerCount = status.viewers
                     if status.status == "stopped" && shouldReconnect {
                         // The server has ended this broadcast (after a long
@@ -406,61 +423,25 @@ final class StreamService: ObservableObject {
     }
 
     func stop() async {
-        shouldReconnect = false
-        reconnectTask?.cancel()
-        reconnectTask = nil
-        statusTask?.cancel()
-        statusTask = nil
+        currentStreamId = nil
+        currentRtmpUrl = nil
         viewerPollTask?.cancel()
         viewerPollTask = nil
-        bitrateMonitorTask?.cancel()
-        bitrateMonitorTask = nil
-        isBitrateReduced = false
         networkMonitor?.cancel()
         networkMonitor = nil
-
-        // Mark disconnected immediately for UI
-        isConnected = false
-        // Nothing connects any more, so nothing may say that it fails to.
-        error = nil
-
-        // Detach stream from mixer first
-        await detachStreamFromMixer()
-
-        // Close RTMP with a 3-second timeout to prevent hanging
-        let streamToClose = stream
-        let connectionToClose = connection
-        await withTaskGroup(of: Void.self) { group in
-            group.addTask {
-                if let s = streamToClose {
-                    _ = try? await s.close()
-                }
-                if let c = connectionToClose {
-                    try? await c.close()
-                }
-            }
-            group.addTask {
-                try? await Task.sleep(for: .seconds(3))
-            }
-            // Whichever finishes first wins
-            await group.next()
-            group.cancelAll()
-        }
-
-        connection = nil
-        stream = nil
+        await disconnect()
     }
 
-    private func detachStreamFromMixer() async {
-        guard let output = syncedOutput else { return }
-        syncedOutput = nil
-        await mixer.removeOutput(output)
-        output.finish()
-    }
-
-    /// Pause the RTMP stream while keeping the camera mixer alive.
-    /// The camera preview stays active so the user can see what the camera sees.
+    /// Pause just the broadcast. Keep the camera and viewer polling running.
     func pauseStream(type: PauseType) async {
+        isPaused = true
+        pauseType = type
+        await disconnect()
+    }
+
+    private func disconnect() async {
+        generation += 1
+        isConnecting = false
         shouldReconnect = false
         reconnectTask?.cancel()
         reconnectTask = nil
@@ -469,42 +450,35 @@ final class StreamService: ObservableObject {
         bitrateMonitorTask?.cancel()
         bitrateMonitorTask = nil
         isBitrateReduced = false
-
         isConnected = false
-        // Nothing reconnects in a pause, so nothing may say that it does.
         error = nil
-        isPaused = true
-        pauseType = type
+        await closeConnection()
+    }
 
-        // Detach stream from mixer
-        await detachStreamFromMixer()
-
-        // Close RTMP with a 3-second timeout
-        let streamToClose = stream
-        let connectionToClose = connection
-        await withTaskGroup(of: Void.self) { group in
-            group.addTask {
-                if let s = streamToClose {
-                    _ = try? await s.close()
-                }
-                if let c = connectionToClose {
-                    try? await c.close()
-                }
-            }
-            group.addTask {
-                try? await Task.sleep(for: .seconds(3))
-            }
-            await group.next()
-            group.cancelAll()
-        }
-
+    private func closeConnection() async {
+        // Stop forwarding samples synchronously. Keep the old objects local
+        // so a slow close cannot tear down a new connection after a resume.
+        let output = syncedOutput
+        let oldStream = stream
+        let oldConnection = connection
+        syncedOutput = nil
         connection = nil
         stream = nil
-        // Note: mixer stays running (camera stays warm), viewer polling continues
+        if let output {
+            output.finish()
+            await mixer.removeOutput(output)
+        }
+        guard oldConnection != nil || oldStream != nil else { return }
+        _ = await firstResult(within: 3) {
+            if let oldStream { _ = try? await oldStream.close() }
+            try? await oldConnection?.close()
+        }
     }
 
     /// Resume the RTMP stream after a pause, reconnecting with a new RTMP URL.
     func resumeStream(rtmpUrl: String) async {
+        guard currentStreamId != nil, cameraError == nil, !Task.isCancelled else { return }
+        let attempt = generation
         isPaused = false
         pauseType = nil
         currentRtmpUrl = rtmpUrl
@@ -514,16 +488,18 @@ final class StreamService: ObservableObject {
         // RTMP publish so the first segments contain audio. If the scenePhase
         // handler already re-attached audio this is a safe no-op.
         await resumeAudio()
-        await connectOrRetry(rtmpUrl: rtmpUrl)
+        guard shouldReconnect, generation == attempt else { return }
         startBitrateMonitoring()
+        await connectOrRetry(rtmpUrl: rtmpUrl)
     }
 
     private func startBitrateMonitoring() {
         bitrateMonitorTask?.cancel()
-        bitrateMonitorTask = Task {
+        bitrateMonitorTask = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(3))
-                guard !Task.isCancelled, let stream else { continue }
+                guard !Task.isCancelled, let self, shouldReconnect else { return }
+                guard let stream else { continue }
                 // A bad network shows in either: fewer bits or fewer frames.
                 let settings = await stream.videoSettings
                 let isReduced = settings.bitRate < selectedQuality.videoBitRate || settings.frameInterval > 0
@@ -544,7 +520,7 @@ final class StreamService: ObservableObject {
         guard limited != isHeatLimited else { return }
         isHeatLimited = limited
         guard let stream else { return }
-        await stream.setBitRateStrategy(StreamVideoAdaptiveBitRateStrategy(mamimumVideoBitrate: maxVideoBitRate))
+        await stream.setBitRateStrategy(BroadcastBitRate(maximum: maxVideoBitRate))
         // The way up again is left to the strategy, which goes a step at a time.
         guard limited else { return }
         var settings = await stream.videoSettings
@@ -564,9 +540,9 @@ final class StreamService: ObservableObject {
     func toggleMute() async {
         isMuted.toggle()
         var settings = await mixer.audioMixerSettings
-        var track = settings.tracks[0] ?? .init()
-        track.isMuted = isMuted
-        settings.tracks[0] = track
+        // The mixer recreates tracks on a microphone format change. Mute
+        // its shared output instead, even before the first track exists.
+        settings.isMuted = isMuted
         await mixer.setAudioMixerSettings(settings)
     }
 
@@ -599,6 +575,7 @@ final class StreamService: ObservableObject {
             try await mixer.useCamera(device, preset: quality.capturePreset(for: device), stabilization: wantedStabilization)
         } catch {
             Self.log.error("Could not attach the camera: \(error.localizedDescription, privacy: .public)")
+            return nil
         }
         reportCapture()
         return device

@@ -197,22 +197,67 @@ final class RecordingUploader: NSObject, ObservableObject {
 
     /// Delete a recording for good, uploaded or not.
     func delete(_ id: String) async throws {
-        let recording = store[id]
         await cancelUploads(of: id)
+        // Write the withdrawal before losing the only reference to the match.
+        // It is sent only once the recording folder has actually gone.
+        var withdrawal: Withdrawal?
+        if let recording = store[id], recording.manifest.mode == .local || recording.upload?.promisedRest == true,
+           !recording.isSafeToDelete {
+            let item = Withdrawal(recording)
+            try SafeFile.write(JSONEncoder().encode(item), to: item.file(in: store.root), flushed: true)
+            withdrawal = item
+        }
         arrived[id] = nil
         sent[id] = nil
         try store.delete(id)
         reminders.remove(id)
         leftUnfinished.remove(id)
         publish()
-        // The viewers were told that the match is coming. Now it is not.
-        if let recording, recording.manifest.mode == .local || recording.upload?.promisedRest == true, !recording.isSafeToDelete, isSupported() {
-            let m = recording.manifest
-            _ = try? await api.setRecordingOnly(
-                false, matchId: m.matchId, team: m.team, opponent: m.opponent, to: recording.apiUrl
-            )
+        if let withdrawal, isSupported(), withdrawal.apiUrl == api.apiUrl {
+            _ = await withdraw(withdrawal)
         }
         kick()
+    }
+
+    /// Separate from the film so an offline deletion can free the space now.
+    private struct Withdrawal: Codable {
+        let id, apiUrl, team, opponent, matchDate: String
+        let matchId: String?
+
+        init(_ recording: StoredRecording) {
+            let m = recording.manifest
+            (id, apiUrl, team, opponent, matchDate) = (recording.id, recording.apiUrl, m.team, m.opponent, m.matchDate)
+            matchId = recording.upload?.noticeMatchId ?? m.matchId
+        }
+
+        func file(in root: URL) -> URL { root.appendingPathComponent("withdraw-\(id).json") }
+    }
+
+    private var withdrawing: Set<String> = []
+
+    private func withdraw(_ item: Withdrawal) async -> Bool {
+        guard withdrawing.insert(item.id).inserted else { return true }
+        defer { withdrawing.remove(item.id) }
+        do {
+            try await api.setRecordingOnly(
+                false, matchId: item.matchId, team: item.team, opponent: item.opponent,
+                recordingId: item.id, matchDate: item.matchDate, to: item.apiUrl
+            )
+        } catch APIError.serverError(404, _) {
+            // No such match remains.
+        } catch { return false }
+        try? FileManager.default.removeItem(at: item.file(in: store.root))
+        return true
+    }
+
+    private func retryWithdrawals(for apiUrl: String) async -> Bool {
+        let files = (try? FileManager.default.contentsOfDirectory(at: store.root, includingPropertiesForKeys: nil)) ?? []
+        for file in files where file.lastPathComponent.hasPrefix("withdraw-") && file.pathExtension == "json" {
+            guard let item = try? JSONDecoder().decode(Withdrawal.self, from: Data(contentsOf: file)),
+                  item.apiUrl == apiUrl, !FileManager.default.fileExists(atPath: store.folder(item.id).path) else { continue }
+            if !(await withdraw(item)) { return false }
+        }
+        return true
     }
 
     /// End the recordings a crash left open, except the match the photographer
@@ -267,7 +312,7 @@ final class RecordingUploader: NSObject, ObservableObject {
         saveArrived()
         store.saveUnsaved()
         guard isSupported(), let apiUrl = api.apiUrl else { return }
-        var wait: TimeInterval?
+        var wait: TimeInterval? = await retryWithdrawals(for: apiUrl) ? nil : backoffTime()
         var isUploading = false
         // Newest first: that is the match people are waiting for.
         for id in store.recordings.filter({ $0.apiUrl == apiUrl && $0.isFinished && ($0.hasFiles || $0.hasNews) }).map(\.id) {

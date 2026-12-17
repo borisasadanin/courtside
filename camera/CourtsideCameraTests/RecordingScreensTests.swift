@@ -162,6 +162,16 @@ final class RecordingScreensTests: XCTestCase {
         XCTAssertFalse(MatchQuestion.isOpen(team: "Hemmalaget", opponent: "Gästrna", matches: []))
     }
 
+    func testBackgroundUploadDoesNotConfirmAMisspelling() throws {
+        let made = try JSONDecoder().decode(ScheduledMatch.self, from: Data("""
+        {"id":"m","date":"2026-12-14","ownTeam":{"name":"A"},"opponent":{"name":"Naka"},"source":"camera","status":"ended"}
+        """.utf8))
+        let day = [made, match("A", "Nacka")]
+        XCTAssertTrue(MatchQuestion.isOpen(team: "A", opponent: "Naka", matches: day))
+        XCTAssertFalse(MatchQuestion.isOpen(team: "A", opponent: "Nacka", matches: day))
+        XCTAssertFalse(MatchQuestion.isOpen(team: "A", opponent: "Naka", matches: [made]))
+    }
+
     func testAsksOnceAndOnlyAboutATypedMatch() throws {
         let store = RecordingStore(root: temporaryFolder())
         _ = try TestRecording.make(in: store, apiUrl: "x")

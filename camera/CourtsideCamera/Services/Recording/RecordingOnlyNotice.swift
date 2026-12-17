@@ -7,20 +7,22 @@ final class RecordingOnlyNotice {
     static let shared = RecordingOnlyNotice()
 
     private let api: APIService
+    private let store: RecordingStore
     private let pause: Duration
     private var work: Task<Void, Never>?
 
-    init(api: APIService = .shared, pause: Duration = .seconds(30)) {
+    init(api: APIService = .shared, pause: Duration = .seconds(30), store: RecordingStore? = nil) {
+        self.store = store ?? .shared
         self.api = api
         self.pause = pause
     }
 
-    func begin(_ session: MatchSession) {
+    func begin(_ session: MatchSession, recordingId: String? = nil) {
         end()
         guard session.isRecordingOnly, let apiUrl = api.apiUrl else { return }
-        work = Task { [api, pause] in
+        work = Task { [api, pause, store] in
             while !Task.isCancelled {
-                if await Self.tell(session, api: api, apiUrl: apiUrl) { return }
+                if await Self.tell(session, api: api, apiUrl: apiUrl, recordingId: recordingId, store: store) { return }
                 try? await Task.sleep(for: pause)
             }
         }
@@ -33,7 +35,10 @@ final class RecordingOnlyNotice {
     }
 
     /// Returns whether there is nothing more to try.
-    static func tell(_ session: MatchSession, api: APIService, apiUrl: String) async -> Bool {
+    static func tell(
+        _ session: MatchSession, api: APIService, apiUrl: String,
+        recordingId: String? = nil, store: RecordingStore? = nil
+    ) async -> Bool {
         if session.matchId == nil {
             // Typed without a schedule at hand. If the day has other matches, the
             // photographer is asked afterwards which one it was (#299). Telling
@@ -42,9 +47,14 @@ final class RecordingOnlyNotice {
             if MatchQuestion.isOpen(team: session.team, opponent: session.opponent, matches: matches) { return true }
         }
         do {
-            try await api.setRecordingOnly(
-                true, matchId: session.matchId, team: session.team, opponent: session.opponent, to: apiUrl
+            try Task.checkCancellation()
+            let match = try await api.setRecordingOnly(
+                true, matchId: session.matchId, team: session.team, opponent: session.opponent,
+                recordingId: recordingId, matchDate: session.matchDate, to: apiUrl
             )
+            if let recordingId, let match {
+                store?.update(recordingId, flushed: true) { $0.note { $0.noticeMatchId = match } }
+            }
             return true
         } catch APIError.serverError(let status, _) {
             // A refusal is the same next time.
@@ -60,7 +70,10 @@ final class RecordingOnlyNotice {
 enum MatchQuestion {
     /// Whether there is something to ask: matches that day, none with these teams.
     static func isOpen(team: String, opponent: String, matches: [ScheduledMatch]) -> Bool {
-        !matches.isEmpty && !matches.contains {
+        // A background upload can already have created a match from the
+        // very spelling that needs correcting. Only the schedule confirms it.
+        let schedule = matches.filter { $0.source != "camera" }
+        return !schedule.isEmpty && !schedule.contains {
             same($0.ownTeam.name, team) && same($0.opponent.name, opponent)
         }
     }

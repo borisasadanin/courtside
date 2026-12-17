@@ -240,6 +240,7 @@ final class LocalRecorder: MediaMixerOutput, @unchecked Sendable {
         }
         waitingForSoundSince = nil
 
+        sound.lockFormat()
         let n = nextPart
         let size = CGSize(width: CVPixelBufferGetWidth(pixels), height: CVPixelBufferGetHeight(pixels))
         do {

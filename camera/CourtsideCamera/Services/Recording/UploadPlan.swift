@@ -39,6 +39,8 @@ struct UploadProgress: Codable, Equatable {
     /// The viewers have been told that the rest of a broadcast match comes
     /// afterwards (#301), which has to be taken back if it is deleted.
     var promisedRest: Bool?
+    /// The match on which viewers were told, independent of a later correction.
+    var noticeMatchId: String?
     /// The photographer has been asked which match this is (#299).
     var askedForMatch: Bool?
 }
@@ -158,7 +160,12 @@ extension StoredRecording {
     /// said at the time for a phone that has moved on to another. Never of a
     /// match the club has deleted, perhaps because somebody in it asked for that.
     func mayBeCopied(apiUrl: String?, clubAllows: Bool) -> Bool {
-        guard isFinished, hasFiles, status?.state != .deleted else { return false }
+        hasFiles && permitsExport(apiUrl: apiUrl, clubAllows: clubAllows)
+    }
+
+    /// A finished copy no longer needs the source files, but still needs permission.
+    func permitsExport(apiUrl: String?, clubAllows: Bool) -> Bool {
+        guard isFinished, status?.state != .deleted else { return false }
         return self.apiUrl == apiUrl ? clubAllows : allowsCopies == true
     }
 

@@ -277,6 +277,72 @@ final class MatchRecordingTests: XCTestCase {
         XCTAssertEqual(manifest.events.map(\.type), [.live])
     }
 
+    func testCaptureIsReadyForHigherQualityWhenLiveIs720p() async throws {
+        await camera.stop()
+        camera = SyntheticCamera(mixer: mixer, videoDelay: 0.3, width: 1920, height: 1080)
+        await camera.run()
+        let recording = await make(live, choice: .off)
+        XCTAssertEqual(recording.captureQuality, .high)
+        recording.choose(.sameAsLive)
+        XCTAssertEqual(recording.captureQuality, .high)
+        await wait(2)
+        recording.choose(.better)
+        await wait(2)
+        await recording.finish()
+        let manifest = try XCTUnwrap(store[recording.id]?.manifest)
+        XCTAssertEqual(manifest.liveQuality, "low")
+        XCTAssertEqual(manifest.parts.count, 2)
+        for part in manifest.parts {
+            var data = try Data(contentsOf: store.url(RecordingManifest.initFile(part: part.n), of: recording.id))
+            data.append(try Data(contentsOf: store.url(RecordingManifest.pieceFile(part: part.n, piece: 1), of: recording.id)))
+            let url = root.appendingPathComponent("part-\(part.n).mp4")
+            try data.write(to: url)
+            let tracks = try await AVURLAsset(url: url).loadTracks(withMediaType: .video)
+            let size = try await XCTUnwrap(tracks.first).load(.naturalSize)
+            XCTAssertEqual(size, part.n == 1 ? StreamQuality.low.videoSize : StreamQuality.high.videoSize)
+        }
+        XCTAssertTrue(PicturePanel.name(.high, cameraHeight: 720).contains("720p"))
+        XCTAssertFalse(PicturePanel.name(.high, cameraHeight: 720).contains("1080p"))
+    }
+
+    func testReplayNoticeRequiresAnActualLocalPiece() async throws {
+        let empty = MatchRecording(session: .test(streamId: nil), store: store)
+        empty.whenRecordedLocally { XCTFail("No camera permission, no promise") }
+        empty.start()
+        await empty.finish()
+        XCTAssertTrue(store.recordings.isEmpty)
+
+        let filming = await make(.test(streamId: nil))
+        var promises = 0
+        filming.whenRecordedLocally { promises += 1 }
+        await wait(2)
+        XCTAssertTrue(filming.isRecording)
+        XCTAssertEqual(promises, 0, "An open writer is not yet a file")
+        filming.setFull(true)
+        await eventually("a usable piece survives the interruption") { promises == 1 }
+        await filming.finish()
+        XCTAssertTrue(store[filming.id]?.hasFiles == true)
+        XCTAssertEqual(promises, 1)
+    }
+
+    func testStoppedBroadcastCannotBeResumedByALateReply() async throws {
+        let recording = await make(live)
+        let stream = try XCTUnwrap(recording.session.stream)
+        XCTAssertTrue(StreamView.canResume(recording, stream: stream))
+        let pending = Task {
+            try? await Task.sleep(for: .seconds(5))
+            return StreamView.canResume(recording, stream: stream)
+        }
+        pending.cancel()
+        let allowed = await pending.value
+        XCTAssertFalse(allowed, "A final stop cancels the wait")
+        recording.stopBroadcasting()
+        XCTAssertFalse(StreamView.canResume(recording, stream: stream))
+        await wait(2)
+        await recording.finish()
+        XCTAssertTrue(store[recording.id]?.hasFiles == true)
+    }
+
     func testNothingRecordedLeavesNothing() async throws {
         let recording = await make(live, choice: .off)
         recording.clip("star", team: nil)

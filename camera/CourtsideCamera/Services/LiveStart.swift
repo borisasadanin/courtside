@@ -26,7 +26,7 @@ final class LiveStart {
     private let match: MatchInProgress
     /// Broadcasts to stop once no start is waiting for an answer: one of them may
     /// still give the same broadcast back.
-    private var stopLater: Set<String> = []
+    private var stopLater: [String: StreamInfo] = [:]
     private let patience: Double
     /// Requests without an answer yet, and those of them nobody waits for or wants.
     private var open: Set<UUID> = []
@@ -34,8 +34,8 @@ final class LiveStart {
     private var givenUp: Set<UUID> = []
     /// Broadcasts the screen has been given, and those that started after it had
     /// stopped waiting.
-    private var claimed: Set<String> = []
-    private var unclaimed: Set<String> = []
+    private var claimed: [String: StreamInfo] = [:]
+    private var unclaimed: [String: StreamInfo] = [:]
 
     init(api: APIService = .shared, outbox: EventOutbox? = nil, match: MatchInProgress? = nil, patience: Double = LiveStart.patience) {
         self.api = api
@@ -55,11 +55,10 @@ final class LiveStart {
             if !outbox.items.isEmpty { _ = await firstResult(within: 5) { await self.outbox.flush() } }
             // A stop that has not gone by now is held back, so that it cannot come
             // after this start and end what it gives.
-            let held = outbox.takeStops()
             guard !givenUp.contains(request) else {
-                outbox.putBack(held)
                 return settle(request, .failure(CancellationError()))
             }
+            let held = outbox.holdStops()
             let result: Result<StreamInfo, Error>
             do {
                 result = .success(try await api.createStream(
@@ -69,7 +68,7 @@ final class LiveStart {
                 result = .failure(error)
             }
             let given = try? result.get()
-            outbox.putBack(held.filter { $0.streamId != given?.id })
+            outbox.releaseStops(held, reclaimed: given?.id)
             return settle(request, result)
         }
         guard let answer else {
@@ -80,10 +79,17 @@ final class LiveStart {
     }
 
     /// The match is filmed without being broadcast after all.
-    func giveUp() {
+    func giveUp(recovering previous: MatchInProgress.Match? = nil) {
+        // A timed-out rejoin can already have replaced the saved joinId.
+        // Release the saved match first so it cannot shield that new start.
+        if let previous, let id = previous.streamId, previous.apiUrl == api.apiUrl {
+            let accepted = claimed.removeValue(forKey: id)
+            if let accepted, accepted.joinId != previous.joinId { stop(accepted) }
+            _ = outbox.enqueue(.stop, streamId: id, joinId: previous.joinId)
+        }
         givenUp.formUnion(open)
-        unclaimed.forEach(stop)
-        unclaimed = []
+        unclaimed.values.forEach(stop)
+        unclaimed = [:]
     }
 
     private func settle(_ request: UUID, _ result: Result<StreamInfo, Error>) -> Result<StreamInfo, Error> {
@@ -92,36 +98,36 @@ final class LiveStart {
         let isGivenUp = givenUp.remove(request) != nil
         defer { stopWhenSettled() }
         guard case .success(let info) = result else { return result }
-        outbox.dropStops(of: info.id)
         if isGivenUp {
-            stop(info.id)
+            stop(info)
             return .failure(CancellationError())
         }
         if !isLate {
-            claimed.insert(info.id)
-            unclaimed.remove(info.id)
-            stopLater.remove(info.id)
-        } else if !claimed.contains(info.id) {
-            unclaimed.insert(info.id)
+            claimed[info.id] = info
+            unclaimed[info.id] = nil
+            stopLater[info.id] = nil
+        } else if claimed[info.id] == nil {
+            unclaimed[info.id] = info
         }
         return result
     }
 
     /// Never one the screen has been given, or the match being filmed: the
     /// platform gives the same broadcast to every start of the same match.
-    private func stop(_ streamId: String) {
-        guard !claimed.contains(streamId), match.match?.streamId != streamId else { return }
+    private func stop(_ info: StreamInfo) {
+        let streamId = info.id
+        guard claimed[streamId] == nil, match.match?.streamId != streamId else { return }
         guard open.isEmpty else {
-            stopLater.insert(streamId)
+            stopLater[streamId] = info
             return
         }
-        Task { _ = await outbox.send(.stop, streamId: streamId) }
+        _ = outbox.enqueue(.stop, streamId: streamId, joinId: info.joinId)
     }
 
     private func stopWhenSettled() {
         guard open.isEmpty, !stopLater.isEmpty else { return }
         let stops = stopLater
-        stopLater = []
-        stops.forEach(stop)
+        stopLater = [:]
+        stops.values.forEach(stop)
     }
 }

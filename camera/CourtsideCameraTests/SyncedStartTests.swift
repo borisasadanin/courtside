@@ -98,16 +98,18 @@ final class SyncedStartTests: XCTestCase {
     ///     TEST_RUNNER_SYNC_RTMP_PORT=19350 TEST_RUNNER_SYNC_DELAY=1.0 xcodebuild test ...
     ///     ffmpeg -i sync.flv -vf blackdetect=d=0.1 -af silencedetect=d=0.3 -f null -
     ///
+    /// TEST_RUNNER_SYNC_AUDIO_FROM=4.27 simulates a microphone returning after the timeout.
     /// TEST_RUNNER_SYNC_BYPASS=1 sends the way the app did before, to compare with.
     func testAgainstAnRTMPServer() async throws {
         let environment = ProcessInfo.processInfo.environment
         guard let port = environment["SYNC_RTMP_PORT"] else { throw XCTSkip("Needs SYNC_RTMP_PORT") }
         let delay = Double(environment["SYNC_DELAY"] ?? "") ?? 1
+        let audioFrom = Double(environment["SYNC_AUDIO_FROM"] ?? "") ?? 0
         let bypass = environment["SYNC_BYPASS"] != nil
 
         let mixer = MediaMixer(captureSessionMode: .manual)
         await mixer.startRunning()
-        let feeder = Task.detached { try await Self.feed(mixer, videoDelay: delay) }
+        let feeder = Task.detached { try await Self.feed(mixer, videoDelay: delay, audioFrom: audioFrom) }
         // The camera and the microphone are running before the broadcast starts.
         try await Task.sleep(for: .seconds(delay + 0.5))
 
@@ -129,7 +131,7 @@ final class SyncedStartTests: XCTestCase {
         await mixer.stopRunning()
     }
 
-    private static func feed(_ mixer: MediaMixer, videoDelay: Double) async throws {
+    private static func feed(_ mixer: MediaMixer, videoDelay: Double, audioFrom: Double) async throws {
         let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1)!
         let origin = CMClockGetTime(CMClockGetHostTimeClock()).seconds
         func now() -> Double { CMClockGetTime(CMClockGetHostTimeClock()).seconds - origin }
@@ -150,7 +152,7 @@ final class SyncedStartTests: XCTestCase {
                     sampleTime: AVAudioFramePosition(block * 1024),
                     atRate: 48_000
                 )
-                await mixer.append(buffer, when: when)
+                if Double(block * 1024) / 48_000 >= audioFrom { await mixer.append(buffer, when: when) }
                 block += 1
             }
             while Double(frame) / 30 + videoDelay <= now() {

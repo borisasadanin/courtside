@@ -20,6 +20,7 @@ struct ScheduledMatch: Codable, Identifiable, Equatable {
     let opponent: Team
     /// "planned", "live" or "ended". Missing counts as planned.
     let status: String?
+    var source: String? = nil
 
     var isLive: Bool { status == "live" }
     var hasEnded: Bool { status == "ended" }

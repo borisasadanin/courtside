@@ -17,7 +17,6 @@ struct MatchScreen: View {
                 if let apiUrl = Pairing.shared.credentials?.apiUrl {
                     MatchInProgress.shared.begin(session, apiUrl: apiUrl)
                 }
-                RecordingOnlyNotice.shared.begin(session)
             }
     }
 
@@ -30,7 +29,7 @@ struct MatchScreen: View {
         case .recording(let id): match.setRecording(id)
         case .paused(let type): match.setPaused(type)
         case .broadcastEnded: match.leaveBroadcast()
-        case .recordingOnly(let session): notice.begin(session)
+        case .recordingOnly(let session, let id): notice.begin(session, recordingId: id)
         }
     }
 

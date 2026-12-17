@@ -65,7 +65,7 @@ struct StreamView: View {
         case broadcastEnded
         /// The platform has been asked to end it, so the viewers can be told
         /// that the rest comes afterwards.
-        case recordingOnly(MatchSession)
+        case recordingOnly(MatchSession, recordingId: String)
     }
     let onChange: (Change) -> Void
 
@@ -77,6 +77,8 @@ struct StreamView: View {
     /// The pause being requested, while the request is in flight.
     @State private var pausing: PauseType?
     @State private var isResuming = false
+    @State private var resumeTask: Task<Void, Never>?
+    @State private var startTask: Task<Void, Never>?
     @State private var showStopConfirmation = false
     /// What the confirmation toast says while it shows.
     @State private var clipConfirmation: String?
@@ -190,7 +192,7 @@ struct StreamView: View {
 
                     if isLive { recordingBadge }
 
-                    if isLive && !service.isConnected && !service.isPaused && service.error == nil && !isStopping {
+                    if isLive && !service.isConnected && !service.isPaused && service.error == nil && service.cameraError == nil && !isStopping {
                         Text("Ansluter...")
                             .font(.caption)
                             .foregroundColor(.white.opacity(0.7))
@@ -368,7 +370,7 @@ struct StreamView: View {
                                 .foregroundColor(.white)
                                 .cornerRadius(8)
                             }
-                            .disabled(isResuming || isStopping)
+                            .disabled(pausing != nil || isResuming || isStopping)
                         } else {
                             pauseButton(.period, icon: "pause.fill", title: PauseType.period.label(in: club.sport))
                             pauseButton(.timeout, icon: "hand.raised.fill", title: PauseType.timeout.label(in: club.sport))
@@ -415,6 +417,11 @@ struct StreamView: View {
             startFilming()
         }
         .onDisappear {
+            startTask?.cancel()
+            resumeTask?.cancel()
+            timerTask?.cancel()
+            timerTask = nil
+            timerStartedOnce = false
             UIApplication.shared.isIdleTimerDisabled = false
             OrientationManager.shared.lockPortrait()
             conditions.stop()
@@ -523,32 +530,40 @@ struct StreamView: View {
 
     private func startFilming() {
         let session = recording.session
-        recording.onKept = { [id = recording.id] in onChange(.recording(id)) }
+        recording.onKept = { [id = recording.id, onChange] in onChange(.recording(id)) }
+        recording.whenRecordedLocally { [id = recording.id, onChange] in
+            onChange(.recordingOnly(session, recordingId: id))
+        }
         conditions.load = filmingLoad
-        service.onLink = { link in
+        service.onLink = { [recording] link in
             switch link {
             case .live: recording.wentLive()
             case .lost: recording.lostConnection()
             case .reduced: recording.wasReduced()
             }
         }
-        service.beforeConnecting = {
+        service.beforeConnecting = { [recording] in
             guard let streamId = recording.session.stream?.id else { return nil }
             let outbox = EventOutbox.shared
             if !outbox.items.isEmpty { _ = await firstResult(within: 5) { await outbox.flush() } }
             return outbox.rtmpUrl(for: streamId)
         }
         service.lastArrival = { [recorder = recording.recorder] in recorder.lastArrival }
-        service.recordingQuality = recording.quality
-        Task {
+        service.recordingQuality = club.supportsRecordings ? recording.captureQuality : nil
+        startTask = Task {
             // Before the camera, so that the first sound is there when the first picture comes.
             await service.mixer.addOutput(recording.recorder)
+            guard !Task.isCancelled else { return }
             recording.start()
             if let type = recording.pausedAs { await service.setPaused(type) }
             await service.prepare()
-            if let stream = session.stream {
-                await service.start(rtmpUrl: stream.rtmpUrl, streamId: stream.id)
+            guard !Task.isCancelled, let stream = recording.session.stream else { return }
+            guard service.cameraError == nil else {
+                // The platform reserved this broadcast before iOS asked for access.
+                _ = EventOutbox.shared.enqueue(.stop, streamId: stream.id, joinId: stream.joinId)
+                return
             }
+            await service.start(rtmpUrl: stream.rtmpUrl, streamId: stream.id)
         }
     }
 
@@ -571,9 +586,10 @@ struct StreamView: View {
     private func send(
         _ action: EventOutbox.Item.Action, id: String = UUID().uuidString.lowercased(), at time: Date, within seconds: Double = 5
     ) async -> EventOutbox.Outcome {
-        guard let streamId = recording.session.stream?.id else { return .sent(clipTeamName: nil) }
+        guard let stream = recording.session.stream else { return .sent(clipTeamName: nil) }
+        let delivery = EventOutbox.shared.enqueue(action, streamId: stream.id, joinId: stream.joinId, id: id, at: time)
         return await firstResult(within: seconds) {
-            await EventOutbox.shared.send(action, streamId: streamId, id: id, at: time)
+            await delivery.value
         } ?? .queued
     }
 
@@ -735,6 +751,12 @@ struct StreamView: View {
 
     private func stopStream() {
         isStopping = true
+        resumeTask?.cancel()
+        startTask?.cancel()
+        // Stop forwarding samples immediately, even while a highlight or
+        // recording is being finalized and the screen is still visible.
+        Task { await service.stop() }
+        let pressed = Date()
 
         Task {
             // A star press still waiting for its team is saved for our team
@@ -744,19 +766,15 @@ struct StreamView: View {
                 await sendClip(pending, team: .own)
             }
 
-            // 1. Delete on backend FIRST — this updates the website immediately
-            //    and works even if Restreamer is shutting down. The recording
-            //    is finished meanwhile, and goes on by itself if it takes long.
+            // Finish the local recording alongside the server stop.
             async let finished: Void? = firstResult(within: 6) { await recording.finish() }
-            _ = await send(.stop, at: Date())
+            _ = await send(.stop, at: pressed)
             _ = await finished
 
-            // 2. Lock portrait BEFORE view transition so UIKit processes it.
+            // Lock portrait before the transition so UIKit processes it.
             OrientationManager.shared.lockPortrait()
 
-            // 3. Navigate back. RTMP cleanup happens via onDisappear → cleanup()
-            //    which has a 3-second timeout so it won't hang. The result is
-            //    asked for after that, on the start screen in portrait.
+            // Ask for the result on the start screen.
             isStopping = false
             onStop(finishedMatch())
         }
@@ -765,22 +783,31 @@ struct StreamView: View {
     /// The broadcast has been given up, for lack of a network for example, but the
     /// match goes on being recorded (#301).
     private func stopBroadcasting() {
+        resumeTask?.cancel()
+        let resumedLocally = isResuming
+        isResuming = false
         Task {
-            await Self.stopBroadcasting(recording, outbox: .shared, onChange: onChange) { await service.stop() }
+            await Self.stopBroadcasting(recording, outbox: .shared, onChange: onChange) {
+                await service.stop()
+                if resumedLocally && service.isPaused { await service.setPaused(nil) }
+            }
         }
     }
 
     /// The order matters: the app may go away between any two of these, and the
     /// match is still being filmed.
     static func stopBroadcasting(
-        _ recording: MatchRecording, outbox: EventOutbox, onChange: (Change) -> Void, hangUp: () async -> Void
+        _ recording: MatchRecording, outbox: EventOutbox, onChange: @escaping (Change) -> Void, hangUp: () async -> Void
     ) async {
         guard let stream = recording.session.stream else { return }
         recording.stopBroadcasting()
         onChange(.broadcastEnded)
+        let delivery = outbox.enqueue(.stop, streamId: stream.id, joinId: stream.joinId)
         await hangUp()
-        _ = await firstResult(within: 5) { await outbox.send(.stop, streamId: stream.id) }
-        onChange(.recordingOnly(recording.session))
+        _ = await firstResult(within: 5) { await delivery.value }
+        recording.whenRecordedLocally { [session = recording.session, id = recording.id] in
+            onChange(.recordingOnly(session, recordingId: id))
+        }
     }
 
     /// The match to ask the result for, or nil when there is no point: the
@@ -833,18 +860,21 @@ struct StreamView: View {
         let pressed = Date()
         recording.pause(type, at: pressed)
         onChange(.paused(type))
+        let delivery = recording.session.stream.map {
+            EventOutbox.shared.enqueue(.pause(type), streamId: $0.id, joinId: $0.joinId, at: pressed)
+        }
         Task {
-            guard isLive else {
+            guard let delivery else {
                 await service.setPaused(type)
                 pausing = nil
                 return
             }
-            // The pause is real whatever the platform answers: nothing is
-            // filmed until Återuppta is pressed.
-            let outcome = await send(.pause(type), at: pressed)
+            // Stop sending picture and sound immediately, even if an earlier
+            // highlight is still at the head of the queue (#309).
             await service.pauseStream(type: type)
-            show(outcome, refused: "Kunde inte pausa")
             pausing = nil
+            let outcome = await firstResult(within: 5) { await delivery.value } ?? .queued
+            if isLive && !isStopping { show(outcome, refused: "Kunde inte pausa") }
         }
     }
 
@@ -854,18 +884,32 @@ struct StreamView: View {
         // The recording goes on at once, and does not wait for the network.
         recording.resume(at: pressed)
         onChange(.paused(nil))
-        Task {
+        resumeTask = Task {
+            guard !Task.isCancelled else { return }
             guard let stream = recording.session.stream else {
-                await service.setPaused(nil)
                 isResuming = false
+                await service.setPaused(nil)
                 return
             }
             let outcome = await send(.resume, at: pressed)
-            show(outcome, refused: "Kunde inte återuppta")
+            guard Self.canResume(recording, stream: stream) else { return }
             isResuming = false
-            // Keeps trying by itself until the platform takes the picture.
+            show(outcome, refused: "Kunde inte återuppta")
+            if case .refused = outcome {
+                // A definitive refusal leaves the broadcast paused. Let the
+                // photographer try again or continue recording locally.
+                let type = service.pauseType ?? .period
+                recording.pause(type)
+                onChange(.paused(type))
+                return
+            }
             await service.resumeStream(rtmpUrl: EventOutbox.shared.rtmpUrl(for: stream.id) ?? stream.rtmpUrl)
         }
+    }
+
+    /// A delayed reply must not revive RTMP after either stop button (#310).
+    static func canResume(_ recording: MatchRecording, stream: StreamInfo) -> Bool {
+        !Task.isCancelled && recording.session.stream == stream
     }
 
     private func show(_ outcome: EventOutbox.Outcome, refused: String) {

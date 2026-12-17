@@ -15,6 +15,8 @@ struct StreamInfo: Decodable, Equatable {
     /// before "match-resume".
     var resumed: Bool?
     var partNumber: Int?
+    /// The server's identifier for this particular start or rejoin (#307).
+    var joinId: String?
 }
 
 struct StreamStatus: Decodable {

@@ -471,6 +471,43 @@ final class RecordingUploaderTests: XCTestCase {
         XCTAssertEqual(told?.json["team"] as? String, "Hemmalaget")
     }
 
+    func testWithdrawalSurvivesOfflineDeletionRestartAndAnotherClub() async throws {
+        let original = club
+        let id = try TestRecording.make(in: store, apiUrl: club, mode: .local)
+        let api = APIService(credentials: { PairingCredentials(apiUrl: original, token: "token", clubName: "K") })
+        let session = MatchSession(stream: nil, cameraName: "L", team: "A", opponent: "B", matchDate: "2026-12-14")
+        _ = await RecordingOnlyNotice.tell(session, api: api, apiUrl: club, recordingId: id, store: store)
+        XCTAssertEqual(platform.requests.last?.json["recordingId"] as? String, id)
+        XCTAssertEqual(platform.requests.last?.json["matchDate"] as? String, session.matchDate)
+        store = RecordingStore(root: root)
+        XCTAssertEqual(store[id]?.upload?.noticeMatchId, "m1")
+        platform.isDown = true
+        let first = uploader()
+        try await first.delete(id)
+        await first.settle()
+        first.isFilming = true
+        XCTAssertNil(store[id])
+        platform.forget()
+        platform.isDown = false
+        store = RecordingStore(root: root)
+        club = "https://annan.example"
+        let next = uploader()
+        next.kick()
+        await next.settle()
+        XCTAssertTrue(platform.requests.isEmpty)
+        club = original
+        next.uploadNow()
+        await next.settle()
+        next.kick()
+        await next.settle()
+        XCTAssertEqual(platform.lines("recording-only").count, 1)
+        let body = platform.requests.last?.json
+        XCTAssertEqual(body?["on"] as? Bool, false)
+        XCTAssertEqual(body?["matchId"] as? String, "m1")
+        XCTAssertEqual(body?["recordingId"] as? String, id)
+        XCTAssertEqual(body?["matchDate"] as? String, "2026-12-14")
+    }
+
     func testUnpairingCountsWhatIsNotUploaded() async throws {
         let id = try TestRecording.make(in: store, apiUrl: club)
         _ = try TestRecording.make(in: store, apiUrl: "https://annan.example")

@@ -227,11 +227,22 @@ final class APIService {
     /// Tells viewers that the match is filmed and put up afterwards (#300).
     /// Returns the match it was set on.
     @discardableResult
-    func setRecordingOnly(_ on: Bool, matchId: String?, team: String, opponent: String, to apiUrl: String) async throws -> String? {
-        struct Body: Encodable { let on: Bool; let matchId: String?; let team: String?; let opponent: String? }
+    func setRecordingOnly(
+        _ on: Bool, matchId: String?, team: String, opponent: String,
+        recordingId: String?, matchDate: String, to apiUrl: String
+    ) async throws -> String? {
+        struct Body: Encodable {
+            let on: Bool
+            let matchId: String?
+            let team: String?
+            let opponent: String?
+            let recordingId: String?
+            let matchDate: String
+        }
         struct Answer: Decodable { let matchId: String? }
         let body = try JSONEncoder().encode(Body(
-            on: on, matchId: matchId, team: team.isEmpty ? nil : team, opponent: opponent.isEmpty ? nil : opponent
+            on: on, matchId: matchId, team: team.isEmpty ? nil : team, opponent: opponent.isEmpty ? nil : opponent,
+            recordingId: recordingId, matchDate: matchDate
         ))
         let (data, status) = try await call("PUT", "/api/broadcast/recording-only", body: body, to: apiUrl)
         guard (200...299).contains(status) else { throw Self.refusal(data, status) }

@@ -34,18 +34,23 @@ struct SoundTrack {
 
     private func duration(_ block: Block) -> Double { Double(block.samples.count / channels) / rate }
 
-    /// The first sound decides the format of the whole recording. A microphone
-    /// with another format, such as the phone's own after a headset, is converted.
-    mutating func append(_ buffer: AVAudioPCMBuffer, time: Double) {
-        if outputFormat == nil {
-            let native = buffer.format.sampleRate
+    /// The first sound or, if it is late, the first writer decides the
+    /// format. Even silence already written has a sample rate and channels.
+    mutating func lockFormat(_ format: AVAudioFormat? = nil) {
+        guard outputFormat == nil else { return }
+        if let format {
+            let native = format.sampleRate
             // What AAC takes at every bitrate in use here.
             rate = native == 44_100 ? native : 48_000
-            channels = Int(min(buffer.format.channelCount, 2))
-            outputFormat = AVAudioFormat(
-                commonFormat: .pcmFormatInt16, sampleRate: rate, channels: AVAudioChannelCount(channels), interleaved: true
-            )
+            channels = Int(min(format.channelCount, 2))
         }
+        outputFormat = AVAudioFormat(
+            commonFormat: .pcmFormatInt16, sampleRate: rate, channels: AVAudioChannelCount(channels), interleaved: true
+        )
+    }
+
+    mutating func append(_ buffer: AVAudioPCMBuffer, time: Double) {
+        lockFormat(buffer.format)
         guard let samples = convert(buffer), !samples.isEmpty else { return }
         var time = time
         // Two blocks in a row are joined sample to sample.

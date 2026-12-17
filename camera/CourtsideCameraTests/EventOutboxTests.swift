@@ -63,6 +63,55 @@ final class EventOutboxTests: XCTestCase {
         XCTAssertEqual(outbox().items, [], "nothing is sent twice after the next restart")
     }
 
+    func testStopStaysOnDiskDuringAnotherStart() async throws {
+        let box = outbox()
+        let pressed = Date().addingTimeInterval(-90)
+        platform.isDown = true
+        _ = await box.send(.stop, streamId: "old", joinId: "previous", at: pressed)
+        platform.isDown = false
+        platform.delay = 0.3
+        platform.next("DELETE", .refusal(503, "offline"))
+        platform.next("POST /api/streams$", .init(json: [
+            "id": "new", "name": "L", "rtmpUrl": "r", "hlsUrl": "h", "createdAt": "", "joinId": "fresh"
+        ]))
+        let api = APIService(credentials: { [paired] in
+            PairingCredentials(apiUrl: paired.value, token: "token", clubName: "K")
+        })
+        let start = LiveStart(api: api, outbox: box, match: match)
+        let request = Task { try await start.start(name: "L", opponent: "", team: "", matchId: nil) }
+        await eventually("start accepted, no answer yet") { self.platform.lines().contains("POST /api/streams") }
+        let saved = try XCTUnwrap(outbox().items.first)
+        XCTAssertEqual(saved.streamId, "old")
+        XCTAssertEqual(saved.joinId, "previous")
+        XCTAssertEqual(saved.at, pressed)
+        let info = try await request.value
+        XCTAssertEqual(info.joinId, "fresh")
+        await eventually("held stop released") { box.items.isEmpty }
+        let stop = try XCTUnwrap(platform.requests.last)
+        XCTAssertEqual(stop.line, "DELETE /api/streams/old")
+        XCTAssertEqual(stop.json["joinId"] as? String, "previous")
+        XCTAssertEqual(stop.json["at"] as? String, RecordingManifest.timestamp(pressed))
+    }
+
+    func testPausesAreOnDiskBeforeTheNetworkCanAnswer() async throws {
+        for type in [PauseType.period, .timeout] {
+            let box = outbox()
+            platform.delay = 0.2
+            let pressed = Date().addingTimeInterval(90)
+            let pause = box.enqueue(.pause(type), streamId: "s1", joinId: "first", at: pressed)
+            let saved = try XCTUnwrap(outbox().items.first)
+            XCTAssertEqual(saved.action, .pause(type))
+            XCTAssertEqual(saved.at, pressed)
+            XCTAssertEqual(saved.joinId, "first")
+            let resume = box.enqueue(.resume, streamId: "s1", joinId: "first")
+            _ = await pause.value
+            _ = await resume.value
+            XCTAssertEqual(platform.lines(), ["PATCH /api/streams/s1/pause", "PATCH /api/streams/s1/resume"])
+            XCTAssertEqual(platform.requests.map { $0.json["joinId"] as? String }, ["first", "first"])
+            platform.forget()
+        }
+    }
+
     func testAnswersForOneItem() async throws {
         let box = outbox()
         let sent = await box.send(.clip(team: .opponent, label: nil), streamId: "s1")
@@ -271,5 +320,38 @@ final class EventOutboxTests: XCTestCase {
         // Stopped before anything else changed.
         XCTAssertEqual(box().items.map(\.id), ["good"])
         XCTAssertTrue(FileManager.default.fileExists(atPath: file.appendingPathExtension("damaged").path))
+    }
+}
+
+extension EventOutboxTests {
+    /// Two FFmpeg listeners on consecutive ports, each on /live/pause.
+    func testSlowPauseRTMP() async throws {
+        guard let value = ProcessInfo.processInfo.environment["PAUSE_RTMP_PORT"], let port = Int(value) else {
+            throw XCTSkip("Needs PAUSE_RTMP_PORT")
+        }
+        for (i, type) in [PauseType.period, .timeout].enumerated() {
+            let service = StreamService()
+            let box = outbox()
+            platform.delay = 5
+            await service.mixer.startRunning()
+            let camera = SyntheticCamera(mixer: service.mixer, videoDelay: 0.1, width: 640, height: 360)
+            await camera.run()
+            try await Task.sleep(for: .seconds(0.5))
+            await service.start(rtmpUrl: "rtmp://127.0.0.1:\(port + i)/live/pause", streamId: "s1")
+            XCTAssertTrue(service.isConnected)
+            try await Task.sleep(for: .seconds(3))
+            let pressed = Date()
+            let delivery = box.enqueue(.pause(type), streamId: "s1", joinId: "alpha", at: pressed)
+            await service.pauseStream(type: type)
+            XCTAssertTrue(service.isPaused)
+            XCTAssertFalse(service.isConnected)
+            XCTAssertFalse(box.items.isEmpty)
+            XCTAssertLessThan(Date().timeIntervalSince(pressed), 4)
+            print("Paused \(type) after \(Date().timeIntervalSince(pressed)) before API response")
+            _ = await delivery.value
+            XCTAssertTrue(box.items.isEmpty)
+            await camera.stop()
+            await service.cleanup()
+        }
     }
 }

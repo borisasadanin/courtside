@@ -126,11 +126,13 @@ struct Measurement {
     var videoEnd: Double = 0
     var audioStart: Double = 0
     var audioEnd: Double = 0
+    var measuredHz: Double?
+    var measuredSeconds = 0.0
     /// Whether the quiet tone is missing somewhere, and where.
     var silences: [Double] = []
 
     /// `files`: an init segment and its pieces, in order.
-    init(files: [URL]) async throws {
+    init(files: [URL], measureFrequency: Bool = false) async throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).mp4")
         var data = Data()
         for file in files { data.append(try Data(contentsOf: file)) }
@@ -167,6 +169,7 @@ struct Measurement {
             wasBright = luma > 150
         }
         var wasLoud = false, wasSilent = false, isFirst = true
+        var periods = 0, measuredSamples = 0
         while let sample = audio.copyNextSampleBuffer() {
             guard let block = sample.dataBuffer, let bytes = try? block.dataBytes() else { continue }
             let time = sample.presentationTimeStamp.seconds
@@ -174,6 +177,22 @@ struct Measurement {
             isFirst = false
             let values = bytes.withUnsafeBytes { Array($0.bindMemory(to: Int16.self)) }
             audioEnd = time + Double(values.count) / 48_000
+            if measureFrequency {
+                // A decoded buffer may contain both the leading silence and
+                // the tone. Measure complete cycles, excluding partial edges.
+                var below = false
+                var previous: Int?
+                for (index, value) in values.enumerated() {
+                    if value < -4000 { below = true }
+                    guard below, value > 4000 else { continue }
+                    if let previous {
+                        measuredSamples += index - previous
+                        periods += 1
+                    }
+                    previous = index
+                    below = false
+                }
+            }
             // 5 ms at a time.
             for i in stride(from: 0, to: values.count - 239, by: 240) {
                 let peak = values[i..<(i + 240)].map { abs(Int($0)) }.max() ?? 0
@@ -184,6 +203,8 @@ struct Measurement {
                 wasSilent = peak < 300
             }
         }
+        measuredSeconds = Double(measuredSamples) / 48_000
+        if measuredSeconds > 0 { measuredHz = Double(periods) / measuredSeconds }
         // The encoder's own first and last blocks are not missing sound.
         silences.removeAll { $0 < audioStart + 0.1 || $0 > audioEnd - 0.1 }
         if reader.status == .failed { throw reader.error! }

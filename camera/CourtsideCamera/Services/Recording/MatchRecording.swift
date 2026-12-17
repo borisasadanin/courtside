@@ -40,6 +40,15 @@ final class MatchRecording: ObservableObject {
     let pausedAs: PauseType?
     /// Called when there is something on the phone.
     var onKept: (() -> Void)?
+    private var hasLocalPiece = false
+    private var onLocalPiece: (() -> Void)?
+
+    /// Opening a writer is not enough to promise viewers a replay (#314).
+    /// A stop of the preceding broadcast may finish after the first piece.
+    func whenRecordedLocally(_ notify: @escaping () -> Void) {
+        guard session.isRecordingOnly, !isFinished else { return }
+        if hasLocalPiece { notify() } else { onLocalPiece = notify }
+    }
 
     private let store: RecordingStore
     private let apiUrl: String
@@ -142,6 +151,12 @@ final class MatchRecording: ObservableObject {
     /// The quality that is wanted now. Nil for "Ingen lokal inspelning".
     var quality: StreamQuality? {
         RecordingSettings.recordedQuality(choice: choice, live: liveQuality, own: recordingQuality)
+    }
+
+    /// Capture enough detail for a later change of choice without restarting
+    /// the live camera or changing its stabilization (#308).
+    var captureQuality: StreamQuality {
+        RecordingSettings.recordedQuality(choice: .better, live: liveQuality, own: recordingQuality) ?? recordingQuality
     }
 
     /// Whether the replay gets better than the broadcast.
@@ -361,6 +376,11 @@ final class MatchRecording: ObservableObject {
             hasRunOut = isHeldForSpace
             lookForTrouble()
             changePart(n) { $0.pieces.append(piece) }
+            if session.isRecordingOnly, !hasLocalPiece {
+                hasLocalPiece = true
+                onLocalPiece?()
+                onLocalPiece = nil
+            }
         case .closed(let n, let end):
             if openPart == n { openPart = nil }
             change(flushed: true) { manifest in

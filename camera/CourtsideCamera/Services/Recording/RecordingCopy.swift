@@ -11,6 +11,7 @@ enum RecordingCopy {
         case nothing
         case failed(String)
         case photosDenied
+        case unavailable
 
         var errorDescription: String? {
             switch self {
@@ -18,6 +19,7 @@ enum RecordingCopy {
                 return "Kopian behöver \(RecordingSpace.size(needed)) ledigt på telefonen. Frigör utrymme och försök igen."
             case .nothing: return "Inspelningen har ingen film att spara."
             case .failed(let why): return "Kopian kunde inte göras. \(why)"
+            case .unavailable: return "Inspelningen är inte längre tillgänglig för kopiering."
             case .photosDenied: return "Appen får inte spara i Bilder. Ändra under Inställningar → Courtside Kamera, eller spara i Filer."
             }
         }
@@ -84,9 +86,12 @@ enum RecordingCopy {
     }
 
     /// Moves the film to Bilder.
-    static func saveToPhotos(_ url: URL) async throws {
+    @MainActor
+    static func saveToPhotos(_ url: URL, checkPermission: () throws -> Void) async throws {
         let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
         guard status == .authorized || status == .limited else { throw Failure.photosDenied }
+        // The photographer may have left the permission dialog open.
+        try checkPermission()
         try await PHPhotoLibrary.shared().performChanges {
             let options = PHAssetResourceCreationOptions()
             options.shouldMoveFile = true

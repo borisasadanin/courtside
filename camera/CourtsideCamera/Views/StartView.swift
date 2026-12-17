@@ -514,13 +514,15 @@ struct StartView: View {
                 begin(kind)
             }
         }
-        .sheet(item: $question) { question in
+        .sheet(item: $question, onDismiss: loadMatches) { question in
             MatchQuestionView(recording: question.recording, matches: question.matches) { match in
-                if let match {
-                    recordings.update(question.recording.id) { $0.manifest.matchId = match.id }
+                recordings.update(question.recording.id, flushed: true) { recording in
+                    if let match { recording.manifest.matchId = match.id }
+                    recording.note { $0.askedForMatch = true }
                 }
                 self.question = nil
             }
+            .interactiveDismissDisabled()
         }
         .onChange(of: selectedQuality) { _ in refreshRecordingSummary() }
         .onChange(of: recordings.totalBytes) { _ in refreshRecordingSummary() }
@@ -532,6 +534,9 @@ struct StartView: View {
             runHealthChecks()
             startPolling()
             loadMatches()
+        }
+        .onReceive(NetworkStatus.shared.$isOnline.removeDuplicates().dropFirst()) { online in
+            if online { loadMatches() }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
             loadMatches()
@@ -660,13 +665,9 @@ struct StartView: View {
     private func goOnRecordingOnly(_ match: MatchInProgress.Match) {
         resumeTask?.cancel()
         resumeTask = nil
-        LiveStart.shared.giveUp()
         let next = matchSession(match, stream: nil)
-        if let streamId = match.streamId {
-            // As "Sluta sända, fortsätt spela in": the broadcast is over, the match is not.
-            inProgress.leaveBroadcast()
-            Task { await EventOutbox.shared.send(.stop, streamId: streamId) }
-        }
+        inProgress.leaveBroadcast()
+        LiveStart.shared.giveUp(recovering: match)
         session = next
     }
 
@@ -683,28 +684,31 @@ struct StartView: View {
         resumeTask?.cancel()
         resumeTask = nil
         // "Fortsätt" may be on its way: what it starts is not wanted.
-        LiveStart.shared.giveUp()
         resumeNote = nil
         inProgress.clear()
+        LiveStart.shared.giveUp(recovering: match)
         uploader.finishLeftOver(except: nil)
-        if let streamId = match.streamId {
-            Task { await EventOutbox.shared.send(.stop, streamId: streamId) }
-        }
     }
 
     // MARK: - Which match was it?
 
     /// Once per recording, when there is a network. The upload goes on meanwhile.
     private func askAboutMatch() async {
-        guard question == nil, unfinishedMatch == nil,
-              let recording = MatchQuestion.candidate(recordings.recordings, apiUrl: Pairing.shared.credentials?.apiUrl),
-              let matches = await APIService.shared.fetchMatches(on: recording.manifest.matchDate),
-              !Task.isCancelled
-        else { return }
-        recordings.update(recording.id) { $0.note { $0.askedForMatch = true } }
-        let m = recording.manifest
-        guard MatchQuestion.isOpen(team: m.team, opponent: m.opponent, matches: matches) else { return }
-        question = Question(recording: recording, matches: matches)
+        guard let apiUrl = Pairing.shared.credentials?.apiUrl else { return }
+        var remaining = recordings.recordings
+        var days: [String: [ScheduledMatch]] = [:]
+        while let recording = MatchQuestion.candidate(remaining, apiUrl: apiUrl) {
+            remaining.removeAll { $0.id == recording.id }
+            let m = recording.manifest
+            guard question == nil, unfinishedMatch == nil, session == nil, !Task.isCancelled else { return }
+            if days[m.matchDate] == nil { days[m.matchDate] = await APIService.shared.fetchMatches(on: m.matchDate) }
+            guard !Task.isCancelled, question == nil, unfinishedMatch == nil, session == nil,
+                  Pairing.shared.credentials?.apiUrl == apiUrl, let matches = days[m.matchDate] else { return }
+            guard let current = recordings[recording.id], MatchQuestion.candidate([current], apiUrl: apiUrl) != nil,
+                  MatchQuestion.isOpen(team: m.team, opponent: m.opponent, matches: matches) else { continue }
+            question = Question(recording: current, matches: matches.filter { $0.source != "camera" })
+            return
+        }
     }
 
     /// Today's matches as a choice, with Annan match last for one that is not
@@ -903,6 +907,7 @@ struct StartView: View {
                 // nothing else says that what waits can go now (#262, #286).
                 Task { await EventOutbox.shared.flush() }
                 RecordingUploader.shared.kick()
+                if case .unhealthy = backendStatus { loadMatches() }
             }
             backendStatus = .healthy
         }

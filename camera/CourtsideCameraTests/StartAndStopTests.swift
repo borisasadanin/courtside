@@ -77,6 +77,27 @@ final class StartAndStopTests: XCTestCase {
         XCTAssertEqual(platform.lines("DELETE"), [])
     }
 
+    func testAbandoningATimedOutRejoinStopsTheNewJoin() async throws {
+        let (start, box, match) = live(patience: 0.1)
+        var session = MatchSession.test(streamId: "s1")
+        session.stream?.joinId = "old"
+        match.begin(session, apiUrl: platform.url)
+        let previous = try XCTUnwrap(match.match)
+        platform.delay = 0.4
+        platform.next("POST /api/streams$", .init(json: [
+            "id": "s1", "joinId": "new", "name": "L", "rtmpUrl": "r", "hlsUrl": "h", "createdAt": "",
+        ]))
+        _ = try? await start.start(name: "L", opponent: "", team: "", matchId: nil, resumeStreamId: "s1")
+        await wait(0.7)
+        platform.delay = 0
+        match.leaveBroadcast()
+        start.giveUp(recovering: previous)
+        await box.flush()
+        XCTAssertTrue(platform.requests.contains { $0.method == "DELETE" && $0.json["joinId"] as? String == "new" })
+        XCTAssertNil(match.match?.streamId)
+        XCTAssertNotNil(match.match)
+    }
+
     // MARK: - B
 
     /// A stop still waiting in the outbox when the same match is started again.

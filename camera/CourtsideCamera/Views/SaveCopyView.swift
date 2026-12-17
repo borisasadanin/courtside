@@ -4,6 +4,7 @@ import UIKit
 /// Saves a recording as one film in Bilder or Filer, when the admin allows it (#284).
 struct SaveCopyView: View {
     let recording: StoredRecording
+    @ObservedObject private var store = RecordingStore.shared
     @ObservedObject private var club = Club.shared
     @Environment(\.dismiss) private var dismiss
 
@@ -31,6 +32,8 @@ struct SaveCopyView: View {
                 if isSaved {
                     Label("Kopian är sparad", systemImage: "checkmark.circle.fill")
                         .foregroundColor(.green)
+                } else if !permitted || (progress == nil && exported == nil && store[recording.id]?.hasFiles != true) {
+                    Text(RecordingCopy.Failure.unavailable.localizedDescription)
                 } else if let progress {
                     ProgressView(value: progress) { Text("Sätter ihop filmen. Ha appen öppen.") }
                 } else {
@@ -60,6 +63,12 @@ struct SaveCopyView: View {
             FileExporter(url: file.url) { isSaved = $0 }
                 .ignoresSafeArea()
         }
+        .onChange(of: permitted) { allowed in
+            if !allowed {
+                work?.cancel()
+                exported = nil
+            }
+        }
         .onDisappear {
             work?.cancel()
             UIApplication.shared.isIdleTimerDisabled = false
@@ -76,26 +85,36 @@ struct SaveCopyView: View {
         }
     }
 
+    private func allows(_ current: StoredRecording) -> Bool {
+        current.permitsExport(apiUrl: Pairing.shared.credentials?.apiUrl, clubAllows: club.allowsCopies)
+    }
+
+    private var permitted: Bool { store[recording.id].map(allows) == true }
+
+    private func checkPermission() throws {
+        try Task.checkCancellation()
+        guard permitted else { throw RecordingCopy.Failure.unavailable }
+    }
+
     private func save(_ target: Target) {
         error = nil
         progress = 0
         UIApplication.shared.isIdleTimerDisabled = true
-        let (manifest, folder) = (recording.manifest, RecordingStore.shared.folder(recording.id))
         work = Task {
             do {
-                let url = try await RecordingCopy.make(manifest, from: folder, free: RecordingSpace.free()) { share in
+                try await store.exportCopy(recording.id, allowed: allows, free: RecordingSpace.free()) { share in
                     Task { @MainActor in if progress != nil { progress = share } }
-                }
-                switch target {
-                case .photos:
-                    try await RecordingCopy.saveToPhotos(url)
-                    isSaved = true
-                case .files:
-                    exported = ExportedFile(url: url)
+                } deliver: { url in
+                    switch target {
+                    case .photos:
+                        try await RecordingCopy.saveToPhotos(url, checkPermission: checkPermission)
+                        isSaved = true
+                    case .files:
+                        exported = ExportedFile(url: url)
+                    }
                 }
             } catch {
-                self.error = error.localizedDescription
-                RecordingCopy.clean()
+                if permitted { self.error = error.localizedDescription }
             }
             progress = nil
             UIApplication.shared.isIdleTimerDisabled = false
