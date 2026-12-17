@@ -12,6 +12,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { isValidAdminToken, requireAdminAuth, requireViewerOrBroadcasterAuth } from "../auth.js";
 import { matches, minio, sponsors } from "../state.js";
+import { removeScheduledMatch } from "../erasure.js";
 import { MatchError, isMatchDate, type Match, type MatchInput } from "../matches.js";
 import { publicSponsorOf, sponsorsFor, type PublicSponsor } from "../sponsor-surfaces.js";
 import type { SponsorSettings } from "../sponsors.js";
@@ -90,7 +91,7 @@ export default async function matchRoutes(app: FastifyInstance): Promise<void> {
   app.delete<{ Params: { id: string } }>("/api/admin/matches/:id", async (request, reply) => {
     if (!requireAdminAuth(request, reply)) return;
     try {
-      await matches.remove(request.params.id);
+      await removeScheduledMatch(request.params.id);
       return reply.code(204).send();
     } catch (err) {
       return refuse(reply, err);
@@ -102,7 +103,7 @@ export default async function matchRoutes(app: FastifyInstance): Promise<void> {
     if (!requireAdminAuth(request, reply)) return;
     const match = await matches.get(request.params.id);
     if (!match) return reply.code(404).send({ error: "Matchen finns inte." });
-    const own = new Set(match.recordingIds);
+    const own = new Set(await matches.allRecordingIds(match.id));
     const clips = (await minio.readClipsIndex())
       .filter((c) => own.has(c.streamId))
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt))

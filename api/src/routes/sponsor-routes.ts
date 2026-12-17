@@ -201,12 +201,12 @@ export async function statsMatchOf(ctx: SponsorContext): Promise<MatchInfo | nul
     const meta = streamMeta.get(ctx.streamId);
     if (!meta) return null;
     ({ matchId, createdAt, homeTeam, awayTeam } = meta);
-    key = meta.matchId ?? ctx.streamId;
+    key = meta.matchId ?? meta.continues ?? ctx.streamId;
   } else if (ctx.vodId) {
     const vod = (await minio.readVodIndex().catch(() => [])).find((v) => v.id === ctx.vodId);
     if (!vod) return null;
     ({ matchId, createdAt, homeTeam, awayTeam } = vod);
-    key = vod.matchId ?? vod.id;
+    key = vod.matchId ?? vod.continues ?? vod.id;
   } else if (ctx.matchId) {
     matchId = key = ctx.matchId;
   }

@@ -37,6 +37,10 @@ export interface GuestClip {
   durationSeconds: number;
   createdAt: string;
   label?: string;
+  /** The recording it was cut from, and the star press it was made by (#267). Missing on older clips. */
+  streamId?: string;
+  clientId?: string;
+  pressedAt?: string;
 }
 
 export interface GuestSpace {
@@ -60,6 +64,8 @@ export interface GuestSpace {
   result?: { home: number; away: number };
   createdAt: string;
   clips: GuestClip[];
+  /** Files left under another space when its clips were moved here, still to be deleted. */
+  moved?: string[];
 }
 
 /** What the guest space needs to know about a match when it is created. */
@@ -70,6 +76,8 @@ export interface GuestMatchInfo {
   awayTeam: string;
   venue?: string;
   matchDate: string;
+  /** When its stream stopped, for a clip that arrives after that (#267). */
+  endedAt?: string;
 }
 
 export type GuestStorage = {
@@ -162,6 +170,15 @@ export class GuestSpaces {
     return undefined;
   }
 
+  /** The clip a star press has become, by the press's own id (#267). */
+  async findPress(clientId: string): Promise<{ space: GuestSpace; clip: GuestClip } | undefined> {
+    for (const space of await this.list()) {
+      const clip = space.clips.find((c) => c.clientId === clientId);
+      if (clip) return { space, clip };
+    }
+    return undefined;
+  }
+
   /**
    * Add a clip to the match's space, creating the space (and its code) if this
    * is the match's first opponent clip.  `spaceId` comes from spaceIdFor(), so
@@ -181,14 +198,17 @@ export class GuestSpaces {
           awayTeam: match.awayTeam,
           venue: match.venue,
           matchDate: match.matchDate,
+          endedAt: match.endedAt,
           createdAt: new Date().toISOString(),
           clips: [],
         };
         spaces.push(space);
       } else if (!space.streamIds.includes(match.streamId)) {
         space.streamIds.push(match.streamId);
-        // A restarted match is on again until its new stream stops.
-        space.endedAt = undefined;
+        // A restarted match is on again until its new stream stops. A clip
+        // that comes after that does not start it again.
+        if (!match.endedAt) space.endedAt = undefined;
+        else if (space.endedAt && space.endedAt < match.endedAt) space.endedAt = match.endedAt;
       }
       space.clips.push(clip);
       await this.write(spaces);
@@ -229,6 +249,72 @@ export class GuestSpaces {
         }
       }
       return changed;
+    });
+  }
+
+  /**
+   * The space turned out to be of another match against the same opponent: it
+   * stays, code and all. False when it cannot: other teams, clips from other
+   * recordings in it, or the match has a space already.
+   */
+  async renameMatch(spaceId: string, match: GuestMatchInfo): Promise<boolean> {
+    let done = false;
+    await this.update((spaces) => {
+      const space = spaces.find((s) => s.id === spaceId);
+      if (!space || space.awayTeam !== match.awayTeam || space.streamIds.some((id) => id !== match.streamId)) return false;
+      if (spaces.some((s) => s !== space && s.matchId === match.matchId)) return false;
+      Object.assign(space, { matchId: match.matchId, homeTeam: match.homeTeam, venue: match.venue, matchDate: match.matchDate });
+      done = true;
+      return true;
+    });
+    return done;
+  }
+
+  /**
+   * Move a recording's clips to the space of the match it turned out to be of,
+   * made with a new code when there is none. Their files are already copied to
+   * `toId`; the old ones are left for clearMoved. A space nobody has anything in
+   * goes, and its code with it.
+   */
+  async moveStream(fromId: string, toId: string, match: GuestMatchInfo): Promise<void> {
+    await this.update((spaces) => {
+      const from = spaces.find((s) => s.id === fromId);
+      if (!from || !from.streamIds.includes(match.streamId)) return false;
+      let to = spaces.find((s) => s.id === toId);
+      if (!to) {
+        to = {
+          id: toId, code: uniqueCode(spaces), matchId: match.matchId, streamIds: [],
+          homeTeam: match.homeTeam, awayTeam: match.awayTeam, venue: match.venue, matchDate: match.matchDate,
+          endedAt: match.endedAt, createdAt: from.createdAt, clips: [],
+        };
+        spaces.push(to);
+      } else if (to.endedAt && match.endedAt && to.endedAt < match.endedAt) {
+        to.endedAt = match.endedAt;
+      }
+      const clips = from.clips.filter((c) => c.streamId === match.streamId);
+      to.streamIds.push(match.streamId);
+      to.clips.push(...clips);
+      to.clips.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+      from.streamIds = from.streamIds.filter((id) => id !== match.streamId);
+      from.clips = from.clips.filter((c) => !clips.includes(c));
+      const gone = from.streamIds.length === 0;
+      if (gone) spaces.splice(spaces.indexOf(from), 1);
+      to.moved = [...(to.moved ?? []), ...(gone ? [guestPrefix(from.id)] : clips.map((c) => `${guestPrefix(from.id)}${c.id}.`))];
+      return true;
+    });
+  }
+
+  /** Delete what was left behind when a recording's clips were moved. */
+  async clearMoved(streamId: string): Promise<void> {
+    const space = (await this.list()).find((s) => s.streamIds.includes(streamId));
+    if (!space?.moved) return;
+    for (const prefix of space.moved) await this.storage.deletePrefix(prefix);
+    await this.update((spaces) => {
+      const found = spaces.find((s) => s.id === space.id);
+      if (!found?.moved) return false;
+      found.moved = found.moved.filter((p) => !space.moved!.includes(p));
+      if (found.moved.length === 0) delete found.moved;
+      return true;
     });
   }
 

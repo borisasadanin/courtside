@@ -73,7 +73,7 @@ function fakeMinio() {
       vods[i] = JSON.parse(JSON.stringify({ ...vods[i], ...update }));
       return true;
     }),
-    readFile: async (key: string) => (objects.has(key) ? String(objects.get(key)) : null),
+    readFileIfExists: async (key: string) => (objects.has(key) ? String(objects.get(key)) : null),
     downloadBuffer: async (key: string) => {
       if (!objects.has(key)) throw new Error(`NoSuchKey ${key}`);
       return Buffer.from(objects.get(key)!);

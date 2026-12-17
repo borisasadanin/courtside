@@ -9,6 +9,8 @@ import { formatTime, mediaUrl } from "./utils.js";
 import { authHeaders } from "./auth.js";
 import { stopListPolling } from "./streams.js";
 import { stopVodPolling } from "./vod.js";
+import { loadMatches, findMatch } from "./matches.js";
+import { REST_LATER_TEXT, restComesLater } from "./not-live.js";
 import { fetchClipsForStream } from "./highlights.js";
 import { unlockResumeSignal, playResumeSignal } from "./resume-signal.js";
 import { getViewerId } from "./viewer-id.js";
@@ -21,7 +23,7 @@ import {
 import { showCornerLogo, hideCornerLogo } from "./sponsor-corner.js";
 import {
   loadReplayMarkers, setReplayFragments, fetchReplayFragments, clearReplayMarkers, initReplayMarkers,
-  periodBreakSpans,
+  periodBreakSpans, replayResumesAt,
 } from "./replay-markers.js";
 import { replayStartClipsDue, crossedBreak, replayEndPosition } from "./replay-sponsor-rules.js";
 
@@ -1498,6 +1500,10 @@ async function endStream(stream) {
     if (state.currentStreamId !== id) return;
   }
   showOverlay("S\u00e4ndningen har avslutats", false);
+  // The camera may go on filming, and said so just now (#300). Nobody waits for the answer.
+  loadMatches({ force: true }).then(() => {
+    if (state.currentStreamId === id && ending && restComesLater(findMatch(stream?.matchId))) showOverlay(REST_LATER_TEXT, false);
+  });
   setTimeout(() => {
     if (state.currentStreamId === id) closePlayer();
   }, 2500);
@@ -1568,6 +1574,7 @@ async function playVodReel(s, surface, key, { resumeAt, play }) {
   await playSponsorReel(reel.clips, reel.teamName, { surface, vodId: s.vodId, skippable: true });
   if (!isCurrentVod(s)) return;
   reelPending = false;
+  if (surface !== "end") replayResumesAt(resumeAt);
   tryConnectVod({ startAt: resumeAt, play: playing });
 }
 

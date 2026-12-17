@@ -14,7 +14,8 @@ import { showImage } from "./images.js";
 import { club } from "./club.js";
 import { loadMatches, findMatch, upcomingMatches, describeMatch, downloadIcs } from "./matches.js";
 import { loadTeams } from "./teams.js";
-import { matchTeams, matchHead, matchName, spokenTeams, upcomingHead, teamFilter, focusedTeamFilter, focusTeamFilter, TEAM_FILTER_EVENT } from "./match-card.js";
+import { comesLater, restComesLater } from "./not-live.js";
+import { matchTeams, matchHead, matchName, spokenTeams, upcomingHead, notLiveLine, restLaterLine, teamFilter, focusedTeamFilter, focusTeamFilter, TEAM_FILTER_EVENT } from "./match-card.js";
 
 // ============================
 // Fetch & render
@@ -183,6 +184,10 @@ function renderSchedule(status, announced, liveIds = []) {
   );
   const list = filter.shown;
   const headline = status === "idle" ? list[0] : null;
+  // Not "it turns up here by itself" over a match that will not (#301)
+  if (headline && comesLater(headline)) {
+    dom.emptySub.textContent = "Nästa match sänds inte live. Reprisen hittar du under Repriser när den är klar.";
+  }
   const later = (headline ? list.slice(1) : list).slice(0, headline ? 3 : 4);
 
   const shown = JSON.stringify([status, filter.keys, filter.chosen, headline, later, liveIds, cardSponsorsKey()]);
@@ -234,7 +239,9 @@ function upcomingCard(match) {
   const card = document.createElement("div");
   card.className = "match-card";
   card.dataset.matchId = match.id;
-  card.append(upcomingHead(match), calendarButton(match));
+  card.append(upcomingHead(match));
+  if (comesLater(match)) card.append(notLiveLine());
+  card.append(calendarButton(match));
   return card;
 }
 
@@ -354,6 +361,10 @@ function streamCard(s, { withCamera }) {
       head.append(camera);
     }
     card.querySelector(".stream-card-body").prepend(head);
+  }
+  if (isStopped && restComesLater(findMatch(s.matchId))) {
+    card.classList.add("rest-later");
+    card.querySelector(".stream-card-body").append(restLaterLine({ inline: true }));
   }
   return card;
 }

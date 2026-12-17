@@ -12,8 +12,48 @@ Varje match får en omslagsbild: miniatyren från matchens första klipp, eller 
 tas när den stoppas. Medan en match sänds sparas en bild ur sändningen ungefär varje minut, så att livekortet
 visar vad som händer. Den bilden tas bort när sändningen slutar. Bilderna ur inspelningen syns bara med
 tittarkoden, precis som videon.
-Till varje match sparas också om varje paus var en periodvila eller en timeout, och till varje klipp var i
-matchen det börjar, så att reprisen kan hoppa dit.
+Till varje match sparas också om varje paus var en periodvila eller en timeout och när den började och slutade,
+och till varje klipp var i matchen det börjar, så att reprisen kan hoppa dit.
+
+Har appen stängts eller nätet försvunnit kan en match bestå av flera inspelningar. Varje inspelning sparar vilken
+kamera som filmade (kamerans id hos er, eller ett id för telefonen om den inte är parad) och vilken inspelning
+den fortsätter. På webben är de en film. Tar ni bort matchen raderas alla inspelningar i den, med klippen. Till
+inspelningen sparas också var det saknas bild, när det hände och hur länge. Vilken kamera det var visas inte för
+tittarna.
+
+Ett tryck på stjärnan som kommer fram sent, för att nätet var borta, klipps där det trycktes. Klippet sparar när
+det trycktes och ett slumpat id, så att samma tryck aldrig ger två klipp. Finns det ingen bild från den stunden
+väntar trycket i `config/pending-clips.json`: tid, lag, eventuell text och vilken inspelning det gäller. Det syns
+aldrig för tittarna, och raderas när det blir ett klipp eller när matchen tas bort.
+
+När ni tar bort en match, ett klipp eller en match ur spelschemat sparas dess id i `config/deleted-marks.json`, så att en telefon som
+skickar något senare inte kan ta tillbaka det. Där finns bara slumpade id:n och när de togs bort. Poster som är
+äldre än ett år rensas nästa gång något tas bort.
+
+Kameran kan spela in matchen på telefonen också. Den inspelningen är en reserv och ligger bara i appen, inte bland
+telefonens bilder. Behövs den, för att nätet försvann eller för att bilden är bättre än i sändningen, laddar appen
+upp den efter matchen. Den läggs i `uploads/<id>/` i er lagring och reprisen och klippen görs om med den.
+Telefonen raderar sin kopia när reprisen är klar, eller när plattformen säger att den inte behövs. I samma mapp
+ligger en lista över inspelningen: lag, datum, kamerans namn, och när någon tryckte på stjärnan, paus eller satte
+resultatet.
+
+Fotografen kan svara på vilken match det var, eller sätta resultatet, när reprisen redan finns. Då flyttas
+reprisen, klippen och motståndarens klipp till rätt match. Är det ett annat motståndarlag får de en ny kod, och
+den gamla slutar visa klippen.
+
+- Går delar av inspelningen inte att läsa, och sändningen saknar bild där, behåller telefonen sin kopia även om
+  reprisen byts.
+- Den gamla reprisen och det uppladdade raderas sju dagar efter att reprisen byttes. Saknas reprisen då utan att
+  ni har tagit bort den, ligger allt kvar.
+- En uppladdning som inte rörts på 30 dagar raderas.
+- Motståndarens klipp försvinner 14 dagar efter matchen som vanligt, även om de gjordes först efter uppladdningen.
+- Tar ni bort matchen raderas det uppladdade direkt, och telefonen får veta det om den försöker skicka mer. En
+  uppladdning som pågick just då rensas inom en timme. Detsamma gäller en match som inte sändes och som ni tar
+  bort ur spelschemat innan inspelningen har kommit.
+
+Vilka inspelningar som är på väg står i `config/recordings.json`: kameran, lagen, datumet och hur långt den har
+kommit, och vad telefonen senast sa om match och resultat. Det kan bara admin se. När matchen tas bort finns bara slumpade id:n kvar där. Posten försvinner efter ett år.
+
 Tas en match bort försvinner resultatet och bilderna med den. Inställningar och koder ligger i `<klubbnamn>config`.
 
 Lagen under *Hantera → Lag* ligger i samma lagring: listan i `config/teams.json` och varje lags logga i
@@ -24,14 +64,20 @@ Lagen från matcher som spelades in innan registret fanns läggs in i registret 
 uppdateras. Att det är gjort noteras i `config/backfill.json`, så att ett lag ni tar bort inte kommer tillbaka.
 
 Matcherna under *Hantera → Matcher* ligger i `config/matches.json`: datum, tid, plats och de två lagen (lagets
-id i registret och dess namn). Varje inspelning vet vilken match den hör till. En match som filmats utan att
-väljas i schemat läggs in där av sig själv. Resultatet ligger kvar på inspelningen, och matchen visar det från
+id i registret och dess namn), och om matchen inte sänds utan läggs upp efteråt. Slutar en kamera sända men
+fortsätter spela in sparas när den sa det och vilken kamera det var. Tittarna ser bara att hela matchen läggs
+upp efteråt, i högst 14 dagar.
+Varje inspelning vet vilken match den hör till. En match som filmats utan att väljas i schemat läggs in där av
+sig själv. Resultatet ligger kvar på inspelningen, och matchen visar det från
 sin senaste inspelning som har ett. En match utan inspelningar kan tas bort under Matcher. Har den inspelningar
 tar ni bort dem under *Inspelningar*, så att raderingsloggen gäller. Schemat syns bara med tittarkoden. Tas
 Courtside bort följer schemat med.
 Undantaget är en delad matchlänk: förhandsbilden i chatten visar utan kod lagen, datumet och resultatet.
 Bilden ritas av Courtside och visar inga personer, och den sparas inte i lagringen. Själva matchen kräver
 fortfarande tittarkoden.
+
+Till varje parad kamera sparas, förutom namnet, om den får spara kopior av inspelningar utanför appen. Det är
+avstängt tills ni slår på det.
 
 Sponsorerna under *Hantera → Sponsring* ligger i samma lagring, i `config/sponsors.json` (version 2). Där
 finns varje sponsor med namn, länk, paket, vilka lag den gäller (inga lag betyder hela klubben), ytor som

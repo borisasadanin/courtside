@@ -11,7 +11,7 @@
 import { CONFIG } from "./config.js";
 import { state } from "./state.js";
 import { escapeHtml } from "./utils.js";
-import { qrSvg } from "./devices.js";
+import { qrSvg, copiesChoice } from "./devices.js";
 
 function adminHeaders(json = false) {
   const headers = { "X-Admin-Token": state.adminToken };
@@ -87,6 +87,7 @@ export function openInviteForm() {
         autocomplete="off" placeholder="t.ex. Anna – P13" required>
       <p class="pair-instructions invite-help">Namnet blir kamerans namn, så att du vet vems den är.
         Inbjudan gäller i 3 dagar och kan kopplas till en kamera.</p>
+      ${copiesChoice("inviteCopies")}
       <p class="invite-error hidden" id="inviteError" role="alert"></p>
       <div class="invite-actions">
         <button type="button" class="device-revoke" id="inviteCancel">Avbryt</button>
@@ -99,7 +100,7 @@ export function openInviteForm() {
   document.getElementById("inviteCancel").addEventListener("click", closeInvitePanel);
   document.getElementById("inviteForm").addEventListener("submit", (e) => {
     e.preventDefault();
-    createInvite(input.value);
+    createInvite(input.value, document.getElementById("inviteCopies").checked);
   });
 }
 
@@ -117,7 +118,7 @@ function showFormError(message) {
   el.classList.remove("hidden");
 }
 
-async function createInvite(rawName) {
+async function createInvite(rawName, allowCopies) {
   const name = rawName.trim();
   if (!name) {
     showFormError("Skriv vems kamera det är.");
@@ -133,7 +134,7 @@ async function createInvite(rawName) {
     const res = await fetch(`${CONFIG.API_URL}/api/devices/invites`, {
       method: "POST",
       headers: adminHeaders(true),
-      body: JSON.stringify({ name }),
+      body: JSON.stringify({ name, allowCopies }),
     });
     const body = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(body.message || `HTTP ${res.status}`);
@@ -234,7 +235,7 @@ export async function loadInvites(devices) {
       <div class="device-row invite-row" data-status="${escapeHtml(i.status)}">
         <div class="device-info">
           <span class="device-name">${escapeHtml(i.name)}</span>
-          <span class="device-meta">${meta}</span>
+          <span class="device-meta">${meta}${i.status === "pending" && i.allowCopies ? " · får spara utanför appen" : ""}</span>
         </div>
         ${
           i.status === "pending"

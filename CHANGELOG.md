@@ -18,6 +18,33 @@ from that. Recordings and settings stay in the club's storage and are not touche
 
 From the moment the tag is pushed, new platforms get it (within five minutes).
 
+## v0.14.0 — 2026-12-17
+
+Matchen blir hel även när nätet försvinner (#255). Det här är plattformens och webbplatsens del. Inspelningen på
+telefonen kräver också en ny version av kameraappen.
+
+- **En match, en film.** Försvinner nätet eller stängs appen mitt i matchen blir delarna ändå en enda repris per
+  kamera, med gemensamma höjdpunkter och ett resultat (#261, #264–#266).
+- **Avbrott syns.** Tidslinjen i reprisen visar var det saknas bild och hur länge (#263, #270).
+- **Inga tappade höjdpunkter.** Ett tryck på stjärnan som kommer fram sent klipps där det trycktes, och samma
+  tryck ger aldrig två klipp. Pauser och resultat hamnar också på rätt tid (#267, #268).
+- **Telefonens inspelning blir reprisen.** Kameran kan spela in på telefonen samtidigt som den sänder. Saknar
+  sändningen bild, eller är inspelningen bättre, laddas den upp efter matchen. Reprisen och höjdpunkterna görs om
+  med den, och delade länkar fortsätter fungera. Det kan ta några timmar. Den gamla reprisen raderas efter sju
+  dagar (#258, #285, #288–#292).
+- **Filma utan att sända.** En match som bara spelats in på telefonen blir en repris på rätt match. Fotografen kan
+  svara på vilken match det var, eller sätta resultatet, även efteråt. Då flyttas reprisen, höjdpunkterna och
+  motståndarens klipp dit. Ett nyare resultat från admin skrivs aldrig över (#298).
+- **Läggs upp efteråt.** Markera en match som inte ska sändas, så ser tittarna "Matchen sänds inte live. Den läggs
+  upp efter matchen." Slutar kameran sända men fortsätter spela in står det "Sändningen är avslutad. Hela matchen
+  läggs upp efteråt." tills reprisen är klar, i högst 14 dagar (#300, #301).
+- **Se vad som är på väg.** Admin ser vilka inspelningar som laddas upp från kamerorna, hur långt de har kommit
+  och om något gick fel (#295).
+- **Kopior utanför appen.** Inspelningen ligger bara i kameraappen. Under *Kameror* kan admin tillåta att en kamera
+  sparar kopior utanför den. Det är avstängt från början (#283).
+- **Borttaget är borttaget.** Tar ni bort en match eller ett klipp kan en telefon som skickar något senare inte ta
+  tillbaka det (#267, #285).
+
 ## v0.13.1 — 2026-12-17
 
 - **Tydlig "Logga ut"-knapp.** Uppe till höger finns nu en knapp med text i stället för en svag ikon. Den syns för

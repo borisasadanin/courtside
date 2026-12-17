@@ -1,5 +1,7 @@
 export interface StreamInfo {
   id: string;
+  /** Identifies this particular start on the stream, including a rejoin (#307). */
+  joinId: string;
   name: string;
   rtmpUrl: string;
   hlsUrl: string;
@@ -9,6 +11,10 @@ export interface StreamInfo {
   awayTeam?: string;
   /** The match the recording belongs to (ABL-048). */
   matchId?: string;
+  /** The recording part the camera sends to now (#261). */
+  partNumber?: number;
+  /** Set when the camera came back to a stream that was still on (#261). */
+  resumed?: true;
 }
 
 export interface StreamPublicInfo {
@@ -50,6 +56,8 @@ export interface CreateStreamBody {
   team?: string;
   /** A match from the schedule (ABL-048). Its teams and venue then win over team and opponent. */
   matchId?: string;
+  /** "Fortsätt matchen": go back to this stream if it is still on (#261). */
+  resumeStreamId?: string;
 }
 
 export interface RestreamerProcess {
@@ -86,12 +94,33 @@ export interface HighlightClip {
    * so the replay can mark where the clip starts. Missing on clips made before ABL-046.
    */
   startSegment?: string;
+  /** The star press's own id, from the camera. The same press never makes two clips (#267). */
+  clientId?: string;
+  /** When the star was pressed (ISO), by the camera's clock. */
+  pressedAt?: string;
+}
+
+/** Picture that is missing from a recording, and was not a pause (#263). */
+export interface RecordingGap {
+  /** File name of the first segment after the gap. */
+  before: string;
+  /** The recording that segment is in; left out for the film's first recording. */
+  recording?: string;
+  /** How many seconds are missing, rounded. */
+  seconds: number;
+  /** When the picture was lost (ISO). */
+  startedAt: string;
 }
 
 /** A pause in a recording. `n` names its segments in the stitched playlist: pause{n}_seg_*.ts. */
 export interface RecordedPause {
   n: number;
   type: "period" | "timeout";
+  /** When the pause began and ended (ISO). Missing on older recordings. */
+  at?: string;
+  resumedAt?: string;
+  /** In the public API, the recording of a film it is in; left out for the first. */
+  recording?: string;
 }
 
 /**
@@ -127,4 +156,12 @@ export interface VodEntry {
   pauses?: RecordedPause[];
   /** The match in the schedule (ABL-048). Missing on recordings made before it. */
   matchId?: string;
+  /** The camera that filmed it: its paired id, else "app:<deviceId>" (#264). */
+  cameraId?: string;
+  /** The first recording of the film this one continues (#264). */
+  continues?: string;
+  /** Where picture is missing, in order (#263). */
+  gaps?: RecordingGap[];
+  /** Its replay is made from this local recording of the camera's, since then (#292). */
+  localRecording?: { id: string; at: string };
 }

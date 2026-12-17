@@ -20,6 +20,7 @@
 import { teamFor, teamBadge, teamKey } from "./teams.js";
 import { cardSponsorLine } from "./sponsor-logos.js";
 import { formatMatchWhen, localToday } from "./matches.js";
+import { NOT_LIVE_TEXT, REST_LATER_TEXT } from "./not-live.js";
 
 /**
  * A match's two teams, own team first: the schedule's, or else the names on
@@ -131,6 +132,22 @@ export function upcomingHead(match, { pill } = {}) {
   const teams = matchTeams(match);
   const spoken = [spokenTeams(teams), pill?.spoken, spokenWhen(match), match.venue].filter(Boolean).join(", ");
   return matchHead(teams, { pill, parts: [formatMatchWhen(match), match.venue], spoken });
+}
+
+/** "Matchen sänds inte live. Den läggs upp efter matchen." (#301) */
+export function notLiveLine() {
+  const line = document.createElement("p");
+  line.className = "mc-not-live";
+  line.textContent = NOT_LIVE_TEXT;
+  return line;
+}
+
+/** "Sändningen är avslutad. Hela matchen läggs upp efteråt." (#300). `inline` inside a button. */
+export function restLaterLine({ inline = false } = {}) {
+  const line = document.createElement(inline ? "span" : "p");
+  line.className = "mc-not-live";
+  line.textContent = REST_LATER_TEXT;
+  return line;
 }
 
 // ============================

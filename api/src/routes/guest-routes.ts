@@ -18,6 +18,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { createGuestToken, requireGuestAuth } from "../auth.js";
 import { guestSpaces, minio } from "../state.js";
+import { resultsByRecording } from "../films.js";
 import { clubManifest } from "../club-config.js";
 import {
   deleteAfter,
@@ -90,9 +91,9 @@ function newestFirst(clips: GuestClip[]): GuestClip[] {
 /** The result as it is now: the recording's, which admin may correct, else the space's copy. */
 async function currentResult(space: GuestSpace): Promise<{ home: number; away: number } | null> {
   try {
-    const vods = await minio.readVodIndex();
+    const results = resultsByRecording(await minio.readVodIndex());
     for (const streamId of [...space.streamIds].reverse()) {
-      const result = vods.find((v) => v.id === streamId)?.result;
+      const result = results.get(streamId);
       if (result) return { home: result.home, away: result.away };
     }
   } catch {

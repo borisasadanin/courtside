@@ -5,19 +5,18 @@ import rateLimit from "@fastify/rate-limit";
 
 import { config, validateConfig } from "./config.js";
 import { clubManifest, defaultHomeTeam, defaultAwayTeam } from "./club-config.js";
-import { initServices, streamMeta, collectors, teams, guestSpaces, sponsors, sponsorQueue, sponsorStats, coupons } from "./state.js";
+import { initServices, streamMeta, teams, guestSpaces, sponsors, sponsorQueue, sponsorStats, coupons, recordings } from "./state.js";
 import { sweepCoupons } from "./coupon-log.js";
 import { clubDate } from "./matches.js";
 import { startGuestCleanup } from "./guest-cleanup.js";
 import { restoreStreamMeta } from "./stream-meta-store.js";
-import { SegmentCollector } from "./segment-collector.js";
 import { RestreamerClient } from "./restreamer.js";
 import { OscInstanceManager } from "./osc-manager.js";
 import { MinioClient } from "./minio.js";
 
 // Route plugins
 import authRoutes from "./routes/auth-routes.js";
-import streamRoutes from "./routes/streams.js";
+import streamRoutes, { recoverAfterRestart } from "./routes/streams.js";
 import vodRoutes from "./routes/vod.js";
 import adminRoutes from "./routes/admin.js";
 import restreamerRoutes from "./routes/restreamer-routes.js";
@@ -36,11 +35,13 @@ import { checkShareFilters } from "./share-image.js";
 import guestAdminRoutes from "./routes/guest-admin-routes.js";
 import guestRoutes from "./routes/guest-routes.js";
 import offerRoutes from "./routes/offer-routes.js";
+import recordingRoutes from "./routes/recording-routes.js";
 import sponsorRoutes from "./routes/sponsor-routes.js";
 import { Setup } from "./setup.js";
 import { Branding } from "./club-branding.js";
 import { VERSION } from "./version.js";
 import { startLivePictures } from "./match-images.js";
+import { startPendingClips } from "./late-clips.js";
 import { backfillTeams } from "./team-backfill.js";
 
 // --- Validate required env vars (exits on failure) ---
@@ -120,6 +121,7 @@ await app.register(guestAdminRoutes);
 await app.register(guestRoutes);
 await app.register(sponsorRoutes);
 await app.register(offerRoutes);
+await app.register(recordingRoutes);
 
 const webRoot = webDistDir();
 await app.register(shareRoutes, { branding, webRoot });
@@ -145,7 +147,11 @@ app.get("/health", async () => {
     version: VERSION,
     // What this backend can do, so a newer camera app knows what to offer.
     // "guest-spaces": a clip can go to the opponent's guest space (#50).
-    features: ["guest-spaces"],
+    // "late-clips": a highlight, pause or result may arrive late (#267, #268).
+    // "match-resume": a camera can go back to its match, and what it films is
+    // one film (#261, #264).
+    // "recordings": a camera's local recording can be uploaded (#285).
+    features: ["guest-spaces", "late-clips", "match-resume", "recordings"],
     components: {
       restreamer: restreamerState,
       minio: minioReachable ? "ok" : "unreachable",
@@ -231,11 +237,18 @@ sponsorStats.start();
 // transcoded now (#92). In the background, like the rest of start-up's chores.
 sponsorQueue.resume().catch((err) => console.error("Could not resume sponsor clips:", err));
 
+// The cameras' local recordings: go on where the last process stopped, and
+// delete what has been kept long enough, now and every hour (#289, #295).
+recordings.start();
+
 // Start background health polling for Restreamer
 oscManager.startBackgroundPolling();
 
 // A picture of each live stream about once a minute, for its card (ABL-045)
 startLivePictures(app.log);
+
+// Highlights waiting for their picture are tried again while their stream is on (#267)
+startPendingClips(app.log);
 
 // --- Recover streams that were running when this process last stopped ---
 //
@@ -244,28 +257,18 @@ startLivePictures(app.log);
 // checkpointed, so both the stitching and the collection can carry on.
 try {
   const restored = await restoreStreamMeta(minio, app.log);
-  for (const streamId of restored) {
+  await Promise.all(restored.map(async (streamId) => {
     const meta = streamMeta.get(streamId);
-    if (!meta) continue;
+    if (!meta) return;
     if (meta.pausedAt) {
       // A paused stream resumes on request. Count it, so the instance it is
       // waiting on is not shut down as idle.
       oscManager.streamPaused();
-      continue;
+      return;
     }
 
-    const timeline = await SegmentCollector.readCheckpoint(minio, streamId, meta.partNumber);
-    const collector = new SegmentCollector(
-      streamId,
-      () => restreamer.baseUrlValue,
-      minio,
-      app.log,
-      meta.partNumber,
-      timeline,
-    );
-    collector.start();
-    collectors.set(streamId, collector);
-  }
+    await recoverAfterRestart(streamId, meta, app.log);
+  }));
 } catch (err) {
   app.log.error(err, "Stream recovery failed — previous recordings may need manual stitching");
 }

@@ -25,6 +25,27 @@ const DEVICE_INDEX_KEY = "devices.json";
 const INVITE_INDEX_KEY = "device-invites.json";
 const STREAM_META_KEY = "active-streams.json";
 
+/** Folders that hold everyone's, and how much of a path names one thing in them. */
+const SHARED_FOLDERS: Record<string, number> = { config: 3, clips: 2, guest: 2, uploads: 2, sponsors: 2 };
+
+/**
+ * Throws unless this prefix names one thing: a recording, a clip, an upload. An
+ * id that is empty, or that is the name of one of the platform's own folders,
+ * would otherwise delete every match, clip or setting there is. Whoever builds
+ * the prefix checks the id; this is for the day one of them does not.
+ */
+export function assertOneThing(prefix: string): void {
+  const parts = prefix.split("/");
+  const last = parts.pop()!;
+  // "<folder>/" or "<folder>/<id>.", never half a name: "clips/ab" is also "clips/abc/"
+  const whole = last === "" || /^[^.].*\.$/.test(last);
+  const named = [...parts, ...(last ? [last] : [])];
+  const odd = parts.length === 0 || named.some((part) => part === "" || /^\.+$/.test(part));
+  if (!whole || odd || named.length < (Object.hasOwn(SHARED_FOLDERS, named[0]) ? SHARED_FOLDERS[named[0]] : 1)) {
+    throw new Error(`Refusing to delete everything under "${prefix}"`);
+  }
+}
+
 export class MinioClient {
   private s3: S3Client;
   private endpoint: string;
@@ -269,6 +290,21 @@ export class MinioClient {
     });
   }
 
+  /**
+   * Change one clip and persist (mutex-protected). Returns false when there is
+   * no such clip, so one deleted meanwhile is never brought back (#290).
+   */
+  async updateClipEntry(id: string, update: Partial<HighlightClip>): Promise<boolean> {
+    return this.withLock(async () => {
+      const entries = await this.readClipsIndex();
+      const idx = entries.findIndex((c) => c.id === id);
+      if (idx === -1) return false;
+      entries[idx] = { ...entries[idx], ...update };
+      await this.writeClipsIndex(entries);
+      return true;
+    });
+  }
+
   // ============================
   // Live stream metadata
   // ============================
@@ -503,8 +539,35 @@ export class MinioClient {
     return keys;
   }
 
+  /** Every object whose key starts with prefix, with its size in bytes. */
+  async listSizes(prefix: string): Promise<Map<string, number>> {
+    const sizes = new Map<string, number>();
+    let continuationToken: string | undefined;
+    do {
+      const res = await this.s3.send(
+        new ListObjectsV2Command({ Bucket: BUCKET, Prefix: prefix, ContinuationToken: continuationToken })
+      );
+      for (const o of res.Contents || []) if (o.Key) sizes.set(o.Key, o.Size ?? 0);
+      continuationToken = res.NextContinuationToken;
+    } while (continuationToken);
+    return sizes;
+  }
+
+  /** Delete these objects, a thousand at a time as S3 allows. */
+  async deleteKeys(keys: string[]): Promise<void> {
+    for (let i = 0; i < keys.length; i += 1000) {
+      await this.s3.send(
+        new DeleteObjectsCommand({
+          Bucket: BUCKET,
+          Delete: { Objects: keys.slice(i, i + 1000).map((Key) => ({ Key })), Quiet: true },
+        })
+      );
+    }
+  }
+
   /** Delete every object whose key starts with prefix. Returns how many. */
   async deletePrefix(prefix: string): Promise<number> {
+    assertOneThing(prefix);
     let deleted = 0;
     let continuationToken: string | undefined;
 

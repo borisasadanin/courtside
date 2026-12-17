@@ -4,6 +4,7 @@
 import type { FastifyInstance } from "fastify";
 import { requireAdminAuth } from "../auth.js";
 import { config } from "../config.js";
+import { groupFilms, presentFilm } from "../films.js";
 import { minio, oscManager, streamMeta } from "../state.js";
 import { orphanClips, readDeletionLog } from "../erasure.js";
 import { runPreflight, overallStatus } from "../preflight.js";
@@ -17,20 +18,21 @@ export default async function adminRoutes(app: FastifyInstance): Promise<void> {
 
     try {
       const [entries, clips] = await Promise.all([minio.readVodIndex(), minio.readClipsIndex()]);
-      const stoppedEntries = entries.filter((e) => e.stoppedAt);
-      const storageInfo = await minio.getStorageInfo(stoppedEntries);
+      // One row per film, however many recordings it is made of (#266)
+      const films = groupFilms(entries)
+        .map((recordings) => ({ recordings, film: presentFilm(recordings) }))
+        .filter(({ film }) => film.stoppedAt);
+      const storageInfo = await minio.getStorageInfo(films.flatMap(({ recordings }) => recordings));
+      const sizes = new Map(storageInfo.vods.map((v) => [v.id, v.sizeBytes]));
       const clipSummary = (c: (typeof clips)[number]) => ({ id: c.id, label: c.label, createdAt: c.createdAt, thumbnailUrl: c.thumbnailUrl });
 
       // Merge VOD metadata with size info
-      const vods = stoppedEntries
-        .map((entry) => {
-          const sizeInfo = storageInfo.vods.find((v) => v.id === entry.id);
-          return {
-            ...entry,
-            sizeBytes: sizeInfo?.sizeBytes || 0,
-            clips: clips.filter((c) => c.streamId === entry.id).map(clipSummary),
-          };
-        })
+      const vods = films
+        .map(({ film }) => ({
+          ...film,
+          sizeBytes: film.recordingIds.reduce((sum, id) => sum + (sizes.get(id) || 0), 0),
+          clips: clips.filter((c) => film.recordingIds.includes(c.streamId)).map(clipSummary),
+        }))
         .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
 
       const capacityBytes = config.MINIO_STORAGE_CAPACITY_GB * 1024 * 1024 * 1024;

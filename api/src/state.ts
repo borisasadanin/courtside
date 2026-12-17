@@ -1,6 +1,7 @@
 /**
  * Shared in-memory state — imported by route modules.
  */
+import { availableParallelism, loadavg } from "node:os";
 import { RestreamerClient } from "./restreamer.js";
 import { OscInstanceManager } from "./osc-manager.js";
 import { MinioClient } from "./minio.js";
@@ -13,6 +14,9 @@ import { SponsorTranscodeQueue } from "./sponsor-transcode.js";
 import { scaleLogo } from "./sponsor-logo.js";
 import { SponsorStats } from "./sponsor-stats.js";
 import { CouponStore } from "./coupons.js";
+import { PendingClips } from "./pending-clips.js";
+import { DeletedMarks } from "./deleted-marks.js";
+import { Recordings } from "./recordings.js";
 import type { SegmentCollector } from "./segment-collector.js";
 import type { HighlightClip, RecordedPause } from "./types.js";
 
@@ -31,6 +35,10 @@ export interface StreamMeta {
    */
   endedBy?: "camera" | "cleanup";
   deviceId?: string;
+  /** The camera, as on its recording: the paired device's id, else "app:<deviceId>" (#264). */
+  cameraId?: string;
+  /** The first recording of the film this one continues (#264). */
+  continues?: string;
   wasLive?: boolean;
   /** ISO timestamp when stream was paused (undefined = not paused) */
   pausedAt?: string;
@@ -57,6 +65,14 @@ export interface StreamMeta {
    * still trying to reconnect keeps its stream from being cleaned up.
    */
   cameraSeenAt?: number;
+  /**
+   * When the camera last started or came back to this stream (ISO). A stop or
+   * pause it queued before that, and sends with its `at`, is from before an app
+   * restart and must not end what it has just resumed.
+   */
+  joinedAt?: string;
+  /** The last successful start; survives a server restart with the stream (#307). */
+  joinId?: string;
   /** When the Restreamer process was last seen running (ms since epoch). */
   lastRunningAt?: number;
 }
@@ -95,6 +111,13 @@ export let sponsorStats: SponsorStats;
 /** The offers' coupons — see coupons.ts (#207). */
 export let coupons: CouponStore;
 
+/** Highlights waiting for their picture — see pending-clips.ts (#267). */
+export let pendingClips: PendingClips;
+/** Matches and clips deleted on purpose — see deleted-marks.ts. */
+export let deletedMarks: DeletedMarks;
+/** The cameras' local recordings, on their way to becoming replays — see recordings.ts (#285). */
+export let recordings: Recordings;
+
 export function initServices(r: RestreamerClient, m: MinioClient, o: OscInstanceManager): void {
   restreamer = r;
   minio = m;
@@ -114,4 +137,13 @@ export function initServices(r: RestreamerClient, m: MinioClient, o: OscInstance
     log: { warn: (obj, msg) => console.warn(msg, obj) },
   });
   coupons = new CouponStore(m);
+  pendingClips = new PendingClips(m);
+  deletedMarks = new DeletedMarks(m);
+  recordings = new Recordings({
+    storage: m, pendingClips, deletedMarks, guestSpaces, matches,
+    streams: streamMeta, liveClips: clipsByStream, log: console, now: () => Date.now(),
+    // A broadcast that is on, or a machine with more to do than it can: sponsor
+    // films, highlights being cut, or whatever else runs beside the platform.
+    busy: () => collectors.size > 0 || loadavg()[0] > availableParallelism(),
+  });
 }
