@@ -4,7 +4,7 @@
 import { CONFIG } from "./config.js";
 import { state, dom } from "./state.js";
 import { escapeHtml, formatDuration, formatDate, formatBytes } from "./utils.js";
-import { logoutViewer } from "./auth.js";
+import { showHeaderLogout } from "./auth.js";
 import { loadDevices, startPairing } from "./devices.js";
 import { openInviteForm } from "./invites.js";
 import { maybeShowCameraGuide, openCameraGuide, resetCameraGuide } from "./onboarding.js";
@@ -37,7 +37,7 @@ function adminHeaders() {
 
 export function activateAdmin() {
   dom.adminTab.classList.remove("hidden");
-  dom.headerLogout.classList.remove("hidden");
+  showHeaderLogout();
   dom.pinView.classList.add("hidden");
   dom.tabNav.classList.remove("hidden");
   if (onSwitchTab) onSwitchTab("admin");
@@ -63,7 +63,7 @@ export function showAdminPage(name) {
   dom.adminView.querySelectorAll("[data-admin-page]").forEach((page) => {
     page.classList.toggle("hidden", page.dataset.adminPage !== name);
   });
-  // The title and logout belong to the overview; sections have their own back button.
+  // The title belongs to the overview; sections have their own back button.
   dom.adminView.querySelector(".admin-header").classList.toggle("hidden", name !== "overview");
   // A camera may have paired through an invite since the view was loaded.
   if (name === "cameras") loadDevices();
@@ -591,8 +591,6 @@ export async function checkAdminSession() {
 // ============================
 
 function bindAdminEvents() {
-  dom.adminLogout.addEventListener("click", logoutViewer);
-
   dom.adminView.querySelectorAll("[data-admin-open]").forEach((btn) => {
     btn.addEventListener("click", () => showAdminPage(btn.dataset.adminOpen));
   });

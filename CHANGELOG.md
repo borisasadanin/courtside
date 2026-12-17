@@ -45,6 +45,12 @@ telefonen kräver också en ny version av kameraappen.
 - **Borttaget är borttaget.** Tar ni bort en match eller ett klipp kan en telefon som skickar något senare inte ta
   tillbaka det (#267, #285).
 
+## v0.13.1 — 2026-12-17
+
+- **Tydlig "Logga ut"-knapp.** Uppe till höger finns nu en knapp med text i stället för en svag ikon. Den syns för
+  både tittare och admin, så att man lätt kommer ut och kan logga in med en annan kod. Den tidigare knappen i
+  *Hantera* är borttagen. Där det inte krävs kod för att titta står det "Logga in" (#328).
+
 ## v0.13.0 — 2026-11-29
 
 Erbjudanden, kuponger och sponsorsidor (#202).

@@ -1,12 +1,12 @@
 // Every word on the landing page, in Swedish and English. page.mjs lays them
-// out; build.mjs writes public/index.html (sv) and public/en/index.html (en).
+// out; build.mjs writes public/index.html (en) and public/sv/index.html (sv).
 //
 // Numbers here follow docs/cost.md: 31 tokens/day base, ≈7 tokens per
 // broadcast hour plus a quarter of an hour of standby, Personal 40 tokens/day ≈ 10 games a
 // month. Change them there first.
 
 export const sv = {
-  lang: "sv", path: "/", other: { path: "/en/", label: "English", flag: "🇬🇧", code: "EN" },
+  lang: "sv", path: "/sv/", other: { path: "/", label: "English", flag: "🇬🇧", code: "EN" },
   title: "Courtside – livesänd lagets matcher från mobilen",
   description: "Livesänd lagets matcher med en iPhone. Matchen i webbläsaren, highlights direkt och allt sparat. Ingen app för tittarna, ingen reklam. Drift från 15 € i månaden.",
   locale: "sv_SE", image: "/og-image.png", imageAlt: "Courtside – livesändning för idrottsföreningar",
@@ -41,7 +41,7 @@ export const sv = {
     chips: ["Ingen app för tittarna", "Ingen reklam", "Filmerna är föreningens"],
   },
 
-  // Shown only at /#gast, where the share page for another club's guest clip links.
+  // Shown only at /sv/#gast, where the share page for another club's guest clip links.
   guest: {
     h: "Har ni fått highlights från en annan klubb?",
     p: "Så startar ni er egen. Ställ en iPhone på stativet och tryck på en knapp: ert lag får livesändning, highlights direkt och alla matcher sparade. Gratis att använda, ni betalar bara för driften.",
@@ -268,7 +268,7 @@ export const sv = {
 };
 
 export const en = {
-  lang: "en", path: "/en/", other: { path: "/", label: "Svenska", flag: "🇸🇪", code: "SV" },
+  lang: "en", path: "/", other: { path: "/sv/", label: "Svenska", flag: "🇸🇪", code: "SV" },
   title: "Courtside – livestream your team's games from a phone",
   description: "Livestream your team's games from an iPhone. Watch in any browser, instant highlights and every game saved. No viewer app, no ads. Hosting from €15 a month.",
   locale: "en_GB", image: "/og-image-en.png", imageAlt: "Courtside – live streaming for sports clubs",
@@ -303,7 +303,7 @@ export const en = {
     chips: ["No app for viewers", "No ads", "Your club owns the videos"],
   },
 
-  // Shown only at /en/#gast, where the share page for another club's guest clip links.
+  // Shown only at /#gast, where the share page for another club's guest clip links.
   guest: {
     h: "Got highlights from another club?",
     p: "Here's how to start your own. Put an iPhone on a tripod and press one button: your team gets live streams, instant highlights and every game saved. Free to use, you only pay for hosting.",

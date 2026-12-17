@@ -1,5 +1,5 @@
-// Writes the landing page in every language: public/index.html (Swedish) and
-// public/en/index.html (English). Run with `npm run pages` after editing
+// Writes the landing page in every language: public/index.html (English, the
+// default) and public/sv/index.html (Swedish). Run with `npm run pages` after editing
 // page.mjs, strings.mjs or films.html, and commit the output.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { page } from "./page.mjs";
