@@ -5,6 +5,7 @@
  */
 import type { MinioClient } from "./minio.js";
 import type { FastifyBaseLogger } from "fastify";
+import { PartScoreboard, type SegmentScoreboard } from "./scoreboard.js";
 
 interface ParsedSegment {
   filename: string;
@@ -105,6 +106,8 @@ export class SegmentCollector {
   private run = 0;
   /** The media sequence of the last playlist read, to notice a restart. */
   private lastMediaSequence: number | null = null;
+  /** The hall's scoreboard, when the camera sends it in the picture. */
+  private scoreboard: PartScoreboard;
 
   constructor(
     streamId: string,
@@ -133,6 +136,7 @@ export class SegmentCollector {
     this.minio = minio;
     this.logger = logger;
     this.partNumber = partNumber;
+    this.scoreboard = new PartScoreboard(minio, streamId, partNumber, recovered.length > 0);
     if (recovered.length > 0) {
       logger.info(
         `SegmentCollector recovered ${recovered.length} segments for ${streamId} part ${partNumber}`,
@@ -205,12 +209,14 @@ export class SegmentCollector {
   async stop(): Promise<string | null> {
     this.stopTimer();
     await this.pollOnce(); // final poll
+    await this.saveScoreboard({ now: true });
     return this.buildAndUploadManifest();
   }
 
   async pause(): Promise<string | null> {
     this.stopTimer();
     await this.pollOnce(); // final poll
+    await this.saveScoreboard({ now: true });
     return this.buildAndUploadManifest();
   }
 
@@ -312,12 +318,14 @@ export class SegmentCollector {
           continue;
         }
         const ab = await res.arrayBuffer();
-        const key = `${this.streamId}/p${this.partNumber}_${seg.filename}`;
-        await this.minio.uploadBuffer(key, Buffer.from(ab), "video/mp2t");
+        const data = Buffer.from(ab);
+        const name = `p${this.partNumber}_${seg.filename}`;
+        await this.minio.uploadBuffer(`${this.streamId}/${name}`, data, "video/mp2t");
 
         this.savedSegments.add(seg.filename);
         this.segmentOrder.push({ ...seg, savedAt: Date.now() });
         this.dirty = true;
+        this.scoreboard.add(data, name);
         this.logger.info(`Saved segment ${seg.filename} (${ab.byteLength} bytes)`);
       } catch (err) {
         this.logger.warn(err, `Failed to save segment ${seg.filename}`);
@@ -325,6 +333,21 @@ export class SegmentCollector {
     }
 
     await this.checkpoint();
+    await this.saveScoreboard();
+  }
+
+  /** The figures are an extra: whatever goes wrong with them, the recording goes on. */
+  private async saveScoreboard(options?: { now: boolean }): Promise<void> {
+    try {
+      await this.scoreboard.save(options);
+    } catch (err) {
+      this.logger.warn(err, `Could not save the scoreboard of ${this.streamId} part ${this.partNumber}`);
+    }
+  }
+
+  /** What each saved segment says about the hall's scoreboard, in order. */
+  getScoreboard(): SegmentScoreboard[] {
+    return this.scoreboard.list();
   }
 
   /**
