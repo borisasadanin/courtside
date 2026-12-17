@@ -2,11 +2,39 @@ import SwiftUI
 
 /// A match that has just been stopped, waiting for its result.
 struct FinishedMatch: Identifiable {
-    /// The stream id, which is also the recording's id.
+    /// The stream id. For a match that was not broadcast, the recording's id.
     let id: String
     /// The club's own team, entered first.
     let homeTeam: String
     let awayTeam: String
+}
+
+/// Where a result goes: to the platform for a broadcast, and into the local
+/// recording, which is all there is of a match that was not (#268, #297).
+@MainActor
+enum MatchResult {
+    static func save(
+        matchId: String, home: Int, away: Int,
+        outbox: EventOutbox? = nil, store: RecordingStore? = nil
+    ) async -> EventOutbox.Outcome {
+        let (outbox, store) = (outbox ?? .shared, store ?? .shared)
+        let id = UUID().uuidString.lowercased()
+        let now = Date()
+        let recording = store.recordings.first { $0.id == matchId || $0.manifest.streamIds.contains(matchId) }
+        if let recording {
+            store.update(recording.id) {
+                // A second try replaces the first.
+                $0.manifest.events.removeAll { $0.type == .result }
+                $0.manifest.events.append(.init(id: id, type: .result, at: now, home: home, away: away))
+            }
+        }
+        // A match that was broadcast at first has a stream to give the result to,
+        // also when it was asked for by the recording.
+        guard let streamId = recording?.id == matchId ? recording?.manifest.streamIds.last : matchId else {
+            return .sent(clipTeamName: nil)
+        }
+        return await outbox.send(.result(home: home, away: away), streamId: streamId, id: id, at: now)
+    }
 }
 
 /// Asked once the broadcast has ended: how did the match finish?
@@ -24,6 +52,8 @@ struct MatchResultView: View {
     @State private var away = ""
     @State private var isSaving = false
     @State private var saved = false
+    /// Kept on the phone, to be sent when there is a network.
+    @State private var isQueued = false
     @State private var errorMessage: String?
     @FocusState private var focus: Field?
     @StateObject private var club = Club.shared
@@ -58,7 +88,7 @@ struct MatchResultView: View {
                         } else if saved {
                             Image(systemName: "checkmark")
                         }
-                        Text(saved ? "Sparat" : (errorMessage == nil ? "Spara" : "Försök igen"))
+                        Text(saved ? (isQueued ? "Sparat, skickas när nätet är tillbaka" : "Sparat") : (errorMessage == nil ? "Spara" : "Försök igen"))
                             .fontWeight(.semibold)
                     }
                     .frame(maxWidth: .infinity, minHeight: 50)
@@ -128,17 +158,17 @@ struct MatchResultView: View {
         isSaving = true
         errorMessage = nil
         Task {
-            do {
-                try await APIService.shared.setResult(streamId: match.id, home: h, away: a)
-                isSaving = false
-                saved = true
-                focus = nil
-                try? await Task.sleep(for: .seconds(1))
-                onDone()
-            } catch {
-                isSaving = false
-                errorMessage = "Kunde inte spara (\(error.localizedDescription)). Försök igen, eller hoppa över – admin kan sätta resultatet i Hantera."
+            let outcome = await MatchResult.save(matchId: match.id, home: h, away: a)
+            isSaving = false
+            if case .refused(let message) = outcome {
+                errorMessage = "Kunde inte spara (\(message)). Försök igen, eller hoppa över – admin kan sätta resultatet i Hantera."
+                return
             }
+            isQueued = outcome == .queued
+            saved = true
+            focus = nil
+            try? await Task.sleep(for: .seconds(isQueued ? 2 : 1))
+            onDone()
         }
     }
 

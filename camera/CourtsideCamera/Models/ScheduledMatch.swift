@@ -4,8 +4,8 @@ import Foundation
 ///
 /// Decoded leniently: only what the start screen shows is required, and a
 /// newer platform may send fields this build does not know about.
-struct ScheduledMatch: Decodable, Identifiable, Equatable {
-    struct Team: Decodable, Equatable {
+struct ScheduledMatch: Codable, Identifiable, Equatable {
+    struct Team: Codable, Equatable {
         let name: String
         let shortName: String?
     }
@@ -20,6 +20,7 @@ struct ScheduledMatch: Decodable, Identifiable, Equatable {
     let opponent: Team
     /// "planned", "live" or "ended". Missing counts as planned.
     let status: String?
+    var source: String? = nil
 
     var isLive: Bool { status == "live" }
     var hasEnded: Bool { status == "ended" }

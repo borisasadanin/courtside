@@ -2,7 +2,7 @@ import SwiftUI
 
 struct ContentView: View {
     @StateObject private var pairing = Pairing.shared
-    @State private var streamInfo: StreamInfo?
+    @State private var session: MatchSession?
     /// The match just stopped, while its result is being asked for.
     @State private var finishedMatch: FinishedMatch?
 
@@ -30,14 +30,15 @@ struct ContentView: View {
             // Nothing can be done before the camera knows which club it serves.
             PairingView()
                 .transition(.opacity)
-        } else if let info = streamInfo {
-            StreamView(streamInfo: info) { match in
-                streamInfo = nil
+        } else if let current = session {
+            MatchScreen(session: current) { match in
+                session = nil
                 finishedMatch = match
             }
+            .id(current.id)
             .transition(.move(edge: .trailing))
         } else {
-            StartView(streamInfo: $streamInfo)
+            StartView(session: $session)
                 .transition(.move(edge: .leading))
         }
     }

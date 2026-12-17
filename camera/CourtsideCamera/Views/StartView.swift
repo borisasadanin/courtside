@@ -10,7 +10,7 @@ enum ComponentStatus: Equatable {
 }
 
 struct StartView: View {
-    @Binding var streamInfo: StreamInfo?
+    @Binding var session: MatchSession?
     @State private var name = UserDefaults.standard.string(forKey: "courtside_last_name") ?? ""
     @State private var opponent = UserDefaults.standard.string(forKey: "courtside_last_opponent") ?? ""
     @State private var team = UserDefaults.standard.string(forKey: "courtside_last_team")
@@ -19,6 +19,8 @@ struct StartView: View {
     @State private var isStabilizationOn = StabilizationSetting.isOn
     @State private var supports1080p = StreamQuality.deviceSupports1080p
     @State private var isLoading = false
+    /// The broadcast being started.
+    @State private var startTask: Task<Void, Never>?
     @State private var errorMessage: String?
 
     @State private var backendStatus: ComponentStatus = .checking
@@ -50,6 +52,34 @@ struct StartView: View {
     @State private var matchesTask: Task<Void, Never>?
 
     @StateObject private var club = Club.shared
+    @ObservedObject private var inProgress = MatchInProgress.shared
+    @ObservedObject private var recordings = RecordingStore.shared
+    @ObservedObject private var uploader = RecordingUploader.shared
+
+    @State private var showRecordings = false
+    @State private var showRecordingSettings = false
+    /// Read again whenever it may have changed; see `refreshRecordingSummary`.
+    @State private var recordingQuality = RecordingSettings.recordedQuality()
+    @State private var freeSpace = RecordingSpace.free()
+
+    /// Going back to a match after a crash.
+    @State private var resumeTask: Task<Void, Never>?
+    @State private var resumeNote: String?
+
+    /// What to start once the one-time sheet about notifications is done with.
+    @State private var beforeFilming: StartKind?
+    @State private var question: Question?
+
+    private enum StartKind: String, Identifiable {
+        case live, recordOnly
+        var id: String { rawValue }
+    }
+
+    private struct Question: Identifiable {
+        let recording: StoredRecording
+        let matches: [ScheduledMatch]
+        var id: String { recording.id }
+    }
 
     @Environment(\.verticalSizeClass) private var verticalSizeClass
 
@@ -94,7 +124,19 @@ struct StartView: View {
     }
 
     private var canStart: Bool {
-        allHealthy && !name.trimmingCharacters(in: .whitespaces).isEmpty && !isLoading
+        allHealthy && !name.trimmingCharacters(in: .whitespaces).isEmpty && !isLoading && resumeTask == nil
+    }
+
+    /// Needs nothing but the phone: the club is reached afterwards.
+    private var canRecordOnly: Bool {
+        !name.trimmingCharacters(in: .whitespaces).isEmpty && resumeTask == nil
+    }
+
+    private var unfinishedMatch: MatchInProgress.Match? {
+        guard let match = inProgress.unfinished(apiUrl: Pairing.shared.credentials?.apiUrl) else { return nil }
+        // A match that was broadcast can only be gone back to on a platform that
+        // knows how. One that was only recorded is on the phone.
+        return match.streamId == nil || club.supportsMatchResume ? match : nil
     }
 
     var body: some View {
@@ -125,6 +167,18 @@ struct StartView: View {
                     Text(club.name.uppercased())
                         .font(isCompact ? .subheadline.bold() : .title2.bold())
                         .foregroundColor(club.accent)
+                }
+
+                if let match = unfinishedMatch {
+                    ResumeMatchCard(
+                        match: match,
+                        note: resumeNote,
+                        isWorking: resumeTask != nil,
+                        recordOnly: match.streamId != nil && club.supportsRecordings ? { goOnRecordingOnly(match) } : nil,
+                        goOn: { goOn(with: match) },
+                        end: { endUnfinished(match) }
+                    )
+                    .padding(.horizontal, horizontalPad)
                 }
 
                 // System status
@@ -329,6 +383,11 @@ struct StartView: View {
                     StabilizationSetting.isOn = on
                 }
 
+                if club.supportsRecordings {
+                    recordingSection
+                        .padding(.horizontal, horizontalPad)
+                }
+
                 // Notify viewers button
                 if canNotify {
                     Button {
@@ -362,13 +421,14 @@ struct StartView: View {
                 }
 
                 // Start button
-                Button(action: startStream) {
+                VStack(spacing: 12) {
+                Button { start(.live) } label: {
                     HStack(spacing: 8) {
                         if isLoading {
                             ProgressView()
                                 .tint(club.onAccent)
                         }
-                        Text(isLoading ? "Ansluter..." : "Starta sändning")
+                        Text(isLoading ? "Ansluter..." : "Sänd live")
                             .fontWeight(.semibold)
                     }
                     .frame(maxWidth: .infinity)
@@ -378,13 +438,28 @@ struct StartView: View {
                     .cornerRadius(8)
                 }
                 .disabled(!canStart)
-                .padding(.horizontal, horizontalPad)
 
-                if !allHealthy && backendStatus != .checking {
-                    Text("Alla system måste vara online för att starta")
-                        .font(.caption2)
-                        .foregroundColor(.white.opacity(0.5))
+                if club.supportsRecordings {
+                    Button { start(.recordOnly) } label: {
+                        // While a broadcast is being started: do not wait for it.
+                        Text(isLoading ? "Spela in utan att sända" : "Spela bara in")
+                            .fontWeight(.semibold)
+                            .frame(maxWidth: .infinity)
+                            .padding(14)
+                            .background(Color(white: 0.15))
+                            .foregroundColor(.white.opacity(canRecordOnly ? 1 : 0.4))
+                            .cornerRadius(8)
+                    }
+                    .disabled(!canRecordOnly)
+                    .accessibilityHint("Filmar utan att sända. Fungerar utan nät.")
                 }
+
+                Text(startHint)
+                    .font(.caption2)
+                    .foregroundColor(.white.opacity(0.5))
+                    .multilineTextAlignment(.center)
+                }
+                .padding(.horizontal, horizontalPad)
 
                 Spacer(minLength: isCompact ? 8 : 20)
                 if !isCompact { Spacer(minLength: 20) }
@@ -421,23 +496,218 @@ struct StartView: View {
                 Task { await Pairing.shared.unpair() }
             }
         } message: {
-            Text("Appen nollställs och du behöver skanna en ny kod för att sända igen.")
+            Text(unpairMessage)
         }
+        .sheet(isPresented: $showRecordings, onDismiss: refreshRecordingSummary) { RecordingsView() }
+        .sheet(isPresented: $showRecordingSettings, onDismiss: refreshRecordingSummary) {
+            RecordingSettingsView(liveQuality: selectedQuality) {
+                // After this sheet has gone; two cannot be up at once.
+                Task {
+                    try? await Task.sleep(for: .seconds(0.6))
+                    showRecordings = true
+                }
+            }
+        }
+        .sheet(item: $beforeFilming) { kind in
+            BeforeFilmingView {
+                beforeFilming = nil
+                begin(kind)
+            }
+        }
+        .sheet(item: $question, onDismiss: loadMatches) { question in
+            MatchQuestionView(recording: question.recording, matches: question.matches) { match in
+                recordings.update(question.recording.id, flushed: true) { recording in
+                    if let match { recording.manifest.matchId = match.id }
+                    recording.note { $0.askedForMatch = true }
+                }
+                self.question = nil
+            }
+            .interactiveDismissDisabled()
+        }
+        .onChange(of: selectedQuality) { _ in refreshRecordingSummary() }
+        .onChange(of: recordings.totalBytes) { _ in refreshRecordingSummary() }
         .onAppear {
+            settleLeftOver()
+            refreshRecordingSummary()
             OrientationManager.shared.lockPortrait()
             isStabilizationOn = StabilizationSetting.isOn
             runHealthChecks()
             startPolling()
             loadMatches()
         }
+        .onReceive(NetworkStatus.shared.$isOnline.removeDuplicates().dropFirst()) { online in
+            if online { loadMatches() }
+        }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
             loadMatches()
+            settleLeftOver()
+            refreshRecordingSummary()
         }
         .onDisappear {
             healthCheckTasks.forEach { $0.cancel() }
             pollTask?.cancel()
             pollTask = nil
             matchesTask?.cancel()
+            resumeTask?.cancel()
+            resumeTask = nil
+            startTask?.cancel()
+            startTask = nil
+        }
+    }
+
+    // MARK: - Local recording
+
+    /// Two rows: what will be recorded and whether it fits, and what is already
+    /// on the phone. The rest is behind them.
+    private var recordingSection: some View {
+        VStack(spacing: 8) {
+            SummaryRow(
+                title: "Lokal inspelning",
+                detail: recordingSummary.text,
+                isWarning: recordingSummary.isWarning
+            ) { showRecordingSettings = true }
+
+            if !recordings.recordings.isEmpty {
+                SummaryRow(title: "Inspelningar", detail: recordingsSummary, isWarning: false) { showRecordings = true }
+            }
+        }
+    }
+
+    private var recordingSummary: (text: String, isWarning: Bool) {
+        guard let quality = recordingQuality else { return ("Avstängd", true) }
+        guard let free = freeSpace else { return (quality.label, false) }
+        let fits = RecordingSpace.matches(in: free, quality) > 0
+        let text = RecordingSpace.describe(free: free, quality)
+        return (fits ? text : text + ". Välj lägre kvalitet eller rensa.", !fits)
+    }
+
+    private var recordingsSummary: String {
+        let waiting = uploader.notUploaded(for: Pairing.shared.credentials?.apiUrl)
+        if let id = uploader.current, let recording = recordings[id] {
+            let share = Double(uploader.sentBytes(recording)) / Double(max(1, recording.manifest.totalBytes))
+            return "Laddar upp, \(Int(share * 100)) %"
+        }
+        if !waiting.isEmpty { return "\(waiting.count) inte uppladdad\(waiting.count == 1 ? "" : "e")" }
+        let left = recordings.recordings.filter(\.hasFiles).count
+        return left == 0 ? "Allt är uppladdat" : "\(left) på telefonen"
+    }
+
+    private func refreshRecordingSummary() {
+        recordingQuality = RecordingSettings.recordedQuality(live: selectedQuality)
+        freeSpace = RecordingSpace.free()
+    }
+
+    private var unpairMessage: String {
+        let waiting = uploader.notUploaded(for: Pairing.shared.credentials?.apiUrl).count
+        let reset = "Appen nollställs och du behöver skanna en ny kod för att sända igen."
+        guard waiting > 0 else { return reset }
+        let what = waiting == 1 ? "En inspelning är inte klar" : "\(waiting) inspelningar är inte klara"
+        return "\(what). Kopplar du bort kameran nu når \(waiting == 1 ? "den" : "de") kanske aldrig klubben. Ladda upp först. \(reset)"
+    }
+
+    private var startHint: String {
+        let calls = "Slå på Stör ej först, så att ett samtal inte stannar filmningen."
+        if name.trimmingCharacters(in: .whitespaces).isEmpty { return "Skriv ett kameranamn först. " + calls }
+        guard !allHealthy, backendStatus != .checking else { return calls }
+        return (club.supportsRecordings
+            ? "Alla system måste vara online för att sända. Spela bara in fungerar ändå. "
+            : "Alla system måste vara online för att sända. ") + calls
+    }
+
+    // MARK: - Fortsätt matchen
+
+    /// What a crash left behind: end the recordings nobody goes on with, so
+    /// that they are uploaded.
+    private func settleLeftOver() {
+        let apiUrl = Pairing.shared.credentials?.apiUrl
+        let match = inProgress.unfinished(apiUrl: apiUrl)
+        // Not while it is unknown which club the phone belongs to.
+        if match == nil, apiUrl != nil { inProgress.clear() }
+        uploader.finishLeftOver(except: match.flatMap(recordings.recordingId(of:)))
+    }
+
+    /// Back into the same match with one tap. Waits for the sändningsmotor by
+    /// itself, which may have been shut down meanwhile.
+    private func goOn(with match: MatchInProgress.Match) {
+        guard let streamId = match.streamId else { return goOnRecordingOnly(match) }
+        resumeNote = nil
+        resumeTask = Task {
+            while !Task.isCancelled {
+                do {
+                    let info = try await LiveStart.shared.start(
+                        name: match.cameraName, opponent: match.opponent, team: match.team,
+                        matchId: match.matchId, resumeStreamId: streamId
+                    )
+                    guard !Task.isCancelled else { return }
+                    resumeTask = nil
+                    session = matchSession(match, stream: info)
+                    return
+                } catch APIError.restreamerNotReady {
+                    resumeNote = "Sändningsmotorn startar. Matchen fortsätter så fort den är igång, inom 1–3 minuter."
+                    try? await Task.sleep(for: Self.pollInterval)
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    resumeNote = startFailure(error)
+                    resumeTask = nil
+                    return
+                }
+            }
+        }
+    }
+
+    /// Why a broadcast could not be started, and what to do instead.
+    private func startFailure(_ error: Error) -> String {
+        guard error is URLError || error is LiveStart.Failure else { return error.localizedDescription }
+        let instead = club.supportsRecordings ? ", eller spela in utan att sända" : ""
+        return "Når inte \(club.name). Kontrollera nätet och försök igen\(instead)."
+    }
+
+    private func goOnRecordingOnly(_ match: MatchInProgress.Match) {
+        resumeTask?.cancel()
+        resumeTask = nil
+        let next = matchSession(match, stream: nil)
+        inProgress.leaveBroadcast()
+        LiveStart.shared.giveUp(recovering: match)
+        session = next
+    }
+
+    private func matchSession(_ match: MatchInProgress.Match, stream: StreamInfo?) -> MatchSession {
+        MatchSession(
+            stream: stream, matchId: match.matchId, cameraName: match.cameraName,
+            team: match.team, opponent: match.opponent, matchDate: match.matchDate,
+            continuesRecordingId: recordings.recordingId(of: match), isContinuation: true
+        )
+    }
+
+    /// The photographer says the match is over: end it at the club too.
+    private func endUnfinished(_ match: MatchInProgress.Match) {
+        resumeTask?.cancel()
+        resumeTask = nil
+        // "Fortsätt" may be on its way: what it starts is not wanted.
+        resumeNote = nil
+        inProgress.clear()
+        LiveStart.shared.giveUp(recovering: match)
+        uploader.finishLeftOver(except: nil)
+    }
+
+    // MARK: - Which match was it?
+
+    /// Once per recording, when there is a network. The upload goes on meanwhile.
+    private func askAboutMatch() async {
+        guard let apiUrl = Pairing.shared.credentials?.apiUrl else { return }
+        var remaining = recordings.recordings
+        var days: [String: [ScheduledMatch]] = [:]
+        while let recording = MatchQuestion.candidate(remaining, apiUrl: apiUrl) {
+            remaining.removeAll { $0.id == recording.id }
+            let m = recording.manifest
+            guard question == nil, unfinishedMatch == nil, session == nil, !Task.isCancelled else { return }
+            if days[m.matchDate] == nil { days[m.matchDate] = await APIService.shared.fetchMatches(on: m.matchDate) }
+            guard !Task.isCancelled, question == nil, unfinishedMatch == nil, session == nil,
+                  Pairing.shared.credentials?.apiUrl == apiUrl, let matches = days[m.matchDate] else { return }
+            guard let current = recordings[recording.id], MatchQuestion.candidate([current], apiUrl: apiUrl) != nil,
+                  MatchQuestion.isOpen(team: m.team, opponent: m.opponent, matches: matches) else { continue }
+            question = Question(recording: current, matches: matches.filter { $0.source != "camera" })
+            return
         }
     }
 
@@ -514,13 +784,24 @@ struct StartView: View {
         matchesTask?.cancel()
         matchesTask = Task { @MainActor in
             let today = ScheduledMatch.day()
-            let fetched = await APIService.shared.fetchMatches(on: today)
+            let apiUrl = Pairing.shared.credentials?.apiUrl
+            // What was known last time is there at once, and is all there is
+            // in a hall without a network.
+            if todaysMatches.isEmpty { show(ScheduleCache.matches(on: today, apiUrl: apiUrl)) }
+            let last = ScheduledMatch.day(Date(timeIntervalSinceNow: Double(ScheduleCache.days) * 24 * 3600))
+            let fetched = await APIService.shared.fetchMatches(from: today, to: last)
             guard !Task.isCancelled else { return }
+            if let fetched, let apiUrl { ScheduleCache.save(fetched, apiUrl: apiUrl) }
             // An unanswered request keeps what was there, as long as it is
             // still today's. A platform without a schedule never has any.
-            let matches = (fetched ?? todaysMatches).filter { $0.date == today }
-            applyMatches(matches.sorted { ($0.time ?? "99:99") < ($1.time ?? "99:99") })
+            show((fetched ?? todaysMatches).filter { $0.date == today })
+            if fetched != nil { await askAboutMatch() }
         }
+    }
+
+    @MainActor
+    private func show(_ matches: [ScheduledMatch]) {
+        applyMatches(matches.sorted { ($0.time ?? "99:99") < ($1.time ?? "99:99") })
     }
 
     @MainActor
@@ -621,6 +902,13 @@ struct StartView: View {
         } else if !Club.supports(platformVersion: health?.version) {
             backendStatus = .unhealthy("Behöver uppdateras")
         } else {
+            if backendStatus != .healthy {
+                // A phone can have a network and still not reach the platform, so
+                // nothing else says that what waits can go now (#262, #286).
+                Task { await EventOutbox.shared.flush() }
+                RecordingUploader.shared.kick()
+                if case .unhealthy = backendStatus { loadMatches() }
+            }
             backendStatus = .healthy
         }
     }
@@ -659,7 +947,8 @@ struct StartView: View {
     /// Fill in the club's default home team, unless the user has one of their own.
     private func adoptHomeTeam() {
         guard UserDefaults.standard.string(forKey: "courtside_last_team") == nil else { return }
-        team = club.homeTeam
+        // A chosen match has its own home team, whenever the club's name arrives.
+        if selectedMatchId == nil { team = club.homeTeam } else { manualTeam = club.homeTeam }
     }
 
     /// Reads the sändningsmotor's state from the backend. Never starts it.
@@ -760,8 +1049,55 @@ struct StartView: View {
             try? await Task.sleep(nanoseconds: 2_000_000_000)
             showNotifyConfirmation = false
         } catch {
-            errorMessage = "Kunde inte meddela tittare: \(error.localizedDescription)"
+            errorMessage = error is URLError
+                ? "Kunde inte meddela tittarna. Kontrollera nätet och försök igen."
+                : "Kunde inte meddela tittarna: \(error.localizedDescription)"
             isNotifying = false
+        }
+    }
+
+    /// The first time, after a word about notifications and Stör ej.
+    private func start(_ kind: StartKind) {
+        if BeforeFilmingView.isNeeded {
+            beforeFilming = kind
+        } else {
+            begin(kind)
+        }
+    }
+
+    private func begin(_ kind: StartKind) {
+        switch kind {
+        case .live: startStream()
+        case .recordOnly: startRecordingOnly()
+        }
+    }
+
+    /// Nothing is asked of the club: it may be out of reach for the whole match.
+    private func startRecordingOnly() {
+        // A broadcast on its way is not wanted any more.
+        startTask?.cancel()
+        startTask = nil
+        isLoading = false
+        LiveStart.shared.giveUp()
+        remember()
+        session = MatchSession(
+            stream: nil,
+            matchId: selectedMatchId,
+            cameraName: name.trimmingCharacters(in: .whitespaces),
+            team: team.trimmingCharacters(in: .whitespaces),
+            opponent: opponent.trimmingCharacters(in: .whitespaces),
+            matchDate: selectedMatch?.date ?? ScheduledMatch.day()
+        )
+    }
+
+    /// Fills in the fields next time.
+    private func remember() {
+        UserDefaults.standard.set(name.trimmingCharacters(in: .whitespaces), forKey: "courtside_last_name")
+        // Only typed teams are remembered: they are what Annan match
+        // starts from next time.
+        if selectedMatchId == nil {
+            UserDefaults.standard.set(opponent.trimmingCharacters(in: .whitespaces), forKey: "courtside_last_opponent")
+            UserDefaults.standard.set(team.trimmingCharacters(in: .whitespaces), forKey: "courtside_last_team")
         }
     }
 
@@ -773,23 +1109,27 @@ struct StartView: View {
         errorMessage = nil
         let matchId = selectedMatchId
 
-        Task {
+        startTask = Task {
             do {
-                let info = try await APIService.shared.createStream(
+                let info = try await LiveStart.shared.start(
                     name: trimmed,
                     opponent: opponent.trimmingCharacters(in: .whitespaces),
                     team: team.trimmingCharacters(in: .whitespaces),
                     matchId: matchId
                 )
-                UserDefaults.standard.set(trimmed, forKey: "courtside_last_name")
-                // Only typed teams are remembered: they are what Annan match
-                // starts from next time.
-                if matchId == nil {
-                    UserDefaults.standard.set(opponent.trimmingCharacters(in: .whitespaces), forKey: "courtside_last_opponent")
-                    UserDefaults.standard.set(team.trimmingCharacters(in: .whitespaces), forKey: "courtside_last_team")
-                }
-                streamInfo = info
+                guard !Task.isCancelled else { return }
+                remember()
+                session = MatchSession(
+                    stream: info,
+                    // Typed teams get a match too, made by the platform.
+                    matchId: info.matchId ?? matchId,
+                    cameraName: trimmed,
+                    team: info.homeTeam ?? team.trimmingCharacters(in: .whitespaces),
+                    opponent: info.awayTeam ?? opponent.trimmingCharacters(in: .whitespaces),
+                    matchDate: selectedMatch?.date ?? ScheduledMatch.day()
+                )
             } catch let apiError as APIError {
+                guard !Task.isCancelled else { return }
                 switch apiError {
                 case .matchNotFound(let message):
                     // Removed from the schedule since the list was fetched.
@@ -808,10 +1148,45 @@ struct StartView: View {
                     errorMessage = apiError.localizedDescription
                 }
             } catch {
-                errorMessage = error.localizedDescription
+                guard !Task.isCancelled else { return }
+                errorMessage = startFailure(error)
             }
             isLoading = false
         }
+    }
+}
+
+/// A line that opens a sheet.
+private struct SummaryRow: View {
+    let title: String
+    let detail: String
+    let isWarning: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.subheadline)
+                        .foregroundColor(.white)
+                    Text(detail)
+                        .font(.caption)
+                        .foregroundColor(isWarning ? .orange : .white.opacity(0.6))
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .font(.caption)
+                    .foregroundColor(.white.opacity(0.4))
+                    .accessibilityHidden(true)
+            }
+            .padding(14)
+            .background(Color(white: 0.12))
+            .cornerRadius(8)
+        }
+        .buttonStyle(.plain)
     }
 }
 

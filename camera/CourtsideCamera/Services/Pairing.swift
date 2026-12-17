@@ -24,6 +24,8 @@ private struct PairResponse: Decodable {
     let name: String
     let token: String
     let club: String
+    /// Missing before #282, which means no.
+    let allowCopies: Bool?
 }
 
 enum PairingError: LocalizedError {
@@ -72,6 +74,9 @@ final class PairingStore: @unchecked Sendable {
     var credentials: PairingCredentials? {
         lock.lock()
         defer { lock.unlock() }
+        // An upload can wake the app before the phone has been unlocked after a
+        // restart. The token cannot be read then, so look again later.
+        if cached == nil { cached = loadFromDisk() }
         return cached
     }
 
@@ -115,11 +120,19 @@ final class PairingStore: @unchecked Sendable {
         guard let apiUrl = UserDefaults.standard.string(forKey: urlKey),
               let token = readToken()
         else { return nil }
+        // Cameras paired before 1.8.0 have a token that cannot be read while the
+        // phone is locked, and an upload needs it then (#286).
+        SecItemUpdate(baseQuery() as CFDictionary, [kSecAttrAccessible as String: Self.accessibility] as CFDictionary)
         let club = UserDefaults.standard.string(forKey: clubKey) ?? "Courtside"
         return PairingCredentials(apiUrl: apiUrl, token: token, clubName: club)
     }
 
     // MARK: - Keychain
+
+    /// Recordings are uploaded while the phone lies locked in a pocket, so the
+    /// token can be read then, once the phone has been unlocked after a restart.
+    /// It never leaves this phone.
+    private static let accessibility = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
 
     private func baseQuery() -> [String: Any] {
         [
@@ -145,10 +158,7 @@ final class PairingStore: @unchecked Sendable {
         deleteToken()
         var query = baseQuery()
         query[kSecValueData as String] = Data(token.utf8)
-        // The camera only broadcasts while someone is holding it, and the token
-        // is useless off this device, so unlocked-on-this-device is the right
-        // trade between safety and not blocking a parent mid-match.
-        query[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        query[kSecAttrAccessible as String] = Self.accessibility
         SecItemAdd(query as CFDictionary, nil)
     }
 
@@ -189,6 +199,12 @@ final class Pairing: ObservableObject {
     }
 
     var isPaired: Bool { credentials != nil }
+
+    /// Reads the pairing again when the app was started by an upload while the
+    /// phone was still locked.
+    func reload() {
+        if credentials == nil { credentials = PairingStore.shared.credentials }
+    }
 
     /// The phone's camera, or another app, opened a pairing link.
     ///
@@ -302,6 +318,7 @@ final class Pairing: ObservableObject {
 
         let result = try JSONDecoder().decode(PairResponse.self, from: data)
         Club.shared.forget()
+        Club.shared.setAllowsCopies(result.allowCopies ?? false)
         lostMessage = nil
         let creds = PairingCredentials(apiUrl: apiUrl, token: result.token, clubName: result.club)
         PairingStore.shared.set(creds)
@@ -351,6 +368,7 @@ final class Pairing: ObservableObject {
     private func reset() {
         PairingStore.shared.clear()
         Club.shared.forget()
+        MatchInProgress.shared.clear()
         for key in ["courtside_last_name", "courtside_last_opponent", "courtside_last_team"] {
             UserDefaults.standard.removeObject(forKey: key)
         }

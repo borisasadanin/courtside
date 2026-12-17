@@ -6,6 +6,29 @@ struct APIErrorResponse: Decodable {
     let message: String?
 }
 
+/// What the platform says no to about a recording. The code tells what to do next.
+struct RecordingRefusal: LocalizedError, Equatable {
+    let status: Int
+    let code: String
+    let message: String?
+
+    /// Another pairing sent it first, also when that was this phone.
+    var isSomebodyElses: Bool { code == "not_yours" }
+    /// Nothing is to be uploaded now: the status says what is going on.
+    var isNotWaiting: Bool { code == "not_waiting" }
+    /// The manifest the platform has is from before the match was over.
+    var isNotFinal: Bool { code == "not_final" }
+    /// The camera has too many recordings under way. Passes as they are done.
+    var isTooMany: Bool { code == "too_many" }
+
+    /// What the photographer is told. Nil for what passes by itself: errors on
+    /// the platform, and its limit on requests.
+    var errorDescription: String? {
+        if status >= 500 || status == 408 || (status == 429 && !isTooMany) { return nil }
+        return message ?? "Klubbens plattform tar inte emot inspelningen (\(status))."
+    }
+}
+
 enum APIError: LocalizedError {
     case invalidResponse
     case serverError(Int, String?)
@@ -14,6 +37,8 @@ enum APIError: LocalizedError {
     case notPaired
     /// The chosen match is no longer in the schedule.
     case matchNotFound(String)
+    /// What is to be sent belongs to a club this camera is not paired with.
+    case otherClub
 
     var errorDescription: String? {
         switch self {
@@ -23,12 +48,13 @@ enum APIError: LocalizedError {
         case .decodingError: return "Kunde inte tolka svaret"
         case .notPaired: return "Kameran är inte längre kopplad till klubben."
         case .matchNotFound(let message): return message
+        case .otherClub: return "Kameran är kopplad till en annan klubb."
         }
     }
 }
 
 /// Why the broadcast is paused. Only a period break starts a new period.
-enum PauseType: String {
+enum PauseType: String, Codable {
     case period, timeout
 
     /// What the club's sport calls this break.
@@ -48,9 +74,12 @@ final class APIService {
     /// Read on every request rather than captured once: a camera can be
     /// unpaired and paired with a different club without restarting the app,
     /// and nothing about any club is compiled in.
-    private var baseURL: String { PairingStore.shared.credentials?.apiUrl ?? "" }
+    private var baseURL: String { credentials()?.apiUrl ?? "" }
 
-    private var deviceToken: String { PairingStore.shared.credentials?.token ?? "" }
+    private var deviceToken: String { credentials()?.token ?? "" }
+
+    private let credentials: () -> PairingCredentials?
+    private let session: URLSession
 
     private let deviceId: String = {
         let key = "courtside_device_id"
@@ -62,7 +91,17 @@ final class APIService {
         return id
     }()
 
-    private init() {}
+    /// Tests give their own club and server.
+    init(
+        session: URLSession = .shared,
+        credentials: @escaping () -> PairingCredentials? = { PairingStore.shared.credentials }
+    ) {
+        self.session = session
+        self.credentials = credentials
+    }
+
+    /// The club requests go to, or nil when the camera is not paired.
+    var apiUrl: String? { credentials()?.apiUrl }
 
     /// Performs a request and notices when the club no longer knows this camera.
     ///
@@ -72,7 +111,7 @@ final class APIService {
     private func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         var request = request
         request.setValue(AppVersion.release, forHTTPHeaderField: AppVersion.header)
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else {
             throw APIError.invalidResponse
         }
@@ -84,7 +123,36 @@ final class APIService {
         return (data, http)
     }
 
-    func createStream(name: String, opponent: String = "", team: String = "", matchId: String? = nil) async throws -> StreamInfo {
+    /// A request whose every answer the caller reads itself.
+    ///
+    /// `apiUrl` is the club the content belongs to. What was filmed for one club
+    /// is never sent to another, even if the camera has been paired again since.
+    func call(
+        _ method: String, _ path: String, body: Data? = nil, to apiUrl: String, timeout: TimeInterval = 15
+    ) async throws -> (data: Data, status: Int) {
+        guard let current = credentials() else { throw APIError.notPaired }
+        guard current.apiUrl == apiUrl else { throw APIError.otherClub }
+        guard let url = URL(string: apiUrl + path) else { throw APIError.invalidResponse }
+        var request = URLRequest(url: url, timeoutInterval: timeout)
+        request.httpMethod = method
+        request.setValue(current.token, forHTTPHeaderField: "X-Device-Token")
+        if let body {
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = body
+        }
+        let (data, http) = try await send(request)
+        return (data, http.statusCode)
+    }
+
+    static func refusal(_ data: Data, _ status: Int) -> APIError {
+        .serverError(status, (try? JSONDecoder().decode(APIErrorResponse.self, from: data))?.message)
+    }
+
+    /// `resumeStreamId` is the stream to go back to after a crash (#262). A
+    /// platform from before "match-resume" ignores it.
+    func createStream(
+        name: String, opponent: String = "", team: String = "", matchId: String? = nil, resumeStreamId: String? = nil
+    ) async throws -> StreamInfo {
         let url = URL(string: "\(baseURL)/api/streams")!
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
@@ -94,6 +162,7 @@ final class APIService {
         if !opponent.isEmpty { body["opponent"] = opponent }
         if !team.isEmpty { body["team"] = team }
         if let matchId { body["matchId"] = matchId }
+        if let resumeStreamId { body["resumeStreamId"] = resumeStreamId }
         request.httpBody = try JSONEncoder().encode(body)
 
         let (data, http) = try await send(request)
@@ -137,10 +206,14 @@ final class APIService {
     /// The scheduled matches on one day, or nil when the platform has no
     /// schedule (before ABL-048) or cannot be reached.
     func fetchMatches(on day: String) async -> [ScheduledMatch]? {
+        await fetchMatches(from: day, to: day)
+    }
+
+    func fetchMatches(from: String, to: String) async -> [ScheduledMatch]? {
         var components = URLComponents(string: "\(baseURL)/api/matches")
         components?.queryItems = [
-            URLQueryItem(name: "from", value: day),
-            URLQueryItem(name: "to", value: day)
+            URLQueryItem(name: "from", value: from),
+            URLQueryItem(name: "to", value: to)
         ]
         guard let url = components?.url else { return nil }
         var request = URLRequest(url: url, timeoutInterval: 5)
@@ -149,6 +222,102 @@ final class APIService {
               let list = try? JSONDecoder().decode([Lossy<ScheduledMatch>].self, from: data)
         else { return nil }
         return list.compactMap(\.value)
+    }
+
+    /// Tells viewers that the match is filmed and put up afterwards (#300).
+    /// Returns the match it was set on.
+    @discardableResult
+    func setRecordingOnly(
+        _ on: Bool, matchId: String?, team: String, opponent: String,
+        recordingId: String?, matchDate: String, to apiUrl: String
+    ) async throws -> String? {
+        struct Body: Encodable {
+            let on: Bool
+            let matchId: String?
+            let team: String?
+            let opponent: String?
+            let recordingId: String?
+            let matchDate: String
+        }
+        struct Answer: Decodable { let matchId: String? }
+        let body = try JSONEncoder().encode(Body(
+            on: on, matchId: matchId, team: team.isEmpty ? nil : team, opponent: opponent.isEmpty ? nil : opponent,
+            recordingId: recordingId, matchDate: matchDate
+        ))
+        let (data, status) = try await call("PUT", "/api/broadcast/recording-only", body: body, to: apiUrl)
+        guard (200...299).contains(status) else { throw Self.refusal(data, status) }
+        return (try? JSONDecoder().decode(Answer.self, from: data))?.matchId
+    }
+
+    // MARK: - Recordings (#285–#288)
+
+    /// Sends the list of what a recording holds. Safe to repeat.
+    func announce(_ manifest: RecordingManifest, to apiUrl: String) async throws -> RecordingStatus {
+        var manifest = manifest
+        manifest.sentAt = Date()
+        let body = try RecordingManifest.encoder.encode(manifest)
+        let (data, status) = try await call("POST", "/api/recordings", body: body, to: apiUrl, timeout: 30)
+        return try Self.recordingStatus(data, status)
+    }
+
+    func recordingStatus(_ id: String, at apiUrl: String) async throws -> RecordingStatus {
+        let (data, status) = try await call("GET", "/api/recordings/\(id)", to: apiUrl)
+        return try Self.recordingStatus(data, status)
+    }
+
+    struct UploadURLs: Decodable {
+        let contentType: String
+        let urls: [String: URL]
+    }
+
+    /// Where to upload files, at most `maxUploadURLs` at a time. They last 24 hours.
+    func uploadURLs(for files: [String], of id: String, at apiUrl: String) async throws -> UploadURLs {
+        let body = try JSONEncoder().encode(["files": files])
+        let (data, status) = try await call("POST", "/api/recordings/\(id)/upload-urls", body: body, to: apiUrl, timeout: 30)
+        guard (200...299).contains(status) else { throw Self.recordingRefusal(data, status) }
+        guard let urls = try? JSONDecoder().decode(UploadURLs.self, from: data) else { throw APIError.decodingError }
+        return urls
+    }
+
+    static let maxUploadURLs = 200
+
+    enum UploadScope: String { case clips, all }
+
+    /// Says that what `scope` covers is uploaded. `complete` is false when the
+    /// platform misses something; the status then says what.
+    func complete(_ scope: UploadScope, of id: String, at apiUrl: String) async throws -> (complete: Bool, status: RecordingStatus) {
+        let body = try JSONEncoder().encode(["scope": scope.rawValue])
+        let (data, status) = try await call("POST", "/api/recordings/\(id)/complete", body: body, to: apiUrl, timeout: 30)
+        if status == 409, let answer = try? RecordingManifest.decoder.decode(RecordingStatus.self, from: data) {
+            return (false, answer)
+        }
+        return (true, try Self.recordingStatus(data, status))
+    }
+
+    private static func recordingRefusal(_ data: Data, _ status: Int) -> RecordingRefusal {
+        let answer = try? JSONDecoder().decode(APIErrorResponse.self, from: data)
+        return RecordingRefusal(status: status, code: answer?.error ?? "", message: answer?.message)
+    }
+
+    private static func recordingStatus(_ data: Data, _ status: Int) throws -> RecordingStatus {
+        guard (200...299).contains(status) else { throw recordingRefusal(data, status) }
+        guard let answer = try? RecordingManifest.decoder.decode(RecordingStatus.self, from: data) else {
+            throw APIError.decodingError
+        }
+        return answer
+    }
+
+    // MARK: - This camera
+
+    /// What the club's admin has decided about this camera. Nil when the
+    /// platform does not say (before #282) or cannot be reached.
+    func fetchOwnDevice() async -> (allowCopies: Bool, name: String?)? {
+        struct Answer: Decodable { let name: String?; let allowCopies: Bool? }
+        guard let apiUrl,
+              let (data, status) = try? await call("GET", "/api/devices/self", to: apiUrl, timeout: 5), status == 200,
+              let answer = try? JSONDecoder().decode(Answer.self, from: data)
+        else { return nil }
+        return (answer.allowCopies ?? false, answer.name)
     }
 
     // MARK: - Match result
@@ -251,7 +420,7 @@ final class APIService {
         guard let url = URL(string: "\(baseURL)/api/streams/\(streamId)/view") else { return }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
-        _ = try? await URLSession.shared.data(for: request)
+        _ = try? await session.data(for: request)
     }
 
     // MARK: - Highlight Clips
@@ -272,7 +441,7 @@ final class APIService {
     }
 
     /// Whose highlight a clip is. Only sent to platforms that support guest spaces.
-    enum ClipTeam: String {
+    enum ClipTeam: String, Codable {
         case own
         case opponent
     }
@@ -351,7 +520,7 @@ final class APIService {
     func checkBackendHealth() async -> Health? {
         guard let url = URL(string: "\(baseURL)/health") else { return nil }
         let request = URLRequest(url: url, timeoutInterval: 5)
-        guard let (data, response) = try? await URLSession.shared.data(for: request),
+        guard let (data, response) = try? await session.data(for: request),
               let http = response as? HTTPURLResponse, http.statusCode == 200
         else { return nil }
         return (try? JSONDecoder().decode(Health.self, from: data)) ?? Health(version: nil, features: nil)
@@ -361,7 +530,7 @@ final class APIService {
     func fetchClub() async -> ClubManifest? {
         guard let url = URL(string: "\(baseURL)/api/club") else { return nil }
         let request = URLRequest(url: url, timeoutInterval: 5)
-        guard let (data, response) = try? await URLSession.shared.data(for: request),
+        guard let (data, response) = try? await session.data(for: request),
               let http = response as? HTTPURLResponse, http.statusCode == 200
         else { return nil }
         return try? JSONDecoder().decode(ClubManifest.self, from: data)
@@ -431,7 +600,7 @@ final class APIService {
         var request = URLRequest(url: url, timeoutInterval: 5)
         request.httpMethod = "DELETE"
         request.setValue(deviceToken, forHTTPHeaderField: "X-Device-Token")
-        _ = try? await URLSession.shared.data(for: request)
+        _ = try? await session.data(for: request)
     }
 
     /// Whether the viewers' page answers.
@@ -439,7 +608,7 @@ final class APIService {
         guard let url else { return false }
         var request = URLRequest(url: url, timeoutInterval: 5)
         request.httpMethod = "HEAD"
-        guard let (_, response) = try? await URLSession.shared.data(for: request) else { return false }
+        guard let (_, response) = try? await session.data(for: request) else { return false }
         guard let http = response as? HTTPURLResponse else { return false }
         return (200...399).contains(http.statusCode)
     }

@@ -103,6 +103,8 @@ final class SyncedStreamOutput: MediaMixerOutput, @unchecked Sendable {
     private var newestVideo: CMSampleBuffer?
     private var newestAudio: (AVAudioPCMBuffer, AVAudioTime)?
     private var isPrimed = false
+    private var waitingForMicrophone = false
+    private var silence: LeadingSilence?
 
     init(stream: RTMPStream) {
         self.stream = stream
@@ -111,6 +113,7 @@ final class SyncedStreamOutput: MediaMixerOutput, @unchecked Sendable {
         // One at a time, so nothing overtakes the start.
         sender = Task {
             for await sample in samples {
+                guard !Task.isCancelled else { return }
                 switch sample {
                 case .video(let buffer): await stream.append(buffer)
                 case .audio(let buffer, let when): await stream.append(buffer, when: when)
@@ -150,7 +153,15 @@ final class SyncedStreamOutput: MediaMixerOutput, @unchecked Sendable {
         lock.withLock {
             if !isPrimed { newestVideo = sampleBuffer }
             let time = sampleBuffer.presentationTimeStamp.seconds
+            let firstFrame = start.startTime == nil
             guard case .send(let audioFirst) = start.decide(videoTime: time, audioDuration: audioDuration) else { return }
+            if firstFrame, audioFirst.isEmpty {
+                waitingForMicrophone = true
+                silence = LeadingSilence(start: time)
+            }
+            if waitingForMicrophone {
+                silence?.fill(until: time) { queue.yield(.audio($0, $1)) }
+            }
             for (buffer, when) in audioFirst { queue.yield(.audio(buffer, when)) }
             queue.yield(.video(sampleBuffer))
         }
@@ -162,10 +173,53 @@ final class SyncedStreamOutput: MediaMixerOutput, @unchecked Sendable {
             audioDuration = Double(buffer.frameLength) / buffer.format.sampleRate
             let time = AVAudioTime.seconds(forHostTime: when.hostTime)
             if start.shouldSend((buffer, when), time: time, duration: audioDuration) {
-                queue.yield(.audio(buffer, when))
+                if waitingForMicrophone {
+                    silence?.fill(until: time) { queue.yield(.audio($0, $1)) }
+                    waitingForMicrophone = false
+                }
+                // The microphone may count from its own start, unrelated to
+                // the sample counter used while it was absent.
+                let aligned = silence?.aligned(when, rate: buffer.format.sampleRate) ?? when
+                queue.yield(.audio(buffer, aligned))
             }
         }
     }
 
     func selectTrack(_ id: UInt8?, mediaType: CMFormatDescription.MediaType) async {}
+}
+
+/// RTMP starts the audio clock at the first encoded block, even if video has
+/// already been playing for minutes. Feed silence as the picture advances,
+/// then bridge the stabilization delay up to the first microphone block.
+private struct LeadingSilence {
+    private static let rate = 48_000.0
+    private static let frames = 1024
+    private let start: Double
+    private var sent = 0
+    private let buffer: AVAudioPCMBuffer
+
+    init?(start: Double) {
+        self.start = start
+        guard let format = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: Self.rate, channels: 1, interleaved: true),
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(Self.frames)) else { return nil }
+        buffer.frameLength = buffer.frameCapacity
+        buffer.int16ChannelData![0].update(repeating: 0, count: Self.frames)
+        self.buffer = buffer
+    }
+
+    mutating func fill(until time: Double, send: (AVAudioPCMBuffer, AVAudioTime) -> Void) {
+        while Double(sent + Self.frames) <= (time - start) * Self.rate {
+            let when = AVAudioTime(
+                hostTime: AVAudioTime.hostTime(forSeconds: start + Double(sent) / Self.rate),
+                sampleTime: AVAudioFramePosition(sent), atRate: Self.rate
+            )
+            send(buffer, when)
+            sent += Self.frames
+        }
+    }
+
+    func aligned(_ when: AVAudioTime, rate: Double) -> AVAudioTime {
+        let offset = AVAudioTime.seconds(forHostTime: when.hostTime) - start
+        return AVAudioTime(hostTime: when.hostTime, sampleTime: AVAudioFramePosition((offset * rate).rounded()), atRate: rate)
+    }
 }

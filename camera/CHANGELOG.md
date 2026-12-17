@@ -24,6 +24,24 @@ Rättas något i en version som inte nått någon telefon än, räcker det att k
 Ändra versionen så här: 1.1.0 → 1.1.1 för rättningar, 1.1.0 → 1.2.0 för nya
 funktioner.
 
+## 1.8.0 — 2026-12-14
+
+Inspelningen kräver också att klubbens plattform är uppdaterad. Mot en äldre plattform sänder appen som förut.
+
+- **Matchen spelas in på telefonen** medan du sänder, så att reprisen blir hel även när nätet är dåligt. Välj
+  under kugghjulet om den ska spelas in i högre kvalitet än sändningen, i samma, eller inte alls.
+  Inspelningen blir aldrig sämre än sändningen
+- **Spela bara in** filmar en match utan att sända den, till exempel när det inte finns något nät. Svarar
+  klubben inte när du ska börja kan du välja Spela in utan att sända direkt. Du kan också sluta sända mitt
+  i matchen och fortsätta spela in
+- Inspelningen laddas upp av sig själv efter matchen, höjdpunkterna först, och tas bort från telefonen när
+  klubben har fått allt. Listan Inspelningar visar hur långt det har kommit. Appen påminner om en match
+  blir liggande
+- **Fortsätt matchen** med ett tryck om appen stängdes mitt i. Det som redan filmats finns kvar
+- Stjärnor, period och resultat sparas på telefonen och skickas när nätet är tillbaka
+- Appen varnar när batteriet, värmen eller utrymmet hotar inspelningen, och säger tydligt till när
+  matchen inte spelas in. När det finns plats igen fortsätter den av sig själv
+
 ## 1.7.0 — 2026-12-14
 
 - **Bildstabilisering** som dämpar skakningar när du filmar för hand. Den är på från början. Stäng av den om
