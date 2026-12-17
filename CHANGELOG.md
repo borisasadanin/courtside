@@ -18,7 +18,7 @@ from that. Recordings and settings stay in the club's storage and are not touche
 
 From the moment the tag is pushed, new platforms get it (within five minutes).
 
-## v0.14.0 — ej släppt
+## v0.14.0 — 2026-12-17
 
 Matchen blir hel även när nätet försvinner (#255). Det här är plattformens och webbplatsens del. Inspelningen på
 telefonen kräver också en ny version av kameraappen.
