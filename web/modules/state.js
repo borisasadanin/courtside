@@ -130,7 +130,6 @@ export function initDom() {
   dom.headerLogout = document.getElementById("headerLogout");
   dom.adminView = document.getElementById("adminView");
   dom.adminTab = document.getElementById("adminTab");
-  dom.adminLogout = document.getElementById("adminLogout");
   dom.adminStorageSummary = document.getElementById("adminStorageSummary");
   dom.adminVodList = document.getElementById("adminVodList");
 }

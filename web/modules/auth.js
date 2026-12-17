@@ -41,11 +41,18 @@ export function showPinScreen() {
   dom.pinInput.focus();
 }
 
+/** Show the header button. Where watching needs no code, a visitor who is not
+    logged in has nothing to log out of: there it leads to the admin code. */
+export function showHeaderLogout() {
+  dom.headerLogout.textContent = state.viewerToken || state.adminToken ? "Logga ut" : "Logga in";
+  dom.headerLogout.classList.remove("hidden");
+}
+
 /** Hide PIN overlay and show the appropriate tab view */
 function hidePinScreen() {
   dom.pinView.classList.add("hidden");
   dom.tabNav.classList.remove("hidden");
-  dom.headerLogout.classList.remove("hidden");
+  showHeaderLogout();
   if (state.activeTab === "live") {
     dom.streamListView.classList.remove("hidden");
   } else if (state.activeTab === "admin") {
