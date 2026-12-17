@@ -68,6 +68,7 @@ struct StreamView: View {
     /// A star press waiting for the team to be chosen (#53).
     @State private var pendingClip: PendingClip?
     @State private var clipCooldown = false
+    @State private var showPicturePanel = false
     @State private var elapsedTime: TimeInterval = 0
     @State private var timerTask: Task<Void, Never>?
     @State private var timerStartedOnce = false
@@ -167,6 +168,19 @@ struct StreamView: View {
                         .disabled(isClipping || clipCooldown)
                     }
 
+                    // Picture settings
+                    Button {
+                        withAnimation(.easeOut(duration: 0.15)) { showPicturePanel.toggle() }
+                    } label: {
+                        Image(systemName: "slider.horizontal.3")
+                            .font(.title2)
+                            .foregroundColor(showPicturePanel ? club.accent : .white)
+                            .padding(10)
+                            .background(.ultraThinMaterial)
+                            .clipShape(Circle())
+                    }
+                    .accessibilityLabel("Bildinställningar")
+
                     // Mute toggle
                     Button {
                         Task { await service.toggleMute() }
@@ -196,9 +210,15 @@ struct StreamView: View {
 
                 Spacer()
 
-                // Zoom controls (right side)
-                HStack {
-                    Spacer()
+                // Zoom controls (right side), with the picture settings
+                // beside them: within reach of the right thumb and clear of
+                // the star and Stopp.
+                HStack(alignment: .top, spacing: 12) {
+                    Spacer(minLength: 20)
+                    if showPicturePanel {
+                        PicturePanel(service: service, accent: club.accent)
+                            .transition(.opacity)
+                    }
                     VStack(spacing: 8) {
                         Button {
                             service.zoomIn()
@@ -650,4 +670,78 @@ private struct ClipChoiceCountdown: View {
             withAnimation(.linear(duration: seconds)) { remaining = 0 }
         }
     }
+}
+
+/// Picture settings that can be changed while filming, for example when the
+/// phone is put on a gimbal in the middle of a match. One `row` per setting.
+private struct PicturePanel: View {
+    @ObservedObject var service: StreamService
+    let accent: Color
+
+    /// The camera was asked to stabilize but does not, once it has settled.
+    private var isUnsupported: Bool {
+        guard service.isStabilizationOn, let capture = service.capture else { return false }
+        return capture.requested == .off && capture.active == .off
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            row(
+                "Bildstabilisering",
+                detail: isUnsupported
+                    ? "Den här kameran har ingen stabilisering."
+                    : "Stäng av om du använder gimbal eller stativ.",
+                isOn: Binding(
+                    get: { service.isStabilizationOn },
+                    set: { on in Task { await service.setStabilization(on) } }
+                )
+            )
+
+            #if DEBUG
+            testControls
+            #endif
+        }
+        .padding(14)
+        .frame(maxWidth: 320)
+        .background(Color.black.opacity(0.7))
+        .cornerRadius(12)
+    }
+
+    private func row(_ title: String, detail: String, isOn: Binding<Bool>) -> some View {
+        Toggle(isOn: isOn) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.subheadline.bold())
+                    .foregroundColor(.white)
+                Text(detail)
+                    .font(.caption)
+                    .foregroundColor(.white.opacity(0.7))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .tint(accent)
+    }
+
+    #if DEBUG
+    // For the match test (#241). Goes away with #243.
+    @State private var testMode = StabilizationSetting.mode
+
+    private var testControls: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Picker("Testläge", selection: $testMode) {
+                Text("Standard").tag(StabilizationMode.standard)
+                Text("Cinematic").tag(StabilizationMode.cinematic)
+                Text("Extended").tag(StabilizationMode.cinematicExtended)
+            }
+            .pickerStyle(.segmented)
+            .disabled(!service.isStabilizationOn)
+            .onChange(of: testMode) { mode in
+                Task { await service.setStabilizationTestMode(mode) }
+            }
+            Text("Test: \(service.capture.map { "\($0.sizeName), \($0.active.name)" } ?? "läser av kameran")")
+                .font(.caption2.monospacedDigit())
+                .foregroundColor(.white.opacity(0.7))
+        }
+    }
+    #endif
 }
