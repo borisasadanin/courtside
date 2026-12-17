@@ -18,6 +18,12 @@ from that. Recordings and settings stay in the club's storage and are not touche
 
 From the moment the tag is pushed, new platforms get it (within five minutes).
 
+## v0.13.1 — 2026-12-17
+
+- **Tydlig "Logga ut"-knapp.** Uppe till höger finns nu en knapp med text i stället för en svag ikon. Den syns för
+  både tittare och admin, så att man lätt kommer ut och kan logga in med en annan kod. Den tidigare knappen i
+  *Hantera* är borttagen. Där det inte krävs kod för att titta står det "Logga in" (#328).
+
 ## v0.13.0 — 2026-11-29
 
 Erbjudanden, kuponger och sponsorsidor (#202).
