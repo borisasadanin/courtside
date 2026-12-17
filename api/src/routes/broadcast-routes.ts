@@ -7,7 +7,8 @@ import { broadcasterOf, requireBroadcasterAuth } from "../auth.js";
 import { getBroadcastState, reportStatus, streamStartedBy, VALID_STATUSES } from "../broadcast-state.js";
 import type { BroadcastStatus } from "../broadcast-state.js";
 import { matches, streamMeta } from "../state.js";
-import { clubDate, matchTitle } from "../matches.js";
+import { isRecordingId } from "../recording-manifest.js";
+import { clubDate, isMatchDate, matchTitle } from "../matches.js";
 import { defaultAwayTeam, defaultHomeTeam } from "../club-config.js";
 
 export default async function broadcastRoutes(app: FastifyInstance): Promise<void> {
@@ -56,30 +57,34 @@ export default async function broadcastRoutes(app: FastifyInstance): Promise<voi
 
   // PUT /api/broadcast/recording-only — the camera films a match without
   // broadcasting it (#300): { on, matchId } or { on, team, opponent } for the
-  // match of today between them, made if there is none. Viewers are told it
+  // match on matchDate (today for older apps), made if there is none. Viewers are told it
   // comes afterwards; sent when a broadcast has ended, that the rest does.
-  app.put<{ Body: { on?: unknown; matchId?: unknown; team?: unknown; opponent?: unknown } | undefined }>(
+  app.put<{ Body: { on?: unknown; matchId?: unknown; recordingId?: unknown; matchDate?: unknown; team?: unknown; opponent?: unknown } | undefined }>(
     "/api/broadcast/recording-only",
     async (request, reply) => {
       if (!(await requireBroadcasterAuth(request, reply))) return;
 
-      const { on, matchId, team, opponent } = request.body ?? {};
+      const { on, matchId, team, opponent, recordingId, matchDate = clubDate() } = request.body ?? {};
       if (typeof on !== "boolean") {
         return reply.code(400).send({ error: "invalid_on", message: "Ange om matchen bara spelas in." });
+      }
+      if (!isMatchDate(matchDate) || (recordingId !== undefined && !isRecordingId(recordingId))) {
+        return reply.code(400).send({ error: "invalid_recording", message: "Kontrollera inspelningens id och datum." });
       }
       const text = (value: unknown) => (typeof value === "string" ? value.trim() : "");
       const [own, other] = [text(team), text(opponent)];
 
-      let id: string | null = text(matchId) || null;
+      const by = await broadcasterOf(request);
+      const announced = !on && recordingId ? await matches.noticeMatch(by, recordingId) : undefined;
+      let id: string | null = announced || text(matchId) || null;
       if (!id) {
         const names = [own || defaultHomeTeam, other || defaultAwayTeam] as const;
         // Only a match that is being filmed is worth making
         id = on
-          ? (await matches.forRecording(clubDate(), ...names, { own: !!own, opponent: !!other })).id
-          : await matches.findByTeams(clubDate(), ...names);
+          ? (await matches.forRecording(matchDate, ...names, { own: !!own, opponent: !!other })).id
+          : await matches.findByTeams(matchDate, ...names);
       }
-      const by = await broadcasterOf(request);
-      const match = id ? await matches.setRecordingOnly(id, on, by) : null;
+      const match = id ? await matches.setRecordingOnly(id, on, by, recordingId) : null;
       if (!match) return reply.code(404).send({ error: "match_not_found", message: "Matchen finns inte i schemat längre." });
 
       // What the camera may have announced as coming live is not

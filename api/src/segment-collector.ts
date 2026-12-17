@@ -182,14 +182,17 @@ export class SegmentCollector {
     streamId: string,
     partNumber: number,
   ): Promise<SegmentInfo[]> {
-    const raw = await minio.readFile(`${streamId}/p${partNumber}.timeline.json`);
-    if (!raw) return [];
-    try {
-      const parsed = JSON.parse(raw);
-      return Array.isArray(parsed) ? parsed : [];
-    } catch {
-      return [];
-    }
+    const key = `${streamId}/p${partNumber}.timeline.json`;
+    // A failed read is not an empty part. Starting from zero would allow
+    // a replacement receiver to overwrite the only copy of old segments.
+    const raw = await minio.readFileIfExists(key);
+    if (raw === null) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed) || !parsed.every((s) =>
+      s && typeof s.filename === "string" && s.filename.length > 0 &&
+      Number.isFinite(s.duration) && s.duration > 0 && Number.isFinite(s.savedAt)
+    )) throw new Error(`Invalid segment timeline: ${key}`);
+    return parsed;
   }
 
   start(): void {
@@ -209,6 +212,14 @@ export class SegmentCollector {
     this.stopTimer();
     await this.pollOnce(); // final poll
     return this.buildAndUploadManifest();
+  }
+
+  /** A replacement receiver starts from zero, even if the old playlist was
+   * too short for its media sequence to have advanced yet (#321). */
+  receiverReplaced(): void {
+    this.mediaPlaylistUrl = null;
+    this.lastMediaSequence = null;
+    if (this.savedSegments.size > 0) this.run++;
   }
 
   isRunning(): boolean {

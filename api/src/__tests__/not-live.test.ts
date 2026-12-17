@@ -4,6 +4,7 @@
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { Platform } from "./film-fakes.js";
+import { hashToken } from "../devices.js";
 
 vi.mock("../mp4-converter.js", () => ({ extractSegmentFrame: vi.fn(async () => Buffer.from("jpg")) }));
 
@@ -32,7 +33,8 @@ describe("a match that is not broadcast", () => {
     const id = await p.match();
     expect(await match(id)).not.toHaveProperty("notLive");
     expect(await recordingOnly({ on: true, matchId: id })).toMatchObject({ status: 200, body: { matchId: id } });
-    expect((await match(id)).notLive).toBe(true);
+    expect(await match(id)).toMatchObject({ notLive: true, adminNotLive: false });
+    await p.call("PUT", `/api/admin/matches/${id}`, { venue: "Sporthallen" });
     await recordingOnly({ on: false, matchId: id });
     expect(await match(id)).not.toHaveProperty("notLive");
   });
@@ -125,5 +127,50 @@ describe("\"Sluta sända, fortsätt spela in\" (#300)", () => {
     p.wait(600);
     await p.storage.updateVodEntry(stream, { localRecording: { id: "x", at: p.iso() } });
     expect(await match(id)).not.toHaveProperty("restLater");
+  });
+});
+
+describe("independent camera notices (#312, #313, #315)", () => {
+  const first = "00000000-0000-4000-8000-000000000001";
+  const second = "00000000-0000-4000-8000-000000000002";
+
+  it.each([true, false])("withdraws on the recording date, another match tomorrow: %s", async (tomorrow) => {
+    const typed = { team: "Hemmalaget", opponent: "Gästerna" };
+    const old = { ...typed, matchDate: "2026-12-12", recordingId: first };
+    const id = (await recordingOnly({ ...old, on: true })).body.matchId;
+    p.wait(86400);
+    const next = tomorrow && (await recordingOnly({ ...typed, recordingId: second, on: true })).body.matchId;
+    expect((await recordingOnly({ ...old, on: false })).body.matchId).toBe(id);
+    expect(await match(id)).not.toHaveProperty("notLive");
+    if (next) expect((await match(next)).notLive).toBe(true);
+  });
+
+  it.each([["a", "b"], ["b", "a"]])("only withdraws the word of camera %s, leaving %s", async (one, two) => {
+    const matchId = await p.match();
+    await p.storage.writeDeviceIndex(["a", "b"].map((id) => ({ id, name: id, tokenHash: hashToken(id), createdAt: p.iso() })));
+    const tell = (id: string, on: boolean) =>
+      p.call("PUT", "/api/broadcast/recording-only", { on, matchId }, { "x-device-token": id });
+    expect((await tell("a", true)).status).toBe(200);
+    expect((await tell("b", true)).status).toBe(200);
+    expect((await tell(one, false)).status).toBe(200);
+    expect((await match(matchId)).notLive).toBe(true);
+    await tell(two, false);
+    expect(await match(matchId)).not.toHaveProperty("notLive");
+  });
+
+  it("keeps the administrator's choice and a newer recording by the same camera", async () => {
+    const matchId = await p.match();
+    const tell = (recordingId: string, on: boolean) => recordingOnly({ matchId, recordingId, on });
+    await tell(first, true);
+    await tell(second, true);
+    await tell(first, false);
+    await tell(first, false);
+    expect((await match(matchId)).notLive).toBe(true);
+    await tell(second, false);
+    expect(await match(matchId)).not.toHaveProperty("notLive");
+    await p.call("PUT", `/api/admin/matches/${matchId}`, { notLive: true });
+    await tell(first, true);
+    await tell(first, false);
+    expect(await match(matchId)).toMatchObject({ notLive: true, adminNotLive: true });
   });
 });

@@ -82,13 +82,27 @@ function eventTime(at: unknown, notBefore: string | undefined): string {
   return new Date(Math.min(time, now)).toISOString();
 }
 
-/**
- * Whether a queued stop or pause was pressed before the camera last started or
- * came back to the stream. Without a readable `at` it is not: as before.
- */
-function fromBeforeRejoin(meta: StreamMeta, at: unknown): boolean {
-  const pressed = typeof at === "string" ? Date.parse(at) : NaN;
+type CameraEvent = { at?: unknown; joinId?: unknown };
+
+/** A camera may be minutes ahead of or behind the server. Compare starts,
+ * not clocks. Keep the timestamp fallback for older outboxes after a rejoin. */
+function fromBeforeRejoin(meta: StreamMeta, event?: CameraEvent): boolean {
+  if (meta.joinId && event?.joinId != null) return event.joinId !== meta.joinId;
+  if (meta.joinedAt === meta.createdAt) return false;
+  const pressed = typeof event?.at === "string" ? Date.parse(event.at) : NaN;
   return !Number.isNaN(pressed) && pressed < Date.parse(meta.joinedAt ?? "");
+}
+
+/** The previous part can still be saving when a fresh one starts. Wait for
+ * every such manifest before stitching, never before accepting a rejoin. */
+const savingPauses = new WeakMap<StreamMeta, Set<Promise<unknown>>>();
+const switching = new WeakSet<StreamMeta>();
+
+function retryStart(reply: FastifyReply): FastifyReply {
+  return reply.code(409).send({
+    error: "restreamer_not_ready",
+    message: "Kunde inte fortsätta sändningen. Försök igen om en stund.",
+  });
 }
 
 /** What a request says about its match, and what is known of an earlier stream's. */
@@ -157,6 +171,13 @@ function markLive(id: string, meta: StreamMeta, log: { info: (msg: string) => vo
  * enough for a halftime spent without pressing pause.
  */
 export const STREAM_IDLE_LIMIT_MS = 15 * 60 * 1000;
+// Leave extra time for a long break with the phone locked. A polling camera
+// keeps its pause indefinitely, regardless of the state of the receiver.
+const PAUSE_IDLE_LIMIT_MS = 60 * 60 * 1000;
+
+function activeStreamCount(): number {
+  return [...streamMeta.values()].filter((meta) => !meta.stoppedAt && !meta.pausedAt).length;
+}
 
 /** Note that the camera is still there (see STREAM_IDLE_LIMIT_MS). */
 export function noteCamera(meta: StreamMeta | undefined): void {
@@ -203,6 +224,9 @@ export async function endStream(
     await collector.stop().catch((err) => log.error(err, `Could not finish collecting ${id}`));
   }
 
+  const saving = savingPauses.get(meta);
+  if (saving?.size) await Promise.all(saving);
+
   // A cover frame from the first period; the live picture goes (ABL-045)
   void recordingStopped(id, meta.partNumber ?? 1, log);
 
@@ -235,40 +259,85 @@ function deleteProcessSoon(id: string, log: FastifyBaseLogger): void {
   });
 }
 
-/**
- * Resume a paused stream: the next recording part, a collector for it.
- * Returns how the process was switched. Throws, with the stream left paused,
- * if Restreamer could not be switched to the new part. `at`: when it was
- * pressed, if the camera says.
- */
+/** Recover only the part we started reading. A stop, pause or another
+ * recovery can win while storage is answering. */
+async function recoverCollector(id: string, meta: StreamMeta, log: FastifyBaseLogger): Promise<SegmentCollector | undefined> {
+  const part = meta.partNumber;
+  const timeline = await SegmentCollector.readCheckpoint(minio, id, part);
+  if (!timeline.length && (await minio.listKeys(`${id}/p${part}_`)).some((key) => key.endsWith(".ts"))) {
+    throw new Error(`Missing timeline for stored segments of ${id} part ${part}`);
+  }
+  if (streamMeta.get(id) !== meta || meta.stoppedAt || meta.pausedAt || meta.partNumber !== part) return;
+  const saved = collectors.get(id);
+  if (saved) return saved;
+  const collector = new SegmentCollector(id, () => restreamer.baseUrlValue, minio, log, part, timeline);
+  collectors.set(id, collector);
+  collector.start();
+  return collector;
+}
+
+/** One unreadable part must not prevent other cameras resuming after a restart.
+ * Retry even if the camera stays connected and never asks to rejoin. */
+export async function recoverAfterRestart(id: string, meta: StreamMeta, log: FastifyBaseLogger, delay = 2000): Promise<void> {
+  if (streamMeta.get(id) !== meta || meta.stoppedAt || meta.pausedAt || collectors.has(id)) return;
+  try {
+    await recoverCollector(id, meta, log);
+  } catch (err) {
+    log.warn(err, `Could not recover ${id}'s timeline. Retrying in ${delay} ms`);
+    setTimeout(() => recoverAfterRestart(id, meta, log, Math.min(delay * 2, 60000)), delay).unref();
+  }
+}
+
+/** A server restart can leave metadata without its in-memory collector.
+ * Restore that timeline before accepting a reconnect. A failed API call is
+ * not proof of a lost receiver; getProcess() would conflate the two (#321). */
+async function restoreReceiver(id: string, meta: StreamMeta, log: FastifyBaseLogger): Promise<void> {
+  switching.add(meta);
+  try {
+    const processes = await restreamer.listManagedProcesses();
+    if (meta.stoppedAt) return;
+    const collector = collectors.get(id) ?? await recoverCollector(id, meta, log);
+    if (meta.stoppedAt) return;
+    if (!collector) throw new Error(`Stream changed while restoring ${id}`);
+    collector.start();
+    if (!processes.some((p) => p.config.id === config.PROCESS_PREFIX + id)) {
+      await restreamer.createProcess(id, { recording: false, partNumber: meta.partNumber });
+      if (meta.stoppedAt) return;
+      collector.receiverReplaced();
+      meta.wasLive = false;
+    }
+    // This stream was already counted. Cancel any idle countdown without
+    // counting it a second time.
+    oscManager.syncActiveCount(activeStreamCount());
+  } finally {
+    switching.delete(meta);
+    if (meta.stoppedAt) deleteProcessSoon(id, log);
+  }
+}
+
+/** Leave the pause intact until Restreamer confirms the switch. A stop can
+ * win while the request is in flight, including a switch that recreates the
+ * process after the stop has already removed it (#323). */
 async function resumePaused(id: string, meta: StreamMeta, log: FastifyBaseLogger, at?: unknown): Promise<void> {
-  // Every resume is a new recording part; only a period break is a new period.
   const pausedAt = meta.pausedAt;
-  const pauseType = meta.pauseType;
-  meta.partNumber++;
-  if (pauseType !== "timeout") meta.periodNumber++;
+  const next = meta.partNumber + 1;
+  const resumeStarted = Date.now();
+  switching.add(meta);
+  try {
+    const how = await restreamer.switchPart(id, next);
+    log.info(`Resume ${id}: process ${how} for part ${next} in ${Date.now() - resumeStarted} ms`);
+  } finally {
+    switching.delete(meta);
+    if (meta.stoppedAt) deleteProcessSoon(id, log);
+  }
+  if (meta.stoppedAt) return;
+
+  meta.partNumber = next;
+  if (meta.pauseType !== "timeout") meta.periodNumber++;
   meta.pausedAt = undefined;
   meta.pauseType = undefined;
-  const resumeStarted = Date.now();
   meta.resumedAt = new Date(resumeStarted).toISOString();
-  // Reset wasLive so status becomes "waiting" (not "stopped") during the
-  // gap before HLS is live again.  It gets re-set to true once isHlsLive()
-  // returns true in the streams list/detail routes.
   meta.wasLive = false;
-
-  try {
-    // Restreamer recording disabled — SegmentCollector handles recording via HTTP polling
-    const how = await restreamer.switchPart(id, meta.partNumber);
-    log.info(`Resume ${id}: process ${how} for part ${meta.partNumber} in ${Date.now() - resumeStarted} ms`);
-  } catch (err) {
-    // Rollback
-    meta.partNumber--;
-    if (pauseType !== "timeout") meta.periodNumber--;
-    meta.resumedAt = undefined;
-    meta.pausedAt = pausedAt;
-    meta.pauseType = pauseType;
-    throw err;
-  }
   oscManager.streamResumed();
 
   // When the pause ended, so what is missing after it can be told from the pause itself (#263)
@@ -386,7 +455,9 @@ export default async function streamRoutes(app: FastifyInstance): Promise<void> 
       })
       .sort(([a], [b]) => Number(b === resumeStreamId) - Number(a === resumeStreamId));
     for (const [existingId, meta] of ownStreams) {
-      if (!(await isSameMatch(meta, asked, request.log))) {
+      const sameMatch = await isSameMatch(meta, asked, request.log);
+      if (meta.stoppedAt) return retryStart(reply);
+      if (!sameMatch) {
         // Another match: it must not end up in the last one's recording
         request.log.info(`Camera of ${existingId} came back with another match, ending it`);
         await stopStream(existingId, meta, request.log, "camera").catch((err) => {
@@ -396,28 +467,27 @@ export default async function streamRoutes(app: FastifyInstance): Promise<void> 
       }
 
       noteCamera(meta);
-      meta.joinedAt = new Date().toISOString();
-      saveStreamMetaSoon(minio, request.log);
-      if (meta.pausedAt) {
-        // The app was restarted during a pause and no longer knows it. It
-        // will start sending as soon as it gets this answer, so resume here:
-        // otherwise nothing records and viewers keep seeing the pause.
-        try {
+      if (switching.has(meta)) return retryStart(reply);
+      const vod = (await minio.readVodIndex().catch(() => [])).find((v) => v.id === existingId);
+      if (meta.stoppedAt || switching.has(meta)) return retryStart(reply);
+      try {
+        if (meta.pausedAt) {
           await resumePaused(existingId, meta, request.log);
-        } catch (err) {
-          request.log.error(err, `Could not resume ${existingId} for a returning camera`);
-          return reply.code(409).send({
-            error: "restreamer_not_ready",
-            message: "Kunde inte fortsätta sändningen. Försök igen om en stund.",
-          });
+        } else {
+          await restoreReceiver(existingId, meta, request.log);
         }
-      } else {
-        oscManager.streamStarted();
+      } catch (err) {
+        request.log.error(err, `Could not resume ${existingId} for a returning camera`);
+        return retryStart(reply);
       }
 
-      const vod = (await minio.readVodIndex().catch(() => [])).find((v) => v.id === existingId);
+      if (meta.stoppedAt) return retryStart(reply);
+      meta.joinedAt = new Date().toISOString();
+      meta.joinId = crypto.randomUUID();
+      saveStreamMetaSoon(minio, request.log);
       const info: StreamInfo = {
         id: existingId,
+        joinId: meta.joinId,
         name: meta.name,
         rtmpUrl: restreamer.rtmpUrl(existingId),
         hlsUrl: restreamer.hlsUrl(existingId, meta.partNumber),
@@ -463,6 +533,7 @@ export default async function streamRoutes(app: FastifyInstance): Promise<void> 
 
       const info: StreamInfo = {
         id: streamId,
+        joinId: crypto.randomUUID(),
         name: displayName,
         rtmpUrl: restreamer.rtmpUrl(streamId),
         hlsUrl: restreamer.hlsUrl(streamId),
@@ -517,6 +588,7 @@ export default async function streamRoutes(app: FastifyInstance): Promise<void> 
         awayTeam,
         cameraSeenAt: Date.now(),
         joinedAt: info.createdAt,
+        joinId: info.joinId,
       });
       saveStreamMetaSoon(minio, request.log);
 
@@ -557,7 +629,7 @@ export default async function streamRoutes(app: FastifyInstance): Promise<void> 
   // Body { type: "period" | "timeout" } is optional; older cameras send none and
   // get a period break, which is what every pause used to be. `at` says when it
   // was pressed, for one that could not be sent at once (#268).
-  app.patch<{ Params: { id: string }; Body: { type?: unknown; at?: unknown } | undefined }>("/api/streams/:id/pause", async (request, reply) => {
+  app.patch<{ Params: { id: string }; Body: CameraEvent & { type?: unknown } | undefined }>("/api/streams/:id/pause", async (request, reply) => {
     if (!(await requireBroadcasterAuth(request, reply))) return;
 
     const { id } = request.params;
@@ -572,25 +644,23 @@ export default async function streamRoutes(app: FastifyInstance): Promise<void> 
     if (!meta) {
       return reply.code(404).send({ error: "not_found", message: "Strömmen hittades inte" });
     }
-    if (fromBeforeRejoin(meta, request.body?.at)) {
+    if (fromBeforeRejoin(meta, request.body)) {
       request.log.info(`A pause of ${id} pressed before the camera came back is not used`);
       return reply.code(204).send();
     }
     if (meta.stoppedAt) {
       return reply.code(409).send({ error: "already_stopped", message: "Strömmen är redan stoppad" });
     }
+    if (switching.has(meta)) return retryStart(reply);
     if (meta.pausedAt) {
       return reply.code(409).send({ error: "already_paused", message: "Strömmen är redan pausad" });
     }
     noteCamera(meta);
 
-    // Stop collecting segments and build part manifest BEFORE killing Restreamer
+    // Claim this part before waiting for storage. A retry sees it paused;
+    // a rejoin can start a new collector that this handler must not remove.
     const pauseCollector = collectors.get(id);
-    if (pauseCollector) {
-      await pauseCollector.pause();
-      collectors.delete(id);
-    }
-
+    collectors.delete(id);
     meta.pausedAt = eventTime(request.body?.at, meta.pauses?.at(-1)?.resumedAt ?? meta.createdAt);
     meta.pauseType = pauseType;
     meta.completedParts.push(meta.partNumber);
@@ -612,17 +682,26 @@ export default async function streamRoutes(app: FastifyInstance): Promise<void> 
     // at the next part — nothing has to be built up again.
     oscManager.streamPaused();
 
-    return reply.code(200).send({
+    const result = {
       status: "paused",
       pauseType,
       pausedAt: meta.pausedAt,
       period: meta.periodNumber,
       ...(pauseType === "period" && { sponsorSurface: slotForPeriodBreak(periodBreakNumber(meta.pauses)) ?? undefined }),
-    });
+    };
+    if (pauseCollector) {
+      const pending = savingPauses.get(meta) ?? new Set<Promise<unknown>>();
+      savingPauses.set(meta, pending);
+      const saving = pauseCollector.pause().catch((err) => request.log.error(err, `Could not finish part ${pauseNumber} of ${id}`));
+      pending.add(saving);
+      await saving;
+      pending.delete(saving);
+    }
+    return reply.code(200).send(result);
   });
 
   // PATCH /api/streams/:id/resume — Resume a paused stream. { at } as for the pause.
-  app.patch<{ Params: { id: string }; Body: { at?: unknown } | undefined }>("/api/streams/:id/resume", async (request, reply) => {
+  app.patch<{ Params: { id: string }; Body: CameraEvent | undefined }>("/api/streams/:id/resume", async (request, reply) => {
     if (!(await requireBroadcasterAuth(request, reply))) return;
 
     const { id } = request.params;
@@ -631,6 +710,8 @@ export default async function streamRoutes(app: FastifyInstance): Promise<void> 
     if (!meta) {
       return reply.code(404).send({ error: "not_found", message: "Strömmen hittades inte" });
     }
+    if (fromBeforeRejoin(meta, request.body)) return reply.code(204).send();
+    if (switching.has(meta)) return retryStart(reply);
     if (!meta.pausedAt) {
       return reply.code(409).send({ error: "not_paused", message: "Strömmen är inte pausad" });
     }
@@ -658,6 +739,7 @@ export default async function streamRoutes(app: FastifyInstance): Promise<void> 
 
     try {
       await resumePaused(id, meta, request.log, request.body?.at);
+      if (meta.stoppedAt) return reply.code(409).send({ error: "already_stopped", message: "Strömmen är redan stoppad" });
       return reply.code(200).send({
         status: "resumed",
         rtmpUrl: restreamer.rtmpUrl(id),
@@ -964,7 +1046,7 @@ export default async function streamRoutes(app: FastifyInstance): Promise<void> 
 
   // DELETE /api/streams/:id — Stop stream (keep metadata for TTL). `at`: when
   // it was pressed, from the camera's queue.
-  app.delete<{ Params: { id: string }; Body: { at?: unknown } | undefined }>(
+  app.delete<{ Params: { id: string }; Body: CameraEvent | undefined }>(
     "/api/streams/:id",
     async (request, reply) => {
       if (!(await requireBroadcasterAuth(request, reply))) return;
@@ -975,7 +1057,7 @@ export default async function streamRoutes(app: FastifyInstance): Promise<void> 
       // A stop that arrives again (the app retrying after a timeout) must not
       // count the stream out twice or stitch it again.
       if (meta?.stoppedAt) return reply.code(204).send();
-      if (meta && fromBeforeRejoin(meta, request.body?.at)) {
+      if (meta && fromBeforeRejoin(meta, request.body)) {
         request.log.info(`A stop of ${id} pressed before the camera came back is not used`);
         return reply.code(204).send();
       }
@@ -1020,96 +1102,9 @@ export default async function streamRoutes(app: FastifyInstance): Promise<void> 
     }
   );
 
-  // --- Auto-cleanup of stale streams ---
   async function cleanupStaleStreams(): Promise<void> {
-    // Skip cleanup if Restreamer is not running
-    if (oscManager.getState() !== "running") {
-      // Still clean up expired metadata
-      const now = Date.now();
-      for (const [streamId, meta] of streamMeta) {
-        if (meta.stoppedAt && now - new Date(meta.stoppedAt).getTime() > config.STOPPED_TTL_MS) {
-          streamMeta.delete(streamId);
-          clipsByStream.delete(streamId);
-          forgetLivePicture(streamId);
-        }
-      }
-      return;
-    }
-
-    try {
-      const processes = await restreamer.listManagedProcesses();
-      let activeCount = 0;
-
-      for (const p of processes) {
-        const state = p.state?.exec;
-        const streamId = p.config.id.replace(config.PROCESS_PREFIX, "");
-        const meta = streamMeta.get(streamId);
-        // Use backend metadata age, falling back to Restreamer process created_at.
-        // Without this fallback, orphaned processes (metadata lost after backend
-        // redeploy) would never be cleaned up since ageMs would be 0.
-        const createdAtMs = meta
-          ? new Date(meta.createdAt).getTime()
-          : (p.created_at ? p.created_at * 1000 : Date.now());
-        const ageMs = Date.now() - createdAtMs;
-
-        // A process nobody owns any more: its stream is gone from memory (and
-        // was not restored at startup), or was stopped and the delete in the
-        // stop route did not get through. Either way it only costs money.
-        const orphaned = !meta && ageMs > 10 * 60 * 1000;
-        const leftOver = meta?.stoppedAt && Date.now() - new Date(meta.stoppedAt).getTime() > 2 * 60 * 1000;
-        if (orphaned || leftOver) {
-          app.log.info(`Removing process of ${orphaned ? "unknown" : "stopped"} stream ${streamId} (state: ${state})`);
-          await restreamer.deleteProcess(streamId);
-          continue;
-        }
-
-        // Paused streams keep their process through the pause, waiting for the
-        // camera to come back. It is not active, and it must not be cleaned up.
-        if (meta?.pausedAt && !meta.stoppedAt) continue;
-
-        if (state === "running") {
-          if (meta) meta.lastRunningAt = Date.now();
-          activeCount++;
-          continue;
-        }
-
-        // Not running: with reconnect on, the process sits between retries
-        // while no camera sends. That is normal during a network drop, so the
-        // stream ends only when it has been quiet — no running process and no
-        // camera asking — for STREAM_IDLE_LIMIT_MS, counted from its last sign
-        // of life rather than from when it was created.
-        const quietMs = meta ? Date.now() - lastSignOfLife(meta) : ageMs;
-        if (quietMs > STREAM_IDLE_LIMIT_MS) {
-          app.log.info(`Ending abandoned stream ${streamId} (state: ${state}, quiet for ${Math.round(quietMs / 1000)}s)`);
-          if (meta && !meta.stoppedAt) {
-            // Collect and stitch while the process is still there
-            await endStream(streamId, meta, app.log, "cleanup");
-          }
-          viewers.delete(streamId);
-          await restreamer.deleteProcess(streamId);
-        } else {
-          // Still active: the camera may be on its way back
-          activeCount++;
-        }
-      }
-
-      // Sync the manager's active stream count with reality
-      oscManager.syncActiveCount(activeCount);
-
-      // Remove stopped metadata older than TTL
-      const now = Date.now();
-      for (const [streamId, meta] of streamMeta) {
-        if (meta.stoppedAt && now - new Date(meta.stoppedAt).getTime() > config.STOPPED_TTL_MS) {
-          streamMeta.delete(streamId);
-          clipsByStream.delete(streamId);
-          forgetLivePicture(streamId);
-        }
-      }
-    } catch (err) {
-      app.log.error(err, "Cleanup error");
-    }
+    await sweepStreams(app.log);
   }
-
   setInterval(cleanupStaleStreams, 60_000);
 
   // --- Finalize orphaned VOD entries ---
@@ -1146,4 +1141,62 @@ export default async function streamRoutes(app: FastifyInstance): Promise<void> 
   // Run orphan cleanup on startup (after 10s delay) and then every 30 minutes
   setTimeout(finalizeOrphanedVods, 10_000);
   setInterval(finalizeOrphanedVods, 30 * 60 * 1000);
+}
+
+// --- Auto-cleanup of stale streams ---
+export async function sweepStreams(log: FastifyBaseLogger): Promise<void> {
+  try {
+    const running = oscManager.isUp();
+    // A failed listing does not prove that any receiver has disappeared.
+    const processes = running ? await restreamer.listManagedProcesses() : [];
+    const listed = new Set<string>();
+    let unclaimed = 0;
+    for (const p of processes) {
+      const id = p.config.id.replace(config.PROCESS_PREFIX, "");
+      listed.add(id);
+      const meta = streamMeta.get(id);
+      if (!meta) {
+        const created = p.created_at ? p.created_at * 1000 : Date.now();
+        if (Date.now() - created > 10 * 60 * 1000) {
+          deleteProcessSoon(id, log);
+        } else {
+          unclaimed++;
+        }
+      } else if (meta.stoppedAt) {
+        // A stop may have been unable to delete the process at the time.
+        if (Date.now() - Date.parse(meta.stoppedAt) > 2 * 60 * 1000) deleteProcessSoon(id, log);
+      } else if (!meta.pausedAt && p.state?.exec === "running") {
+        // A receiver kept through a pause is not evidence the camera is there.
+        meta.lastRunningAt = Date.now();
+      }
+    }
+
+    // Walk the metadata too. A missing process or an abandoned pause would
+    // otherwise keep the phone's uploaded recording waiting forever (#320).
+    for (const [id, meta] of streamMeta) {
+      if (meta.stoppedAt) continue;
+      const quietMs = Date.now() - lastSignOfLife(meta);
+      if (quietMs <= (meta.pausedAt ? PAUSE_IDLE_LIMIT_MS : STREAM_IDLE_LIMIT_MS)) continue;
+      if (!running && !meta.pausedAt && oscManager.getState() !== "stopped") continue;
+      log.info(`Ending abandoned stream ${id} (quiet for ${Math.round(quietMs / 1000)}s)`);
+      if (meta.pausedAt) oscManager.pausedStreamEnded();
+      else oscManager.streamEnded();
+      await endStream(id, meta, log, "cleanup");
+      if (listed.has(id)) deleteProcessSoon(id, log);
+    }
+
+    if (running) oscManager.syncActiveCount(activeStreamCount() + unclaimed);
+
+    // Remove stopped metadata older than TTL
+    const now = Date.now();
+    for (const [streamId, meta] of streamMeta) {
+      if (meta.stoppedAt && now - new Date(meta.stoppedAt).getTime() > config.STOPPED_TTL_MS) {
+        streamMeta.delete(streamId);
+        clipsByStream.delete(streamId);
+        forgetLivePicture(streamId);
+      }
+    }
+  } catch (err) {
+    log.error(err, "Cleanup error");
+  }
 }

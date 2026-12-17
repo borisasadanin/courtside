@@ -71,6 +71,7 @@ export function memoryStorage() {
     writeStreamMetaIndex: async (m: Record<string, unknown>) => { meta = copy(m); },
     readFile: async (key: string) => files.get(key) ?? null,
     readFileIfExists: async (key: string) => files.get(key) ?? null,
+    listKeys: async (prefix: string) => [...files.keys()].filter((key) => key.startsWith(prefix)),
     uploadBuffer: async (key: string, body: Buffer | string) => { files.set(key, body.toString()); },
     downloadBuffer: async (key: string) => {
       if (!files.has(key)) throw new Error(`NoSuchKey ${key}`);

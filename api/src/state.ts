@@ -71,6 +71,8 @@ export interface StreamMeta {
    * restart and must not end what it has just resumed.
    */
   joinedAt?: string;
+  /** The last successful start; survives a server restart with the stream (#307). */
+  joinId?: string;
   /** When the Restreamer process was last seen running (ms since epoch). */
   lastRunningAt?: number;
 }

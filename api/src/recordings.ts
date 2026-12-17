@@ -302,7 +302,7 @@ export class Recordings {
       if (!r || r.state === "deleted" || !r.told || !r.followed || sameTold(r.told, r.followed)) return;
       const { told } = r;
       const match = await follow(this.services, {
-        recordingId, streamId: r.streamId, streamIds: r.streamIds.filter(isStreamId), before: r.followed, now: told,
+        recordingId, owner: r.owner, streamId: r.streamId, streamIds: r.streamIds.filter(isStreamId), before: r.followed, now: told,
         awaited: async (m) => (await this.file.read()).some((o) =>
           o.recordingId !== recordingId && o.streamIds.length === 0 && !settled(o.state) &&
           (o.matchId ? o.matchId === m.id : o.matchDate === m.date && o.homeTeam === m.ownTeam.name && o.awayTeam === m.opponent.name)),
@@ -401,7 +401,7 @@ export class Recordings {
     // Should viewers have been told that more of it comes (#300), it does not.
     const matchId = film[0]?.matchId ?? record.matchId;
     if (matchId) {
-      await services.matches.recordingOnlyOver(matchId, record.owner)
+      await services.matches.recordingOnlyOver(matchId, record.owner, record.recordingId)
         .catch((err) => services.log.warn(err, `Recording ${record.recordingId}: could not take back that the match comes later`));
     }
     return (await this.patch(record.recordingId, (r) =>

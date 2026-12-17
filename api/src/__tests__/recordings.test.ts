@@ -8,6 +8,7 @@ import { readFileSync } from "node:fs";
 import { ADMIN, Platform } from "./film-fakes.js";
 import { camera, phoneRecording, recordingStorage, type FakeStorage, type PhonePart } from "./recording-fakes.js";
 import { clipsByStream, deletedMarks, guestSpaces, initServices, matches, minio, oscManager, pendingClips, recordings, restreamer } from "../state.js";
+import { sweepStreams } from "../routes/streams.js";
 import { BadPiece, type repackPiece } from "../recording-repack.js";
 import { ABANDONED_MS, KEEP_AFTER_SWAP_MS } from "../recordings.js";
 import type { Film } from "../films.js";
@@ -34,7 +35,10 @@ const fakeRepack: typeof repackPiece = async (_init, path) => {
   repacked.push(text);
   if (bad.has(text)) throw new BadPiece("trasig");
   const [start, duration] = text.split(" ").map(Number);
-  return Array.from({ length: duration / 2 }, (_, i) => ({ data: Buffer.from(`phone ${start + i * 2}`), start: start + i * 2, duration: 2, frames: 60, sound: 2 }));
+  return Array.from({ length: Math.ceil(duration / 2) }, (_, i) => {
+    const seconds = Math.min(2, duration - i * 2);
+    return { data: Buffer.from(`phone ${start + i * 2}`), start: start + i * 2, duration: seconds, frames: seconds * 30, sound: seconds };
+  });
 };
 const useFakes = () => { (recordings["services"] as { repack?: unknown }).repack = fakeRepack; };
 
@@ -87,6 +91,41 @@ async function broadcast(body: object = {}): Promise<string> {
 }
 const recordingOf = (id: string, more: object = {}) =>
   phoneRecording(START, [part(0, 60)], { streamIds: [id], liveQuality: "high", events: [{ id: "l", type: "live", at: iso(0), streamId: id }], ...more });
+
+describe("abandoned broadcasts (#320)", () => {
+  it.each(["paused", "missing"])("lets the phone replace a %s stream after the camera is gone", async (cause) => {
+    const { id } = (await p.open({ name: "Läktaren", deviceId: "phone-1" }, phone)).body;
+    await p.film(id, 60);
+    if (cause === "paused") await p.pause(id);
+    else p.processes.delete(id);
+    p.wait(DAY);
+    await sweepStreams(p.app.log);
+    await p.settle();
+    expect(real.vod(id).stoppedAt).toBeDefined();
+    expect(p.count).toEqual({ active: 0, paused: 0 });
+    expect(p.processes.has(id)).toBe(false);
+    const rec = recordingOf(id, { liveQuality: "low" });
+    expect((await send(rec)).body.need).toBe("all");
+    upload(rec);
+    await complete(rec);
+    await recordings.idle();
+    expect((await status(rec)).body.state).toBe("done");
+    expect(real.vod(id).durationSeconds).toBe(60);
+  });
+
+  it("keeps a long pause when the camera is still checking in", async () => {
+    const { id } = (await p.open({ name: "Läktaren", deviceId: "phone-1" }, phone)).body;
+    await p.pause(id);
+    for (let i = 0; i < 6; i++) {
+      p.wait(30 * 60);
+      expect((await p.call("GET", `/api/streams/${id}`, undefined, phone)).body.status).toBe("paused");
+      await sweepStreams(p.app.log);
+    }
+    expect(p.count).toEqual({ active: 0, paused: 1 });
+    expect(p.processes.has(id)).toBe(true);
+    expect((await p.resume(id)).status).toBe(200);
+  });
+});
 
 describe("who may send a recording", () => {
   it("is the camera that filmed, and nobody after it", async () => {
@@ -159,6 +198,24 @@ describe("whether the recording is needed (#288)", () => {
     const rec = recordingOf(id);
     expect((await send(rec)).body).toMatchObject({ state: "not_needed", need: "none", missing: [], streamId: id });
     expect((await status(rec)).body.state).toBe("not_needed");
+  });
+
+  it.each([[0, 14], [25, 0], [0, 2]])("keeps %i seconds before and %i after the broadcast (#306)", async (before, after) => {
+    const { id } = (await p.open({ name: "Läktaren", deviceId: "phone-1" }, phone)).body;
+    p.wait(before);
+    await p.film(id, 60);
+    await p.end(id);
+    p.wait(after);
+    const length = before + 60 + after;
+    const rec = phoneRecording(START, [part(0, length)], {
+      streamIds: [id], liveQuality: "high", events: [{ id: "l", type: "live", at: iso(0), streamId: id }],
+    });
+    expect((await send(rec)).body.need).toBe("all");
+    upload(rec);
+    await complete(rec);
+    await recordings.idle();
+    expect((await status(rec)).body.state).toBe("done");
+    expect(real.vod(id).durationSeconds).toBe(length);
   });
 
   it("is told only when the match is over", async () => {

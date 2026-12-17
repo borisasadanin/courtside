@@ -1,5 +1,7 @@
 export interface StreamInfo {
   id: string;
+  /** Identifies this particular start on the stream, including a rejoin (#307). */
+  joinId: string;
   name: string;
   rtmpUrl: string;
   hlsUrl: string;

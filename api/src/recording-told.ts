@@ -65,6 +65,7 @@ export function sameTold(a: Told | undefined, b: Told | undefined): boolean {
 }
 
 export interface ToldJob {
+  owner: string;
   recordingId: string;
   streamId: string | null;
   /** Empty when nothing was broadcast. Only then is the match the photographer's to say. */
@@ -116,9 +117,8 @@ async function leaveMatch({ storage, matches }: RecordingServices, id: string, t
     await matches.clearMvp(id);
   }
   const waiting = await matches.summary(id);
-  if (!waiting || (await job.awaited(waiting)) || !(await matches.removeIfEmpty(id))) return;
-  // Viewers were told to wait for it there.
-  if (waiting.notLive && to) await matches.setNotLive(to, true);
+  if (waiting && to) await matches.moveNotice(id, to, job.owner, job.recordingId);
+  if (waiting && !(await job.awaited(waiting))) await matches.removeIfEmpty(id);
 }
 
 async function move(services: RecordingServices, recordingId: string, entry: VodEntry, match: MatchSummary): Promise<void> {

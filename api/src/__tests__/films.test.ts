@@ -4,8 +4,10 @@
  * after a crash, two cameras, and a film of three recordings until it is deleted.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { recoverAfterRestart } from "../routes/streams.js";
+import { RestreamerClient } from "../restreamer.js";
 import { Platform, readPlaylist, ADMIN } from "./film-fakes.js";
-import { deletedMarks, devices, pendingClips, streamMeta } from "../state.js";
+import { collectors, deletedMarks, devices, pendingClips, restreamer, streamMeta } from "../state.js";
 import { filmIdOf, filmPlaylist, filmRecordingIds, groupFilms } from "../films.js";
 
 vi.mock("../mp4-converter.js", () => ({
@@ -120,6 +122,214 @@ describe("coming back", () => {
     const [a, b] = await Promise.all([p.open({ ...CAMERA, matchId }), p.open({ ...CAMERA, matchId })]);
     expect(a.body.id).toBe(b.body.id);
     expect(p.processes.size).toBe(1);
+  });
+});
+
+describe("identifying a camera start (#307)", () => {
+  it.each([-90, 90])("accepts only this start's presses with %i s of clock skew", async (offset) => {
+    const { id, joinId } = (await p.open(CAMERA)).body;
+    expect(joinId).toBeTruthy();
+    await p.film(id, 20);
+    const press = () => ({ at: p.iso(offset * 1000), joinId });
+    expect((await p.pause(id, press())).status).toBe(200);
+    const stale = press();
+    p.wait(10);
+    const again = (await p.open({ ...CAMERA, resumeStreamId: id })).body;
+    expect(again.joinId).toBeTruthy();
+    expect(again.joinId).not.toBe(joinId);
+    expect((await p.pause(id, stale)).status).toBe(204);
+    expect((await p.call("DELETE", `/api/streams/${id}`, stale)).status).toBe(204);
+    expect(streamMeta.get(id)?.pausedAt).toBeUndefined();
+    expect(streamMeta.get(id)?.stoppedAt).toBeUndefined();
+    const current = { ...press(), joinId: again.joinId };
+    expect((await p.pause(id, current)).status).toBe(200);
+    expect((await p.resume(id, stale)).status).toBe(204);
+    expect(streamMeta.get(id)?.pausedAt).toBeTruthy();
+    expect((await p.call("DELETE", `/api/streams/${id}`, current)).status).toBe(204);
+    expect(streamMeta.get(id)?.stoppedAt).toBeTruthy();
+    expect(p.count).toEqual({ active: 0, paused: 0 });
+  });
+});
+
+describe("the returning camera's receiver (#321)", () => {
+  it.each([8, 20])("recreates a lost receiver and keeps all %i seconds before the break", async (before) => {
+    const { id } = (await p.open(CAMERA)).body;
+    await p.film(id, before);
+    p.processes.delete(id);
+    p.wait(60);
+    const again = await p.open({ ...CAMERA, resumeStreamId: id });
+    expect(again.body).toMatchObject({ id, resumed: true });
+    expect(p.processes.has(id)).toBe(true);
+    expect(p.count).toEqual({ active: 1, paused: 0 });
+    await p.film(id, 20, { restart: true });
+    await p.end(id);
+    expect(readPlaylist(p.storage.files.get(`${id}/index.m3u8`)!).seconds).toBe(before + 20);
+    expect(p.count).toEqual({ active: 0, paused: 0 });
+  });
+
+  it("recovers the checkpoint when a server restart lost both collector and receiver", async () => {
+    const { id } = (await p.open(CAMERA)).body;
+    await p.film(id, 20);
+    await collectors.get(id)!.stop();
+    collectors.delete(id);
+    p.processes.delete(id);
+    expect((await p.open({ ...CAMERA, resumeStreamId: id })).status).toBe(200);
+    expect(collectors.get(id)?.isRunning()).toBe(true);
+    await p.film(id, 10, { restart: true });
+    await p.end(id);
+    expect(readPlaylist(p.storage.files.get(`${id}/index.m3u8`)!).seconds).toBe(30);
+  });
+
+  it.each(["unreachable", "corrupt", "missing"])("keeps the original segments on a %s checkpoint and retries safely", async (cause) => {
+    const { id, joinId } = (await p.open(CAMERA)).body;
+    await p.film(id, 20);
+    await collectors.get(id)!.stop();
+    collectors.delete(id);
+    p.processes.delete(id);
+    const timelineKey = `${id}/p1.timeline.json`;
+    const original = p.storage.files.get(timelineKey)!;
+    const segmentKey = `${id}/p1_seg_00000.ts`;
+    p.storage.files.set(segmentKey, "only copy");
+    if (cause === "unreachable") {
+      vi.spyOn(p.storage, "readFileIfExists").mockRejectedValueOnce(new Error("storage offline"));
+    } else if (cause === "corrupt") p.storage.files.set(timelineKey, "[{}]");
+    else p.storage.files.delete(timelineKey);
+    expect(await p.open({ ...CAMERA, resumeStreamId: id })).toMatchObject({
+      status: 409, body: { error: "restreamer_not_ready" },
+    });
+    expect(streamMeta.get(id)?.joinId).toBe(joinId);
+    expect(collectors.has(id)).toBe(false);
+    expect(p.processes.has(id)).toBe(false);
+
+    p.storage.files.set(timelineKey, original);
+    expect((await p.open({ ...CAMERA, resumeStreamId: id })).status).toBe(200);
+    await p.film(id, 10, { restart: true });
+    await p.end(id);
+    expect(p.storage.files.get(segmentKey)).toBe("only copy");
+    expect(readPlaylist(p.storage.files.get(`${id}/index.m3u8`)!).seconds).toBe(30);
+  });
+
+  it("retries a failed startup read without delaying a second camera", async () => {
+    const a = (await p.open(CAMERA)).body.id;
+    const b = (await p.open({ ...CAMERA, deviceId: "phone-2" })).body.id;
+    for (const id of [a, b]) {
+      await p.film(id, 8);
+      await collectors.get(id)!.stop();
+      collectors.delete(id);
+    }
+    vi.spyOn(p.storage, "readFileIfExists").mockRejectedValueOnce(new Error("storage offline"));
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout"] });
+    try {
+      for (const id of [a, b]) await recoverAfterRestart(id, streamMeta.get(id)!, p.app.log);
+      expect(collectors.has(a)).toBe(false);
+      expect(collectors.get(b)?.getSegmentTimeline()).toHaveLength(4);
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(collectors.get(a)?.getSegmentTimeline()).toHaveLength(4);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("recreates a lost paused receiver with the new part after a 404 from Restreamer", async () => {
+    const { id } = (await p.open(CAMERA)).body;
+    await p.pause(id);
+    p.processes.delete(id);
+    const receiver = new RestreamerClient("https://receiver.invalid", "", "");
+    const original = fetch;
+    const requests: string[] = [];
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      if (url.startsWith("https://receiver.invalid/")) {
+        requests.push(init.method!);
+        if (init.method === "PUT") return new Response("", { status: 404 });
+        expect(String(init.body)).toContain(`${id}_p2.m3u8`);
+        p.processes.add(id);
+        return Response.json({});
+      }
+      if (init?.method === "POST") return Response.json({ token: "test", expiry: p.now / 1000 + 3600 });
+      return original(url, init);
+    });
+    vi.mocked(restreamer.switchPart).mockImplementationOnce(receiver.switchPart.bind(receiver));
+    expect((await p.open({ ...CAMERA, resumeStreamId: id })).status).toBe(200);
+    expect(requests).toEqual(["PUT", "POST"]);
+    expect(p.processes.has(id)).toBe(true);
+    expect(collectors.get(id)?.getPartNumber()).toBe(2);
+  });
+
+  it("asks for a retry instead of recreating a receiver on a transient API failure", async () => {
+    const { id, joinId } = (await p.open(CAMERA)).body;
+    vi.mocked(restreamer.listManagedProcesses).mockRejectedValueOnce(new Error("offline"));
+    const again = await p.open({ ...CAMERA, resumeStreamId: id });
+    expect(again).toMatchObject({ status: 409, body: { error: "restreamer_not_ready" } });
+    expect(streamMeta.get(id)?.joinId).toBe(joinId);
+    expect(restreamer.createProcess).toHaveBeenCalledTimes(1);
+    expect((await p.open({ ...CAMERA, resumeStreamId: id })).status).toBe(200);
+    expect(restreamer.createProcess).toHaveBeenCalledTimes(1);
+  });
+});
+
+/** Hold a single storage or Restreamer call while the camera makes its next request. */
+function barrier() {
+  let release!: () => void;
+  let entered!: () => void;
+  const pending = new Promise<void>((resolve) => { release = resolve; });
+  const started = new Promise<void>((resolve) => { entered = resolve; });
+  return { started, release, async wait() { entered(); await pending; } };
+}
+
+describe("overlapping requests (#322, #323)", () => {
+  it.each(["rejoin", "duplicate"])("saves one pause, including when a %s overtakes it", async (action) => {
+    const { id } = (await p.open(CAMERA)).body;
+    await p.film(id, 20);
+    const gate = barrier();
+    const collector = collectors.get(id)!;
+    const pause = collector.pause.bind(collector);
+    vi.spyOn(collector, "pause").mockImplementationOnce(async () => {
+      await gate.wait();
+      return pause();
+    });
+    const pending = p.pause(id);
+    await gate.started;
+    p.wait(16);
+    if (action === "rejoin") {
+      expect((await p.open({ ...CAMERA, resumeStreamId: id })).body).toMatchObject({ id, resumed: true });
+    } else {
+      expect((await p.pause(id)).body.error).toBe("already_paused");
+      expect((await p.resume(id)).status).toBe(200);
+    }
+    gate.release();
+    expect((await pending).status).toBe(200);
+    expect(streamMeta.get(id)?.pauses).toHaveLength(1);
+    expect(streamMeta.get(id)?.pausedAt).toBeUndefined();
+    expect(collectors.get(id)?.getPartNumber()).toBe(2);
+    expect(collectors.get(id)?.isRunning()).toBe(true);
+    expect(p.count).toEqual({ active: 1, paused: 0 });
+    await p.film(id, 10);
+    await p.end(id);
+    expect(p.count).toEqual({ active: 0, paused: 0 });
+    expect(p.storage.files.get(`${id}/index.m3u8`)).toContain("p2_seg_00000.ts");
+  });
+
+  it.each(["success", "failure"])("does not undo a stop after a delayed switch reports %s", async (outcome) => {
+    const { id } = (await p.open(CAMERA)).body;
+    await p.film(id, 20);
+    await p.pause(id);
+    const gate = barrier();
+    vi.mocked(restreamer.switchPart).mockImplementationOnce(async () => {
+      await gate.wait();
+      p.processes.add(id);
+      if (outcome === "failure") throw new Error("reply lost");
+      return "created" as const;
+    });
+    const resume = p.resume(id);
+    await gate.started;
+    await p.end(id);
+    gate.release();
+    expect((await resume).status).toBeGreaterThanOrEqual(400);
+    expect(streamMeta.get(id)?.stoppedAt).toBeTruthy();
+    expect(streamMeta.get(id)?.partNumber).toBe(1);
+    expect(collectors.has(id)).toBe(false);
+    expect(p.processes.has(id)).toBe(false);
+    expect(p.count).toEqual({ active: 0, paused: 0 });
   });
 });
 

@@ -77,7 +77,7 @@ export interface RecordingServices {
   deletedMarks: DeletedMarks;
   guestSpaces: GuestSpaces;
   matches: Pick<MatchSchedule,
-    | "summary" | "forRecording" | "get" | "findByTeams" | "setNotLive" | "recordingOnlyOver" | "removeIfEmpty" | "setMvp" | "clearMvp">;
+    | "summary" | "forRecording" | "get" | "findByTeams" | "moveNotice" | "recordingOnlyOver" | "removeIfEmpty" | "setMvp" | "clearMvp">;
   /** Streams in memory: those still on, and those just stopped. */
   streams: Map<string, StreamMeta>;
   /** The clips of streams in memory, which the live page lists. */
@@ -443,10 +443,6 @@ async function spanOf(storage: RecordingStorage, clip: HighlightClip, stored: St
 
 // --- Is the upload needed? (#288) ---
 
-/** A phone starts recording before its broadcast is up, and stops a moment after it. */
-const START_SLACK_MS = 30_000;
-const END_SLACK_MS = 15_000;
-
 /**
  * Whether the phone's recording is worth uploading: why, or null when the
  * broadcast was whole and as good. Anything unclear is a yes.
@@ -474,19 +470,28 @@ export async function whyNeeded(services: RecordingServices, manifest: Manifest,
   const guestOpen = space ? deleteAfter(space).getTime() > services.now() : true;
   if (fresh.some((p) => p.team === "own" || guestOpen)) return "a highlight was never made";
 
-  const broadcast = [...placed.values()].flat().map((s) => ({ start: s.start, end: s.start + s.duration * 1000 }));
-  const parts = manifest.parts.filter((p) => p.pieces.length > 0);
-  for (const [i, part] of parts.entries()) {
+  // The latency estimate can put the first frame before the stream was
+  // even created. Anchor that run to creation, retaining its actual length.
+  const [recording] = recordings;
+  const segments = placed.get(recording.id) ?? [];
+  if (!segments.length || segments.some((s) => !recording.savedAt.has(s.file) && !recording.filmedAt.has(s.file))) {
+    return "the broadcast's coverage is uncertain";
+  }
+  const offset = Math.max(0, recording.createdAt - segments[0].start);
+  const broadcast = segments.map((s) => ({ start: s.start + offset, end: s.start + offset + s.duration * 1000 }));
+  // Include both edges. Even a short switch to local-only may be the only
+  // copy of a play. Compare at the millisecond precision of the timeline.
+  for (const part of manifest.parts) {
+    if (!part.pieces.length) continue;
     const zero = Date.parse(part.startedAt) + skewMs;
     const last = part.pieces.at(-1)!;
-    let from = zero + part.pieces[0].start * 1000 + (i === 0 ? START_SLACK_MS : 0);
-    const to = zero + (last.start + last.duration) * 1000 - (i === parts.length - 1 ? END_SLACK_MS : 0);
+    let from = Math.round(zero + part.pieces[0].start * 1000);
+    const to = Math.round(zero + (last.start + last.duration) * 1000);
     for (const b of broadcast) {
-      if (b.end <= from) continue;
-      if (b.start - from >= 5_000 || b.start >= to) break;
-      from = b.end;
+      if (Math.round(b.start) > from || from >= to) break;
+      from = Math.max(from, Math.round(b.end));
     }
-    if (to - from >= 5_000) return "the recording has picture that the broadcast has not";
+    if (!(from >= to)) return "the recording has picture that the broadcast has not";
   }
   return null;
 }

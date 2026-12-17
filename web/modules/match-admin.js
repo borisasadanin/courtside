@@ -430,6 +430,8 @@ function matchForm(match, done) {
   const rest = document.createElement("div");
   rest.className = "admin-branding";
   const canRemove = match && match.recordingIds.length === 0;
+  // A camera's notice also sets notLive. Only the admin's choice belongs in the form.
+  const adminNotLive = match?.adminNotLive ?? match?.notLive ?? false;
   rest.innerHTML = `
     <div class="match-form-row">
       <label class="branding-field">Datum
@@ -443,7 +445,7 @@ function matchForm(match, done) {
       <input type="text" name="venue" maxlength="80" autocomplete="off" value="${escapeHtml(match ? match.venue ?? "" : club.venue)}">
     </label>
     <label class="copies-choice">
-      <input type="checkbox" name="notLive"${match?.notLive ? " checked" : ""}>
+      <input type="checkbox" name="notLive"${adminNotLive ? " checked" : ""}>
       <span>Sänds inte live<small>Tittarna ser: ”${NOT_LIVE_TEXT}”</small></span>
     </label>
     ${match && !canRemove ? `<p class="privacy-admin-intro">Matchen har inspelningar och kan inte tas bort här. Inspelningarna tas bort under Inspelningar. Det du ändrar här ändras också på inspelningarna.</p>` : ""}
@@ -477,7 +479,8 @@ function matchForm(match, done) {
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     if (save.disabled) return;
-    const body = { ...own.body(), ...opponent.body(), date: date.value, time: time.value, venue: venue.value, notLive: notLive.checked };
+    const body = { ...own.body(), ...opponent.body(), date: date.value, time: time.value, venue: venue.value };
+    if (!match || notLive.checked !== adminNotLive) body.notLive = notLive.checked;
     save.disabled = true;
     say("Sparar…");
     let saved;

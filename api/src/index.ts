@@ -5,19 +5,18 @@ import rateLimit from "@fastify/rate-limit";
 
 import { config, validateConfig } from "./config.js";
 import { clubManifest, defaultHomeTeam, defaultAwayTeam } from "./club-config.js";
-import { initServices, streamMeta, collectors, teams, guestSpaces, sponsors, sponsorQueue, sponsorStats, coupons, recordings } from "./state.js";
+import { initServices, streamMeta, teams, guestSpaces, sponsors, sponsorQueue, sponsorStats, coupons, recordings } from "./state.js";
 import { sweepCoupons } from "./coupon-log.js";
 import { clubDate } from "./matches.js";
 import { startGuestCleanup } from "./guest-cleanup.js";
 import { restoreStreamMeta } from "./stream-meta-store.js";
-import { SegmentCollector } from "./segment-collector.js";
 import { RestreamerClient } from "./restreamer.js";
 import { OscInstanceManager } from "./osc-manager.js";
 import { MinioClient } from "./minio.js";
 
 // Route plugins
 import authRoutes from "./routes/auth-routes.js";
-import streamRoutes from "./routes/streams.js";
+import streamRoutes, { recoverAfterRestart } from "./routes/streams.js";
 import vodRoutes from "./routes/vod.js";
 import adminRoutes from "./routes/admin.js";
 import restreamerRoutes from "./routes/restreamer-routes.js";
@@ -258,28 +257,18 @@ startPendingClips(app.log);
 // checkpointed, so both the stitching and the collection can carry on.
 try {
   const restored = await restoreStreamMeta(minio, app.log);
-  for (const streamId of restored) {
+  await Promise.all(restored.map(async (streamId) => {
     const meta = streamMeta.get(streamId);
-    if (!meta) continue;
+    if (!meta) return;
     if (meta.pausedAt) {
       // A paused stream resumes on request. Count it, so the instance it is
       // waiting on is not shut down as idle.
       oscManager.streamPaused();
-      continue;
+      return;
     }
 
-    const timeline = await SegmentCollector.readCheckpoint(minio, streamId, meta.partNumber);
-    const collector = new SegmentCollector(
-      streamId,
-      () => restreamer.baseUrlValue,
-      minio,
-      app.log,
-      meta.partNumber,
-      timeline,
-    );
-    collector.start();
-    collectors.set(streamId, collector);
-  }
+    await recoverAfterRestart(streamId, meta, app.log);
+  }));
 } catch (err) {
   app.log.error(err, "Stream recovery failed — previous recordings may need manual stitching");
 }

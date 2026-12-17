@@ -266,6 +266,19 @@ describe("said while the replay is being made", () => {
     expect((await schedule()).map((m) => m.id)).toEqual([right]);
   });
 
+  it("withdraws a moved notice even when the phone still has the old match id", async () => {
+    const right = await scheduled("Nacka");
+    const rec = recording({ opponent: "Naka" });
+    const put = (body: object) => p.call("PUT", "/api/broadcast/recording-only", { ...body, recordingId: ID }, phone);
+    const old = await put({ on: true, team: "Hemmalaget", opponent: "Naka" });
+    expect(old.status).toBe(200);
+    await send(rec);
+    await send(rec, { matchId: right });
+    expect(await schedule()).toMatchObject([{ id: right, notLive: true }]);
+    expect((await put({ on: false, matchId: old.body.matchId })).body.matchId).toBe(right);
+    expect((await schedule())[0]).not.toHaveProperty("notLive");
+  });
+
   it("tells viewers of the right match that it is on its way", async () => {
     const right = await scheduled("Bortalaget");
     await p.call("PUT", "/api/broadcast/recording-only", { on: true, team: "Hemmalaget", opponent: "Gästerna" }, phone);

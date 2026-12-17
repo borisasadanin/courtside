@@ -20,7 +20,7 @@ function storageStub() {
     writeStreamMetaIndex: vi.fn(async (next: Record<string, unknown>) => {
       index = JSON.parse(JSON.stringify(next));
     }),
-    readFile: vi.fn(async (key: string) => files.get(key) ?? null),
+    readFileIfExists: vi.fn(async (key: string) => files.get(key) ?? null),
     uploadBuffer: vi.fn(async (key: string, body: string) => {
       files.set(key, String(body));
     }),
@@ -185,10 +185,10 @@ describe("segment timeline", () => {
     expect(await SegmentCollector.readCheckpoint(storage as never, "nope", 1)).toEqual([]);
   });
 
-  it("ignores a corrupt checkpoint rather than losing the stream", async () => {
+  it.each(["{not json", "{}", "[null]", '[{"filename":"seg01.ts"}]'])("refuses a damaged timeline instead of collecting from zero: %s", async (raw) => {
     const storage = storageStub();
-    await storage.uploadBuffer("abc/p1.timeline.json", "{not json");
-    expect(await SegmentCollector.readCheckpoint(storage as never, "abc", 1)).toEqual([]);
+    await storage.uploadBuffer("abc/p1.timeline.json", raw);
+    await expect(SegmentCollector.readCheckpoint(storage as never, "abc", 1)).rejects.toThrow();
   });
 
   it("treats every part as a period for a match saved before pause types existed", async () => {
