@@ -114,6 +114,7 @@ export function page(t) {
       <a href="#jamfor">${t.nav.features}</a>
       <a href="#pris">${t.nav.price}</a>
       <a href="#faq">${t.nav.faq}</a>
+      <a class="about" href="${t.story.path}">${t.nav.about}</a>
       <a href="#kontakt">${t.nav.contact}</a>
     </nav>
     <div class="header-actions">
@@ -240,6 +241,20 @@ export function page(t) {
       </div>
     </div>
   </section>
+
+  <aside class="journal" aria-labelledby="journal-title">
+    <div class="wrap journal-inner">
+      <img src="/historien/TAoSS.png" width="2956" height="1503" alt="The Art of Sideline Streaming">
+      <div class="journal-copy">
+        <h2 id="journal-title">${t.journal.title}</h2>
+        <p>${t.journal.intro}</p>
+      </div>
+      <div class="journal-links">
+        <a class="journal-read" href="https://www.linkedin.com/newsletters/the-art-of-sideline-streaming-7538839337434509312/">${t.journal.read}<span aria-hidden="true">↗</span></a>
+        <a class="journal-story" href="${t.story.path}">${t.journal.origin}<span aria-hidden="true">→</span></a>
+      </div>
+    </div>
+  </aside>
 
   <section id="funktioner" aria-labelledby="demo-h2">
     <div class="wrap">
