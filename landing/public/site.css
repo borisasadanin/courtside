@@ -305,7 +305,7 @@ h1, main section:not(.installer) h2 {
 .wordmark { font-size: 24px; font-weight: 825; letter-spacing: -.055em; }
 .wordmark img { width: 33px; height: 33px; }
 .header-inner { height: 72px; }
-.site-nav a { color: var(--text); font-size: 14px; }
+.site-nav a { color: var(--text); font-size: 14px; white-space: nowrap; padding-block: 11px; }
 .actions { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; }
 .btn { font-size: 15px; font-weight: 700; min-height: 48px; }
 .btn-sm { font-size: 14px; min-height: 44px; }
@@ -329,6 +329,48 @@ h1, main section:not(.installer) h2 {
 .demo span { font-size: 12px; border-radius: 50%; border: 1px solid currentColor; width: 31px; height: 31px; display: grid; place-items: center; }
 .demo:hover, .cost:hover { color: var(--accent-soft); }
 .cost { margin-top: 16px; text-decoration: underline; text-underline-offset: 4px; }
+/* Newsletter strip between the introduction and the demo. */
+.journal { background: #18283e; border-bottom: 1px solid var(--card-border); }
+[data-theme="light"] .journal { background: #ffebd9; }
+.journal-inner {
+  display: grid; grid-template-columns: clamp(144px, 15vw, 186px) 1fr auto;
+  align-items: center; position: relative; gap: clamp(18px, 2.4vw, 36px); padding-block: 19px;
+}
+.journal img { display: block; width: 100%; height: auto; }
+.journal h2 {
+  font: 800 clamp(26px, 2.4vw, 34px)/1.07 Barlow, sans-serif;
+  text-transform: uppercase; letter-spacing: -.01em; margin-bottom: 6px;
+}
+.journal-copy p { font-size: 15px; line-height: 1.45; max-width: 54ch; text-wrap: balance; color: var(--text); }
+.journal-links, .journal-links a { display: flex; align-items: center; gap: 22px; }
+.journal-links a { font-size: 14px; min-height: 44px; font-weight: 650; gap: 8px; }
+.journal-links span { font-size: 18px; line-height: 1; }
+.journal-read {
+  padding: 0 16px; border-radius: var(--radius-sm);
+  color: var(--bg); background: var(--text-strong);
+}
+/* Make the illustration and copy part of the LinkedIn link, with one tab stop. */
+.journal-read::after { content: ""; position: absolute; inset: 0; }
+.journal-read:hover { color: var(--on-accent); background: var(--accent); }
+.journal-story { position: relative; color: var(--text-strong); }
+.journal-story:hover { text-decoration: underline; text-underline-offset: 4px; }
+@media (min-width: 761px) and (max-width: 960px) {
+  .journal-links { flex-direction: column; gap: 0; }
+}
+@media (max-width: 760px) {
+  .journal-inner { grid-template-columns: min(34%, 155px) 1fr; gap: 14px 18px; }
+  .journal-links { grid-column: 1 / -1; justify-content: center; }
+}
+@media (max-width: 540px) {
+  .journal-inner { gap: 10px 14px; }
+  .journal h2 { font-size: 24px; margin: 0; text-wrap: balance; }
+  .journal-copy { display: contents; }
+  .journal-copy p { grid-column: 1 / -1; font-size: 14px; }
+  .journal-links { justify-content: space-between; gap: 6px; }
+  .journal-links a { font-size: 13px; gap: 5px; }
+  .journal-read { padding-inline: 12px; }
+}
+
 #for-vem, #pris, #faq { background: var(--bg-raise); }
 .showcase {
   display: grid; grid-template-columns: 4fr 5fr;
@@ -404,7 +446,8 @@ th:nth-child(2), td:nth-child(2) { background: var(--accent-weak); }
 footer { color: var(--text-muted); padding: 24px 0; font-size: 14px; }
 
 @media(max-width: 960px) {
-  .site-nav { display: none; }
+  .site-nav a:not(.about) { display: none; }
+  .site-nav .about { min-width: 44px; text-align: center; }
   .hero img { width: 84%; object-position: 28% 0; }
   .hero::before { background: linear-gradient(90deg,var(--bg) 16%,rgba(var(--fade),.95) 31%,rgba(var(--fade),.76) 48%,transparent 79%); }
   .hero p { max-width: 52%; }
@@ -430,7 +473,9 @@ footer { color: var(--text-muted); padding: 24px 0; font-size: 14px; }
 }
 @media(max-width: 670px) {
   .wrap { padding-inline: 5.5%; }
-  .header-inner { height: 62px; }
+  .header-inner { height: 62px; gap: 4px; }
+  .site-nav .about { font-size: 13px; font-weight: 600; }
+  .site-nav .about span { display: none; }
   .wordmark { font-size: 20px; gap: 6px; }
   .wordmark img { width: 27px; height: 27px; }
   .header-actions { gap: 6px; }
@@ -479,7 +524,7 @@ footer { color: var(--text-muted); padding: 24px 0; font-size: 14px; }
   #theme-switch { border: 0; padding: 0; }
   #theme-switch span span { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
 }
-@media (max-width: 399px) {
+@media (max-width: 470px) {
   .header-inner { gap: 2px; padding-inline: 10px; }
   .header-actions { gap: 0; }
   .header-actions .btn { font-size: 12px; padding-inline: 8px; }
@@ -488,8 +533,8 @@ footer { color: var(--text-muted); padding: 24px 0; font-size: 14px; }
   .wordmark img { width: 24px; height: 24px; }
 }
 @media (max-width: 350px) {
-  .wordmark { font-size: 16px; }
-  .wordmark img { width: 22px; height: 22px; }
+  .wordmark { font-size: 0; gap: 0; min-height: 44px; min-width: 44px; }
+  .wordmark img { width: 28px; height: 28px; }
 }
 
 :root[data-theme="light"] {

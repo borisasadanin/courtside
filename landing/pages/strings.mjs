@@ -12,7 +12,12 @@ export const sv = {
   description: "Ett gratis basketprojekt från en pappa på läktaren. Sänd med iPhone, dela tittarkod och spara highlights. Svensk hosting från 15 €/månad exkl. moms.",
   locale: "sv_SE", image: "/og-image.png", imageAlt: "Courtside – livesändning för idrottsföreningar",
   story: { path: "/historien/", label: "Historien om Courtside" },
-  nav: { top: "Courtside, till toppen", menu: "Huvudmeny", how: "Så funkar det", features: "Jämför", price: "Pris", faq: "Frågor", contact: "Kontakt", start: "Kom igång", lang: "Byt språk till engelska" },
+  journal: {
+    title: "Följ med på Courtsides resa",
+    intro: "På bloggen skriver jag om vad som funkar i hallen och vad jag får bygga om.",
+    read: "Läs på LinkedIn", origin: "Så började det",
+  },
+  nav: { about: "Om<span> Courtside</span>", top: "Courtside, till toppen", menu: "Huvudmeny", how: "Så funkar det", features: "Jämför", price: "Pris", faq: "Frågor", contact: "Kontakt", start: "Kom igång", lang: "Byt språk till engelska" },
 
   inst: {
     h: "Er Courtside", signout: "Logga ut", listH: "Era plattformar", empty: "Ni har ingen Courtside ännu. När den är skapad står er adress här, den som ni delar med alla som vill titta.",
@@ -196,7 +201,12 @@ export const en = {
   description: "Free basketball streaming software built by a dad for his daughter’s team. Stream from an iPhone, use a viewer PIN and save highlights. Swedish hosting from €15/month excluding VAT.",
   locale: "en_GB", image: "/og-image-en.png", imageAlt: "Courtside – live streaming for sports clubs",
   story: { path: "/en/story/", label: "The story behind Courtside" },
-  nav: { top: "Courtside, back to top", menu: "Main menu", how: "How it works", features: "Compare", price: "Pricing", faq: "FAQ", contact: "Contact", start: "Get started", lang: "Switch language to Swedish" },
+  journal: {
+    title: "Follow the Courtside journey",
+    intro: "On my blog, I share what works on game day and what sends me back to the drawing board.",
+    read: "Read on LinkedIn", origin: "How it started",
+  },
+  nav: { about: "About", top: "Courtside, back to top", menu: "Main menu", how: "How it works", features: "Compare", price: "Pricing", faq: "FAQ", contact: "Contact", start: "Get started", lang: "Switch language to Swedish" },
 
   inst: {
     h: "Your Courtside", signout: "Sign out", listH: "Your platforms", empty: "You don't have a Courtside yet. Once it is created, your address shows here, the one you share with everyone who wants to watch.",
