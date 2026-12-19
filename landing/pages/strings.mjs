@@ -82,13 +82,13 @@ export const sv = {
     head: ["Fråga", "Courtside", "Sociala medier", "Kommersiell streamingtjänst"],
     rows: [
       ["Kostnad", "Alla funktioner ingår. Bara hosting kostar.", "Ofta gratis med reklam.", "Abonnemang. Vissa funktioner kan kosta extra."],
-      ["Vem får titta?", "Gratis för alla med tittarkoden.", "Offentligt, via länk eller privat.", "Ibland bakom betalvägg."],
+      ["Vem får titta?", "Gratis för alla med er tittarkod.", "Alla med länken, även för olistade matcher.", "Ibland bakom betalvägg."],
       ["Highlights", "Ingår. Tryck på stjärnan.", "Finns på vissa plattformar.", "Kan kosta extra."],
       ["Spola tillbaka live", "Ja.", "Om funktionen är aktiverad.", "Om funktionen är aktiverad."],
       ["Utrustning", "En vanlig iPhone.", "Mobil eller dator.", "Ibland krävs särskild utrustning."],
       ["Vem äger filmen?", "Ni behåller rättigheterna.", "Oftast ni. Plattformen får en licens.", "Beror på avtalet."],
       ["GDPR och integritet", "Svensk lagring. Ni kan radera matcher.", "Plattformen styr var filmerna lagras.", "Beror på tjänst och avtal."],
-      ["Avsluta", "När ni vill. Hosting sägs upp separat.", "När ni vill.", "Bindningstid kan förekomma."],
+      ["Avsluta", "När ni vill.", "När ni vill.", "Bindningstid kan förekomma."],
     ],
   },
   price: {
@@ -266,13 +266,13 @@ export const en = {
     head: ["Question", "Courtside", "Social media", "A commercial streaming solution"],
     rows: [
       ["Cost", "All features included. You pay for hosting only.", "Often free with ads.", "Subscription with possible paid add-ons."],
-      ["Who can watch?", "Free for anyone with the viewer code.", "Public, by link or private.", "Sometimes behind a paywall."],
+      ["Who can watch?", "Free for anyone with your viewer code.", "Anyone with the link, even for unlisted games.", "Sometimes behind a paywall."],
       ["Highlights", "Included. Just tap the star.", "Available on some platforms.", "May cost extra."],
       ["Rewind live", "Yes.", "If enabled.", "If enabled."],
       ["Equipment", "A regular iPhone.", "Phone or computer.", "May require special equipment."],
       ["Who owns the footage?", "You keep your rights.", "Usually you. The platform gets a licence.", "Depends on the agreement."],
       ["GDPR and privacy", "Stored in Sweden. You can delete games.", "The platform decides where videos are stored.", "Varies by service and agreement."],
-      ["Cancellation", "Any time. Cancel hosting separately.", "Any time.", "A minimum term may apply."],
+      ["Cancellation", "Anytime.", "Any time.", "A minimum term may apply."],
     ],
   },
   price: {
