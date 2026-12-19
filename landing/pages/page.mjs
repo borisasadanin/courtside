@@ -41,6 +41,15 @@ function film(name, t) {
   return m[1].replace(/\{\{([\w.]+)\}\}/g, (_, k) => k.split(".").reduce((o, p) => o[p], t));
 }
 
+const featureIcons = [
+  '<path d="M4 7h16v4H4zM5 11v10h14V11M12 7v14M12 7C2 7 7-3 12 7M12 7C22 7 17-3 12 7"/>',
+  '<circle cx="12" cy="12" r="2"/><path d="M8 7a6 6 0 0 0 0 10M16 7a6 6 0 0 1 0 10M5 4a10 10 0 0 0 0 16M19 4a10 10 0 0 1 0 16"/>',
+  '<rect x="2" y="4" width="20" height="16" rx="3"/><path d="m10 9 5 3-5 3Z"/>',
+  '<path d="M12 2 4 5v6q0 7 8 11 8-4 8-11V5ZM8.5 11.5l2.5 2.5 5-5"/>',
+  '<rect x="5" y="2" width="14" height="20" rx="3"/><path d="M10 5h4m-3 14h2"/>',
+  '<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>',
+];
+
 export function page(t) {
   const start = START(t);
   const p = t.price;
@@ -100,9 +109,9 @@ export function page(t) {
       Courtside
     </a>
     <nav class="site-nav" aria-label="${t.nav.menu}">
+      <a href="#funktioner">${t.nav.how}</a>
       <a href="#jamfor">${t.nav.features}</a>
       <a href="#pris">${t.nav.price}</a>
-      <a href="#funktioner">${t.nav.how}</a>
       <a href="#faq">${t.nav.faq}</a>
       <a href="#kontakt">${t.nav.contact}</a>
     </nav>
@@ -231,7 +240,44 @@ export function page(t) {
       <a class="cost" href="#pris">${t.hero.price} ↓</a>
     </div>
   </section>
-  <div class="benefits"><ul class="wrap">${t.hero.chips.map((label) => `<li>${label}</li>`).join("")}</ul></div>
+
+  <section id="funktioner" aria-labelledby="demo-h2">
+    <div class="wrap">
+      <div class="showcase">
+        <div>
+          <span class="eyebrow">${t.who.eyebrow}</span>
+          <h2 id="demo-h2">${t.hero.demo}</h2>
+          <p class="intro">${t.who.intro}</p>
+          <div class="film-choice" role="radiogroup" aria-labelledby="demo-h2">
+            ${t.who.films.map((label, i) => `<label>
+              <input type="radio" name="demo" value="${i}"${i === 0 ? " checked" : ""}>
+              <span>${label}</span>
+            </label>`).join("")}
+          </div>
+        </div>
+        <div class="film-view">
+          ${["film-live", "film-clip", "film-setup"].map(name => film(name, t).trim()).join("\n")}
+        </div>
+      </div>
+      <div class="columns features">
+        ${t.who.features.map(([title, text], i) => `<article class="card">
+          <svg width="28" height="28" viewBox="0 0 24 24" aria-hidden="true">${featureIcons[i]}</svg>
+          <h3>${title}</h3>
+          <p>${text}</p>
+        </article>`).join("")}
+      </div>
+      <p class="journey">${t.who.journey}</p>
+    </div>
+  </section>
+
+  <section id="for-vem" aria-labelledby="who-h2">
+    <div class="wrap">
+      <h2 id="who-h2">${t.who.h2}</h2>
+      <div class="columns audience">
+        ${t.who.cards.map(([title, text]) => `<div><h3>${title}</h3><p>${text}</p></div>`).join("")}
+      </div>
+    </div>
+  </section>
 
   <section id="agarskap" aria-labelledby="own-h2">
     <div class="wrap split">
@@ -239,22 +285,19 @@ export function page(t) {
         <span class="eyebrow">${t.own.eyebrow}</span>
         <h2 id="own-h2">${t.own.h2}</h2>
         <p>${t.own.lead}</p>
-        <p class="rights">${t.own.text}</p>
-        <p class="aside">${t.own.note}</p>
       </div>
-      <div class="folds">
+      <div>
+        <p>${t.own.text}</p>
+        <p class="aside">${t.own.note}</p>
         <details><summary>${t.own.more}</summary><p>${t.own.gdpr}</p></details>
-        <details id="for-vem"><summary>${t.who.h2}</summary>
-          ${t.who.cards.map(([title, text]) => `<p><strong>${title}</strong> · ${text}</p>`).join("")}
-        </details>
-        <details id="funktioner"><summary>${t.hero.demo}</summary>
-          ${["film-live", "film-clip", "film-setup"].map((name, i) => `<details name="film" class="demo-film"${i === 0 ? " open" : ""}><summary>${t.who.films[i]}</summary>${film(name, t)}</details>`).join("")}
-        </details>
       </div>
     </div>
-    <details class="wrap compare" id="jamfor">
-      <summary>${t.cmp.h2}</summary>
-      <p>${t.cmp.sub}</p>
+  </section>
+
+  <section class="compare" id="jamfor" aria-labelledby="compare-h2">
+    <div class="wrap">
+      <h2 id="compare-h2">${t.cmp.h2}</h2>
+      <p class="intro">${t.cmp.sub}</p>
       <table>
         <thead><tr>${t.cmp.head.map(h => `<th scope="col">${h}</th>`).join("")}</tr></thead>
         <tbody>${t.cmp.rows.map(([label, ...cells]) => `
@@ -270,7 +313,7 @@ export function page(t) {
         <a href="https://www.solidsport.com/platform-features">DVR</a> ·
         <a href="https://guide.solidsport.com/en/streaming-academy/accesstypes">Solidsport Access</a>
       </p>
-    </details>
+    </div>
   </section>
 
   <section id="pris" aria-labelledby="price-h2">
