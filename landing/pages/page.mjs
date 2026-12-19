@@ -234,10 +234,9 @@ export function page(t) {
       <p>${t.hero.lead}</p>
       <p class="gift">${t.hero.gift}</p>
       <div class="actions">
-        <a class="btn btn-primary" href="#sa-funkar-det" data-start>${t.hero.cta} →</a>
+        <a class="btn btn-primary" href="#sa-funkar-det" data-start><span>${t.hero.cta}</span><span aria-hidden="true">→</span></a>
         <a class="demo" href="#funktioner"><span aria-hidden="true">▶</span> ${t.hero.demo}</a>
       </div>
-      <a class="cost" href="#pris">${t.hero.price} ↓</a>
     </div>
   </section>
 
@@ -304,15 +303,7 @@ export function page(t) {
           <tr><th scope="row">${label}</th>${cells.map((cell,i) => `<td data-label="${t.cmp.head[i+1]}">${cell}</td>`).join("")}</tr>`).join("")}
         </tbody>
       </table>
-      <p class="sources">${t.cmp.sources} ·
-        <a href="https://www.youtube.com/static?template=terms">YouTube</a> ·
-        <a href="https://support.google.com/youtube/answer/157177?hl=${t.lang}">YouTube Privacy</a> ·
-        <a href="https://support.google.com/youtube/answer/9228390?hl=${t.lang}">YouTube Live</a> ·
-        <a href="https://www.solidsport.com/${t.lang === "sv" ? "sv/" : ""}our-terms">Solidsport §§ 7, 10–11</a> ·
-        <a href="https://guide.solidsport.com/en/streaming-academy/solidsport-broadcaster-app-fuctions-2">Broadcaster</a> ·
-        <a href="https://www.solidsport.com/platform-features">DVR</a> ·
-        <a href="https://guide.solidsport.com/en/streaming-academy/accesstypes">Solidsport Access</a>
-      </p>
+      <a class="cost" href="#pris">${t.hero.price} ↓</a>
     </div>
   </section>
 
