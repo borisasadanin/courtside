@@ -322,6 +322,7 @@ h1, main section:not(.installer) h2 {
 .hero h1 span { display: block; color: var(--headline); }
 .hero p { max-width: min(45%, 485px); font-size: clamp(16px, 1.37vw, 20px); margin-top: 21px; }
 .hero .gift { font-size: 15px; margin: 12px 0 24px; font-weight: 650; }
+.story-link { display: inline-block; }
 .hero .actions { max-width: 50%; }
 .hero .btn { text-align: center; text-wrap: balance; }
 .demo, .cost { display: inline-flex; gap: 9px; min-height: 44px; align-items: center; color: var(--text-strong); font-size: 15px; font-weight: 620; }

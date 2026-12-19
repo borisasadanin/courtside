@@ -11,6 +11,7 @@ export const sv = {
   title: "Courtside – livesänd lagets matcher från mobilen",
   description: "Ett gratis basketprojekt från en pappa på läktaren. Sänd med iPhone, dela tittarkod och spara highlights. Svensk hosting från 15 €/månad exkl. moms.",
   locale: "sv_SE", image: "/og-image.png", imageAlt: "Courtside – livesändning för idrottsföreningar",
+  story: { path: "/historien/", label: "Historien om Courtside" },
   nav: { top: "Courtside, till toppen", menu: "Huvudmeny", how: "Så funkar det", features: "Jämför", price: "Pris", faq: "Frågor", contact: "Kontakt", start: "Kom igång", lang: "Byt språk till engelska" },
 
   inst: {
@@ -194,6 +195,7 @@ export const en = {
   title: "Courtside – livestream your team's games from a phone",
   description: "Free basketball streaming software built by a dad for his daughter’s team. Stream from an iPhone, use a viewer PIN and save highlights. Swedish hosting from €15/month excluding VAT.",
   locale: "en_GB", image: "/og-image-en.png", imageAlt: "Courtside – live streaming for sports clubs",
+  story: { path: "/en/story/", label: "The story behind Courtside" },
   nav: { top: "Courtside, back to top", menu: "Main menu", how: "How it works", features: "Compare", price: "Pricing", faq: "FAQ", contact: "Contact", start: "Get started", lang: "Switch language to Swedish" },
 
   inst: {
