@@ -5,8 +5,8 @@ var T = ({
   sv: {
     locale: "sv-SE", perMonth: " €/mån",
     reco: function (m, pm, pct) { return "Ungefär " + m + " matcher i månaden, runt " + pm + " € per match. Ni använder omkring " + pct + " % av planens tokens."; },
-    recoPeak: " Sänder ni bara så mycket under delar av säsongen räcker Personal med ett tokenpaket i toppveckorna.",
-    recoBig: " Större än så? Prata med oss om en Enterprise-plan.",
+    recoPeak: " Sänder ni bara så mycket under delar av säsongen kan Personal med extra tokens under toppveckorna vara ett alternativ.",
+    recoBig: " Behöver ni mer kapacitet? Kontakta Liivo Cloud för en offert.",
     flagClub: "För stora föreningar", flagFits: "Passar er",
     error: function (s) { return "Något gick fel (" + s + ")."; },
     yourCourtside: "Er Courtside", toYourCourtside: "Till er Courtside",
@@ -23,17 +23,17 @@ var T = ({
     repairing: "Reparerar…", repairDone: "Reparerad",
     repairNote: function (c) { return "Ny uppsättningskod: " + c + ". Öppna er sida om några minuter och välj en ny admin-kod. Namnet kan du ändra under Utseende i adminvyn."; },
     open: "Öppna", remove: "Ta bort", removing: "Tar bort…",
-    removeConfirm: function (c) { return "Det här tar bort " + c + " och ALLA inspelningar. Det går inte att ångra.\n\nSkriv " + c + " för att bekräfta."; },
+    removeConfirm: function (c) { return "Det här tar bort " + c + " och ALLA inspelningar. Det går inte att ångra. Ett eventuellt hostingabonnemang hos Liivo Cloud måste ni säga upp separat.\n\nSkriv " + c + " för att bekräfta."; },
     version: function (v) { return v ? "Version " + v : "Utan fast version"; },
     upgradeNote: function (v) { return "Version " + v + " finns."; }, whatsNew: "Vad är nytt",
     upgrade: function (v) { return "Uppdatera till " + v; }, upgrading: "Startar…",
     upgradeConfirm: function (v) { return "Courtside uppdateras till " + v + ". Sidan är nere några minuter medan den byggs om, så gör det inte under en match. Inspelningar, koder och inställningar finns kvar."; },
     upgradeStarted: function (v) { return "Uppdateringen till " + v + " är igång. Sidan är tillbaka om några minuter."; },
     auth: {
-      denied: "Du tackade nej till att ge Courtside åtkomst, så inget har skapats på ditt Open Source Cloud-konto. Courtside behöver åtkomsten för att kunna starta tjänsterna åt er. Ändrar du dig går det bra att försöka igen.",
-      failed: "Inloggningen hos Open Source Cloud blev inte klar, kanske för att den tog för lång tid. Försök igen.",
-      unavailable: "Vi når inte Open Source Cloud just nu. Försök igen om en stund.",
-      signedout: "Du är utloggad från Courtside. Du kan fortfarande vara inloggad på Open Source Cloud i den här webbläsaren, och då släpps du in direkt nästa gång. Delar du datorn med andra, logga ut även på app.osaas.io."
+      denied: "Du tackade nej till att ge Courtside åtkomst, så inget har skapats på ditt konto hos Liivo Cloud. Courtside behöver åtkomsten för att kunna starta tjänsterna åt er. Ändrar du dig går det bra att försöka igen.",
+      failed: "Inloggningen hos Liivo Cloud blev inte klar, kanske för att den tog för lång tid. Försök igen.",
+      unavailable: "Vi når inte Liivo Cloud just nu. Försök igen om en stund.",
+      signedout: "Du är utloggad från Courtside. Du kan fortfarande vara inloggad på Liivo Cloud i den här webbläsaren, och då släpps du in direkt nästa gång. Delar du datorn med andra, logga ut även på cloud.liivo.ai."
     },
     free: function (d) { return "✓ " + d + " är ledig"; }, checking: "Kontrollerar adressen…",
     taken: function (d) { return d + " är redan tagen. Välj ett annat kortnamn."; },
@@ -47,22 +47,22 @@ var T = ({
     elapsed: function (t) { return "Har pågått " + t + " · brukar ta 4–6 minuter"; },
     slowNote: "Det tar längre tid än vanligt, men installationen pågår fortfarande. Ni behöver inte göra något.",
     retrying: "Första bygget gick inte igenom, så vi bygger om automatiskt. Det tar några minuter extra. Ni behöver inte göra något.",
-    lostContact: "Tappade kontakten med sidan en stund. Installationen fortsätter hos Open Source Cloud, vi försöker nå den igen…",
+    lostContact: "Tappade kontakten med sidan en stund. Installationen fortsätter hos Liivo Cloud, vi försöker nå den igen…",
     stepNote: {
       check: "Kontrollerar att namnet och adressen är lediga.",
       storage: "Startar lagringen för inspelningar och inställningarna. Det tar oftast en till två minuter.",
       token: "Ger sändningsmotorn åtkomst till ert konto.",
       config: "Sparar inställningarna för er plattform.",
       app: "Skapar webbplatsen och backend.",
-      build: "Open Source Cloud hämtar koden och bygger er webbplats. Det är det längsta steget, oftast två till fyra minuter.",
+      build: "Liivo Cloud hämtar koden och bygger er webbplats. Det är det längsta steget, oftast två till fyra minuter.",
       online: "Startar webbplatsen och kopplar på er adress. Snart klart."
     },
     reason: {
       taken: "Välj ett annat kortnamn och försök igen.",
       source: "Det här kontot kan inte installera Courtside ännu. Kontakta oss på sales@eyevinn.se så hjälper vi er.",
-      build: "Det berodde troligen på en tillfällig störning hos Open Source Cloud. Vänta några minuter och försök igen med samma namn. Händer det igen, kontakta oss på sales@eyevinn.se.",
-      slow: "Open Source Cloud var ovanligt långsamt. Vänta några minuter och försök igen med samma namn.",
-      unreachable: "Vi nådde inte Open Source Cloud. Vänta några minuter och försök igen med samma namn.",
+      build: "Det berodde troligen på en tillfällig störning hos Liivo Cloud. Vänta några minuter och försök igen med samma namn. Händer det igen, kontakta oss på sales@eyevinn.se.",
+      slow: "Liivo Cloud var ovanligt långsamt. Vänta några minuter och försök igen med samma namn.",
+      unreachable: "Vi nådde inte Liivo Cloud. Vänta några minuter och försök igen med samma namn.",
       signin: "Åtkomsten till ert konto gick ut. Logga ut, logga in igen och försök på nytt.",
       unknown: "Försök igen om en stund. Händer det igen, kontakta oss på sales@eyevinn.se och berätta vilket kortnamn ni valde.",
       lost: "Vi tappade bort installationen, troligen för att den här sidan startades om. Titta under Era plattformar om den finns där. Annars, försök igen."
@@ -79,8 +79,8 @@ var T = ({
   en: {
     locale: "en-GB", perMonth: " €/month",
     reco: function (m, pm, pct) { return "About " + m + " matches a month, around " + pm + " € per match. You would use about " + pct + " % of the plan's tokens."; },
-    recoPeak: " If you only stream this much part of the season, Personal plus a token pack in the busy weeks is enough.",
-    recoBig: " Bigger than that? Talk to us about an Enterprise plan.",
+    recoPeak: " If you only stream this much part of the season, consider Personal with extra tokens for busy weeks.",
+    recoBig: " For more capacity, ask Liivo Cloud for a quote.",
     flagClub: "For large clubs", flagFits: "Fits you",
     error: function (s) { return "Something went wrong (" + s + ")."; },
     yourCourtside: "Your Courtside", toYourCourtside: "Go to your Courtside",
@@ -97,17 +97,17 @@ var T = ({
     repairing: "Repairing…", repairDone: "Repaired",
     repairNote: function (c) { return "New setup code: " + c + ". Open your site in a few minutes and choose a new admin code. You can change the name under Appearance in the admin view."; },
     open: "Open", remove: "Remove", removing: "Removing…",
-    removeConfirm: function (c) { return "This removes " + c + " and ALL recordings. It cannot be undone.\n\nType " + c + " to confirm."; },
+    removeConfirm: function (c) { return "This removes " + c + " and ALL recordings. It cannot be undone. If you have a paid Liivo Cloud hosting plan, cancel it separately.\n\nType " + c + " to confirm."; },
     version: function (v) { return v ? "Version " + v : "No fixed version"; },
     upgradeNote: function (v) { return "Version " + v + " is out."; }, whatsNew: "What's new",
     upgrade: function (v) { return "Update to " + v; }, upgrading: "Starting…",
     upgradeConfirm: function (v) { return "Courtside is updated to " + v + ". The site is down for a few minutes while it is rebuilt, so don't do it during a match. Recordings, codes and settings stay."; },
     upgradeStarted: function (v) { return "The update to " + v + " has started. The site is back in a few minutes."; },
     auth: {
-      denied: "You declined to give Courtside access, so nothing was created in your Open Source Cloud account. Courtside needs that access to start the services for you. If you change your mind, just try again.",
-      failed: "Signing in with Open Source Cloud didn't finish, perhaps because it took too long. Please try again.",
-      unavailable: "We can't reach Open Source Cloud right now. Please try again in a moment.",
-      signedout: "You are signed out of Courtside. You may still be signed in to Open Source Cloud in this browser, in which case you are let straight in next time. If you share this computer, sign out at app.osaas.io too."
+      denied: "You declined to give Courtside access, so nothing was created in your Liivo Cloud account. Courtside needs that access to start the services for you. If you change your mind, just try again.",
+      failed: "Signing in with Liivo Cloud didn't finish, perhaps because it took too long. Please try again.",
+      unavailable: "We can't reach Liivo Cloud right now. Please try again in a moment.",
+      signedout: "You are signed out of Courtside. You may still be signed in to Liivo Cloud in this browser, in which case you are let straight in next time. If you share this computer, sign out at cloud.liivo.ai too."
     },
     free: function (d) { return "✓ " + d + " is free"; }, checking: "Checking the address…",
     taken: function (d) { return d + " is already taken. Choose another short name."; },
@@ -121,22 +121,22 @@ var T = ({
     elapsed: function (t) { return "Running for " + t + " · usually takes 4–6 minutes"; },
     slowNote: "This is taking longer than usual, but the installation is still running. You don't need to do anything.",
     retrying: "The first build didn't go through, so we are rebuilding automatically. It takes a few extra minutes. You don't need to do anything.",
-    lostContact: "Lost contact with the page for a moment. The installation carries on at Open Source Cloud, trying to reach it again…",
+    lostContact: "Lost contact with the page for a moment. The installation carries on at Liivo Cloud, trying to reach it again…",
     stepNote: {
       check: "Checking that the name and the address are free.",
       storage: "Starting storage for recordings and the settings. Usually takes one to two minutes.",
       token: "Giving the streaming engine access to your account.",
       config: "Saving your platform's settings.",
       app: "Creating the website and backend.",
-      build: "Open Source Cloud fetches the code and builds your website. This is the longest step, usually two to four minutes.",
+      build: "Liivo Cloud fetches the code and builds your website. This is the longest step, usually two to four minutes.",
       online: "Starting the website and connecting your address. Almost done."
     },
     reason: {
       taken: "Choose another short name and try again.",
       source: "This account cannot install Courtside yet. Contact us at sales@eyevinn.se and we will help.",
-      build: "Most likely a passing problem at Open Source Cloud. Wait a few minutes and try again with the same name. If it happens again, contact us at sales@eyevinn.se.",
-      slow: "Open Source Cloud was unusually slow. Wait a few minutes and try again with the same name.",
-      unreachable: "We couldn't reach Open Source Cloud. Wait a few minutes and try again with the same name.",
+      build: "Most likely a passing problem at Liivo Cloud. Wait a few minutes and try again with the same name. If it happens again, contact us at sales@eyevinn.se.",
+      slow: "Liivo Cloud was unusually slow. Wait a few minutes and try again with the same name.",
+      unreachable: "We couldn't reach Liivo Cloud. Wait a few minutes and try again with the same name.",
       signin: "Access to your account ran out. Sign out, sign in again and try once more.",
       unknown: "Try again in a while. If it happens again, contact us at sales@eyevinn.se and tell us which short name you chose.",
       lost: "We lost track of the installation, most likely because this page was restarted. Look under Your platforms to see if it is there. Otherwise, try again."
@@ -152,7 +152,7 @@ var T = ({
   }
 })[document.documentElement.lang === "en" ? "en" : "sv"];
   (function () {
-    // Token model, from OSC list prices (ceiling rates):
+    // Token model, from Liivo Cloud list prices (ceiling rates):
     // always on: app (backend + website) 10 + object storage 10 + parameter store
     // (Valkey 10 + config 1) = 31 tokens/day — see docs/cost.md.
     // live: Restreamer 160 tokens/day, metered only while running = 160/24 per hour,
@@ -176,7 +176,7 @@ var T = ({
     function render() {
       var matches = +m.value, hours = +h.value;
       $("matches-out").textContent = matches;
-      $("hours-out").textContent = String(hours).replace(".", ",") + " h";
+      $("hours-out").textContent = hours.toLocaleString(T.locale) + " h";
 
       var base = BASE_PER_DAY * DAYS;
       var live = matches * WEEKS_PER_MONTH * (hours + GRACE_HOURS) * LIVE_PER_HOUR;
@@ -195,16 +195,16 @@ var T = ({
       var perMatch = plan.price / matchesPerMonth;
       $("reco-plan").innerHTML = plan.name + " <em>" + plan.price + T.perMonth + "</em>";
       $("reco-text").textContent =
-        T.reco(fmt(matchesPerMonth), perMatch.toLocaleString(T.locale, { maximumFractionDigits: perMatch < 10 ? 2 : 0 }),
+        T.reco(fmt(matchesPerMonth), perMatch.toLocaleString(T.locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
           Math.round(total / plan.perMonth * 100));
       if (plan.id === "PROFESSIONAL" && total < PLANS[0].perMonth * 1.5)
         $("reco-text").textContent += T.recoPeak;
       if (plan.id === "BUSINESS") $("reco-text").textContent += T.recoBig;
 
-      $("card-personal").classList.toggle("is-reco", plan.id === "PERSONAL");
+      $("card-personal").classList.toggle("featured", plan.id === "PERSONAL");
       $("flag-personal").hidden = plan.id !== "PERSONAL";
-      $("card-professional").classList.toggle("featured", plan.id !== "PERSONAL");
-      $("flag-professional").textContent = plan.id === "PERSONAL" ? T.flagClub : T.flagFits;
+      $("card-professional").classList.toggle("featured", plan.id === "PROFESSIONAL");
+      $("flag-professional").textContent = plan.id === "PROFESSIONAL" ? T.flagFits : T.flagClub;
 
       document.querySelectorAll(".preset").forEach(function (b) {
         b.setAttribute("aria-pressed", String(+b.dataset.m === matches && +b.dataset.h === hours));
@@ -217,19 +217,17 @@ var T = ({
       b.addEventListener("click", function () { m.value = b.dataset.m; h.value = b.dataset.h; render(); });
     });
 
-    // Same flow as the other OSC product pages: open the OSC pricing page for the chosen plan.
+    // Follow Liivo Cloud's sign-in links for each hosting plan.
     document.querySelectorAll("[data-plan]").forEach(function (b) {
       b.addEventListener("click", function () {
-        var plan = b.dataset.plan;
-        var url = "https://app.osaas.io/dashboard/pricing?plan=" + plan +
-          "&utm_source=courtside&utm_medium=cta&utm_campaign=landing&utm_content=pricing-" + plan.toLowerCase();
+        var url = "https://cloud.liivo.ai/sign-in?utm_source=courtside&utm_medium=plan_" + b.dataset.plan.toLowerCase();
         window.open(url, "subscription", "width=600,height=700,toolbar=no,menubar=no,scrollbars=yes,resizable=yes");
       });
     });
 
     render();
   })();
-  // Installer: sign in with OSC, then create a club's Courtside in its own account.
+  // Installer: sign in with Liivo Cloud, then create a club's Courtside in its own account.
   (function () {
     var $ = function (id) { return document.getElementById(id); };
     var STEPS = ["check", "storage", "token", "config", "app", "build", "online"];
@@ -280,6 +278,7 @@ var T = ({
 
     function showPanel(on) {
       $("installera").hidden = !on;
+      $("liivo-signup").hidden = on;
       document.querySelectorAll("[data-start]").forEach(function (a) {
         if (on) { a.setAttribute("href", "#installera"); a.textContent = a.id === "header-cta" ? T.yourCourtside : T.toYourCourtside; }
       });
@@ -293,7 +292,7 @@ var T = ({
     // The short name follows the club's name, unless someone has written a
     // different one: it is theirs only while it differs from the suggestion.
     var suggested = "";
-    // The short name becomes the club's address, shared by every OSC account,
+    // The short name becomes the club's address, shared by every Liivo Cloud account,
     // so it is checked as it is typed rather than after a failed install.
     var availTimer, availFor = "", availOk;
     function checkAvailable() {
@@ -662,4 +661,21 @@ var T = ({
       .catch(function () { fail("failed"); })
       .then(function () { send.disabled = false; send.textContent = label; });
   });
+})();
+
+// Linking straight to a folded section should also reveal its contents.
+(function () {
+  function reveal(hash) {
+    var target = document.getElementById(hash.slice(1));
+    if (!target) return;
+    for (var el = target; el; el = el.parentElement) {
+      if (el.tagName === "DETAILS") el.open = true;
+    }
+  }
+  document.addEventListener("click", function (event) {
+    var link = event.target.closest('a[href^="#"]');
+    if (link) reveal(link.hash);
+  });
+  window.addEventListener("hashchange", function () { reveal(location.hash); });
+  reveal(location.hash);
 })();

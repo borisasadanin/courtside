@@ -365,7 +365,7 @@ export function oscFor(token: string, environment = "prod"): Osc {
     // again on this page renews it.
     async mintToken(name, purpose) {
       const out = await call<{ token?: string }>("POST", ACCOUNT, { name, purpose, expiryDays: 90 });
-      if (!out?.token) throw new OscError("OSC returned no token");
+      if (!out?.token) throw new OscError("Liivo Cloud returned no token");
       return out.token;
     },
 
