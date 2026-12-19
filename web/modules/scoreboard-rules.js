@@ -1,0 +1,103 @@
+// === What the scoreboard shows at a moment in the video ===
+//
+// The server tells, per segment, what changed on the hall's scoreboard and
+// when, in seconds from the segment's first picture (api/src/scoreboard.ts).
+// A figure is trusted only after several readings, so a change may be told in
+// a later segment than the one it happened in: its time is then negative.
+//
+// Rules only, with no DOM and no requests, so the API's test suite can run
+// them (api/src/__tests__/scoreboard-rules.test.ts).
+
+/** The server tells a change at most this long after it happened. */
+const MAX_AGE_S = 10;
+/** Nothing heard from the scoreboard for this long: better no figures than old ones. */
+export const SILENT_AFTER_S = 5;
+
+/** "<recording>/<file>": the last two parts of a segment's address. */
+export function segmentKey(uri) {
+  return String(uri ?? "").split("?")[0].split("/").slice(-2).join("/");
+}
+
+/** The unbroken feed a segment is in. The clock does not run on from one to the next. */
+function feedOf(key) {
+  const m = /^(.*\/)?(p\d+|pause\d+)_(?:(r\d+)_)?/.exec(key);
+  return m ? `${m[1] ?? ""}${m[2]}/${m[3] ?? ""}` : key;
+}
+
+/** The last fragment that has started at `time`, or -1. */
+function indexAt(frags, time) {
+  let low = 0;
+  let high = frags.length - 1;
+  while (low <= high) {
+    const mid = (low + high) >> 1;
+    if (frags[mid].start <= time) low = mid + 1;
+    else high = mid - 1;
+  }
+  return high;
+}
+
+/**
+ * The scoreboard at `time` seconds into the video, or null when there is
+ * nothing to show.
+ *
+ * frags    the playlist's fragments in order: { start, duration, uri }
+ * records  segmentKey → what the server said about that segment
+ *
+ * Returns { own, opponent, period, clock }, each null when not known. `clock`
+ * is { hundredths, seconds }: what the board shows, and whether it shows
+ * seconds and tenths instead of minutes and seconds.
+ */
+export function scoreboardAt(frags, records, time) {
+  const here = indexAt(frags, time);
+  if (here < 0 || frags[here].start + frags[here].duration + SILENT_AFTER_S < time) return null;
+  const keyOf = (i) => segmentKey(frags[i].uri);
+  const feed = feedOf(keyOf(here));
+  const inReach = (i) => i >= 0 && i < frags.length && feedOf(keyOf(i)) === feed;
+
+  let first = here;
+  while (inReach(first - 1) && frags[first - 1].start + frags[first - 1].duration > time - SILENT_AFTER_S) first--;
+
+  const known = {};
+  let heard = false;
+  // In the order they were told: what came later was said knowing more.
+  for (let i = first; inReach(i) && frags[i].start <= time + MAX_AGE_S; i++) {
+    const record = records.get(keyOf(i));
+    if (!record) continue;
+    if (i <= here && time - (frags[i].start + record.last) <= SILENT_AFTER_S) heard = true;
+    for (const [at, field, value] of record.changes) {
+      if (frags[i].start + at <= time) known[field] = field === "clock" && value ? { value, from: frags[i].start } : value;
+    }
+  }
+  if (!heard) return null;
+
+  const { own = null, opponent = null, period = null } = known;
+  // Without the time between the cameras a running clock would show the wrong second.
+  const clock = known.clock && known.synced ? clockAt(known.clock.value, time - known.clock.from) : null;
+  if (own === null && opponent === null && clock === null) return null;
+  return { own, opponent, period, clock };
+}
+
+/** Counts like the board does: a whole second, or a hundredth, at a time. */
+function clockAt([hundredths, direction, step, since], time) {
+  const seconds = step < 100;
+  if (direction === 0) return { hundredths, seconds };
+  const unit = seconds ? 1 : 100;
+  const steps = Math.floor(((time - since) * 100) / unit + 1e-6);
+  return { hundredths: Math.max(0, hundredths + direction * unit * steps), seconds };
+}
+
+/** "7:31", and in the last minute "42.5". */
+export function clockText(clock) {
+  const { hundredths, seconds } = clock;
+  if (seconds) return `${Math.floor(hundredths / 100)}.${Math.floor((hundredths % 100) / 10)}`;
+  const whole = Math.floor(hundredths / 100);
+  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
+}
+
+/** The scoreboard as one sentence, for screen readers. */
+export function spokenScoreboard(shown, teams) {
+  const score = (n) => (n === null ? "okänt" : n);
+  const parts = [`Ställning: ${teams.own} ${score(shown.own)}, ${teams.opponent} ${score(shown.opponent)}`];
+  if (shown.period !== null) parts.push(`period ${shown.period}`);
+  return parts.join(", ");
+}

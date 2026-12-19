@@ -1,0 +1,216 @@
+// === The hall's scoreboard, drawn on the picture ===
+//
+// Teams, score, period and match clock, top left on the video, live and in
+// replays. The figures come from the hall's own scoreboard by way of the
+// video itself, and are shown at the picture they belong to
+// (scoreboard-rules.js). Nothing is drawn for a match without them.
+//
+// It is hidden while something else has the <video>: sponsor clips and the
+// highlights in a pause. iPhone Safari's own fullscreen shows only the
+// <video>, so it is not seen there.
+
+import { CONFIG } from "./config.js";
+import { dom, state } from "./state.js";
+import { authHeaders } from "./auth.js";
+import { isSponsorReelPlaying } from "./sponsors.js";
+import { loadTeams, teamBadge, teamFor } from "./teams.js";
+import { playlistFragments } from "./replay-markers.js";
+import { clockText, scoreboardAt, segmentKey, spokenScoreboard } from "./scoreboard-rules.js";
+
+/** How often a live match asks for what is new; viewers are some 12 s behind. */
+const POLL_MS = 4000;
+/** And while nothing has come: most matches have no scoreboard. */
+const IDLE_POLL_MS = 20_000;
+
+/** What is open now: { url, live, records, next, teams, frags, el, … }, or null. */
+let current = null;
+
+/** Start showing the scoreboard of a stream ({ stream }) or a replay ({ vod }). */
+export function showScoreboard({ stream, vod }) {
+  hideScoreboard();
+  const s = {
+    live: Boolean(stream),
+    url: stream
+      ? `${CONFIG.API_URL}/api/streams/${encodeURIComponent(stream)}/scoreboard`
+      : `${CONFIG.API_URL}/api/vod/${encodeURIComponent(vod)}/scoreboard`,
+    records: new Map(),
+    next: "",
+    teams: null,
+    frags: null,
+    ui: null,
+    timer: null,
+    frame: null,
+    drawnAt: 0,
+  };
+  current = s;
+  load(s);
+}
+
+export function hideScoreboard() {
+  if (!current) return;
+  clearTimeout(current.timer);
+  cancelAnimationFrame(current.frame);
+  current.ui?.layer.remove();
+  current = null;
+}
+
+// ============================
+// The figures
+// ============================
+
+async function load(s) {
+  try {
+    if (!document.hidden || s.records.size === 0) await fetchRecords(s);
+  } catch {
+    // The match plays on; a live one asks again
+  }
+  if (s !== current || !s.live) return;
+  s.timer = setTimeout(() => load(s), s.records.size > 0 ? POLL_MS : IDLE_POLL_MS);
+}
+
+async function fetchRecords(s) {
+  const res = await fetch(s.live && s.next ? `${s.url}?after=${encodeURIComponent(s.next)}` : s.url, { headers: authHeaders() });
+  if (!res.ok || s !== current) return;
+  const answer = await res.json();
+  if (s !== current) return;
+  s.next = answer.next ?? "";
+  for (const [recording, records] of Object.entries(answer.recordings ?? {})) {
+    for (const record of records) s.records.set(`${recording}/${record.file}`, record);
+  }
+  if (s.records.size === 0) return;
+  if (!state.hls) await fetchFragments(s);
+  if (s !== current || s.ui) return;
+  await loadTeams();
+  if (s !== current || s.ui) return;
+  s.teams = {
+    own: teamFor(answer.teams?.own || "Hemma"),
+    opponent: teamFor(answer.teams?.opponent || "Borta"),
+  };
+  s.ui = build(s.teams);
+  dom.video.after(s.ui.layer);
+  tick(s);
+}
+
+/** Safari's own HLS does not say which segment is playing: the playlist does. */
+async function fetchFragments(s) {
+  const url = state.currentStreamUrl;
+  if (!url) return;
+  const res = await fetch(url, { headers: authHeaders() });
+  if (res.ok && s === current) s.frags = playlistFragments(await res.text());
+}
+
+/** The fragments as the player has placed them. hls.js moves their starts as it loads them. */
+function fragments(s) {
+  const { hls } = state;
+  if (!hls) return s.frags;
+  const level = hls.levels?.[hls.currentLevel >= 0 ? hls.currentLevel : hls.loadLevel];
+  return level?.details ? withUris(level.details.fragments) : null;
+}
+
+/** The same list as long as hls.js has the same one: only the address is worked out here. */
+let named = { of: null, length: 0, list: [] };
+function withUris(list) {
+  if (named.of !== list || named.length !== list.length) {
+    named = {
+      of: list,
+      length: list.length,
+      list: list.map((f) => {
+        const uri = segmentKey(f.relurl ?? f.url);
+        return { uri, get start() { return f.start; }, get duration() { return f.duration; } };
+      }),
+    };
+  }
+  return named.list;
+}
+
+// ============================
+// On the picture
+// ============================
+
+function tick(s) {
+  if (s !== current) return;
+  s.frame = requestAnimationFrame(() => tick(s));
+  draw(s);
+}
+
+/** Whether the <video> has the match itself, and not clips from it or a sponsor's. */
+function showsMatch() {
+  if (isSponsorReelPlaying() || state.isPlayingHighlights) return false;
+  return state.isVodMode || state.currentStatus === "live";
+}
+
+function draw(s) {
+  const { ui } = s;
+  const match = showsMatch();
+  // While seeking, the time is the new place's but the picture still the old one's
+  if (match && dom.video.seeking) return;
+  const time = dom.video.currentTime || 0;
+  const frags = match ? fragments(s) : null;
+  const shown = frags?.length ? scoreboardAt(frags, s.records, time) : null;
+  // Only a point scored while it played lights up, not one that was jumped past
+  const played = time >= s.drawnAt && time - s.drawnAt < 2;
+  s.drawnAt = time;
+  ui.bug.hidden = !shown;
+  if (!shown) {
+    ui.own.value = ui.opponent.value = undefined;
+    return;
+  }
+  drawScore(ui.own, shown.own, played);
+  drawScore(ui.opponent, shown.opponent, played);
+  setText(ui.period, shown.period === null ? "" : `P${shown.period}`);
+  setText(ui.clock, shown.clock ? clockText(shown.clock) : "");
+  ui.clock.classList.toggle("is-seconds", Boolean(shown.clock?.seconds));
+  ui.time.hidden = shown.period === null && !shown.clock;
+  const spoken = spokenScoreboard(shown, { own: s.teams.own.name, opponent: s.teams.opponent.name });
+  if (ui.spoken !== spoken) ui.bug.setAttribute("aria-label", (ui.spoken = spoken));
+}
+
+function setText(el, text) {
+  if (el.textContent !== text) el.textContent = text;
+}
+
+/** A point makes the figure light up for a moment; a seek or a correction does not. */
+function drawScore(side, value, played) {
+  if (side.value === value) return;
+  const up = typeof side.value === "number" && value !== null && value > side.value && value - side.value <= 3 && played;
+  side.value = value;
+  setText(side.score, value === null ? "–" : String(value));
+  side.score.classList.remove("is-new");
+  if (!up) return;
+  void side.score.offsetWidth; // start over when two points come close together
+  side.score.classList.add("is-new");
+}
+
+function build(teams) {
+  const layer = document.createElement("div");
+  layer.className = "scorebug-layer";
+  const bug = document.createElement("div");
+  bug.className = "scorebug";
+  bug.hidden = true;
+  bug.setAttribute("role", "img");
+  layer.append(bug);
+
+  const part = (className, parent = bug) => {
+    const el = document.createElement("span");
+    el.className = className;
+    parent.append(el);
+    return el;
+  };
+  const side = (team) => {
+    const el = part("scorebug-team");
+    el.style.setProperty("--team", team.color);
+    if (team.logoUrl) {
+      const logo = teamBadge(team, { size: "sm" });
+      logo.querySelector("img").loading = "eager";
+      logo.querySelector("img").addEventListener("error", () => logo.remove(), { once: true });
+      el.append(logo);
+    }
+    part("scorebug-name", el).textContent = team.shortName;
+    return { score: part("scorebug-score", el), value: undefined };
+  };
+
+  const own = side(teams.own);
+  const opponent = side(teams.opponent);
+  const time = part("scorebug-time");
+  return { layer, bug, own, opponent, time, period: part("scorebug-period", time), clock: part("scorebug-clock", time), spoken: "" };
+}

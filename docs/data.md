@@ -15,6 +15,9 @@ tittarkoden, precis som videon.
 Till varje match sparas också om varje paus var en periodvila eller en timeout och när den började och slutade,
 och till varje klipp var i matchen det börjar, så att reprisen kan hoppa dit.
 
+Följer hallens resultattavla med i sändningen sparas ställning, period och matchklocka bredvid inspelningen, så att
+spelaren kan visa dem på bilden. Det är bara siffror, ingen bild av tavlan. De raderas med matchen.
+
 Har appen stängts eller nätet försvunnit kan en match bestå av flera inspelningar. Varje inspelning sparar vilken
 kamera som filmade (kamerans id hos er, eller ett id för telefonen om den inte är parad) och vilken inspelning
 den fortsätter. På webben är de en film. Tar ni bort matchen raderas alla inspelningar i den, med klippen. Till
