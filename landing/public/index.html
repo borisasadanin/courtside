@@ -4,15 +4,43 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Courtside – livestream your team's games from a phone</title>
-  <meta name="description" content="Livestream your team's games from an iPhone. Watch in any browser, instant highlights and every game saved. No viewer app, no ads. Hosting from €15 a month.">
-  <meta name="theme-color" content="#0a0a0a">
+  <meta name="description" content="Free basketball streaming software built by a dad for his daughter’s team. Stream from an iPhone, use a viewer PIN and save highlights. Swedish hosting from €15/month excluding VAT.">
+  <meta name="theme-color" content="#0c1422">
+  <script>// Inlined before stylesheets so the first paint uses the visitor's preference.
+(() => {
+  const key = "courtside.theme";
+  const root = document.documentElement;
+  const color = document.querySelector('meta[name="theme-color"]');
+  const system = matchMedia("(prefers-color-scheme: dark)");
+  let choice;
+  try { choice = localStorage.getItem(key); } catch { /* Storage may be disabled. */ }
+
+  function apply() {
+    const dark = choice === "dark" || (choice !== "light" && system.matches);
+    root.dataset.theme = dark ? "dark" : "light";
+    color.content = dark ? "#0c1422" : "#fffdf7";
+  }
+  apply();
+  system.addEventListener("change", apply);
+
+  document.addEventListener("DOMContentLoaded", () => {
+    const button = document.getElementById("theme-switch");
+    button.hidden = false;
+    button.addEventListener("click", () => {
+      choice = root.dataset.theme === "dark" ? "light" : "dark";
+      apply();
+      try { localStorage.setItem(key, choice); } catch { /* Keep this page's choice. */ }
+    });
+  });
+})();
+</script>
   <link rel="canonical" href="https://courtside.apps.osaas.io/">
   <link rel="alternate" hreflang="sv" href="https://courtside.apps.osaas.io/sv/">
   <link rel="alternate" hreflang="en" href="https://courtside.apps.osaas.io/">
   <link rel="alternate" hreflang="x-default" href="https://courtside.apps.osaas.io/">
   <meta property="og:site_name" content="Courtside">
   <meta property="og:title" content="Courtside – livestream your team's games from a phone">
-  <meta property="og:description" content="Livestream your team's games from an iPhone. Watch in any browser, instant highlights and every game saved. No viewer app, no ads. Hosting from €15 a month.">
+  <meta property="og:description" content="Free basketball streaming software built by a dad for his daughter’s team. Stream from an iPhone, use a viewer PIN and save highlights. Swedish hosting from €15/month excluding VAT.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://courtside.apps.osaas.io/">
   <meta property="og:locale" content="en_GB">
@@ -25,7 +53,7 @@
   <link rel="icon" href="/courtside.png" type="image/png">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   <link rel="preload" href="/fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","@id":"https://courtside.apps.osaas.io/#website","url":"https://courtside.apps.osaas.io/","name":"Courtside","inLanguage":"en"},{"@type":"SoftwareApplication","name":"Courtside","url":"https://courtside.apps.osaas.io/","description":"Livestream your team's games from an iPhone. Watch in any browser, instant highlights and every game saved. No viewer app, no ads. Hosting from €15 a month.","image":"https://courtside.apps.osaas.io/og-image-en.png","inLanguage":"en","applicationCategory":"MultimediaApplication","operatingSystem":"iOS, Web","isAccessibleForFree":true,"license":"https://www.apache.org/licenses/LICENSE-2.0","offers":{"@type":"Offer","price":"0","priceCurrency":"EUR"}},{"@type":"FAQPage","@id":"https://courtside.apps.osaas.io/#faq","inLanguage":"en","mainEntity":[{"@type":"Question","name":"What equipment do we need?","acceptedAnswer":{"@type":"Answer","text":"An iPhone, a tripod and a connection through the venue's Wi-Fi or mobile data. A good phone mount and a power bank help on a long game day, but that's all you need."}},{"@type":"Question","name":"Where do we get the camera app?","acceptedAnswer":{"@type":"Answer","text":"The camera app is free for iPhone and coming to the App Store. Want to try it before then? Get in touch. You pair the app with your Courtside by scanning the QR code in the admin view."}},{"@type":"Question","name":"Does it work with Android?","acceptedAnswer":{"@type":"Answer","text":"For viewers, yes: the stream plays in any browser. The camera app is iPhone only for now."}},{"@type":"Question","name":"How soon can you watch a highlight?","acceptedAnswer":{"@type":"Answer","text":"Right away. When the person filming taps the star, the play is clipped and ready to watch a few seconds later, while the game is still on. During breaks, all highlights play in a carousel."}},{"@type":"Question","name":"Can we share clips?","acceptedAnswer":{"@type":"Answer","text":"Yes. Clips can be downloaded and shared. A shared clip link works without the PIN, so think about what you share and with whom."}},{"@type":"Question","name":"Can the other team get their clips?","acceptedAnswer":{"@type":"Answer","text":"Yes. When the person filming taps the star, they can pick the other team. Those clips go to a guest space for that game, which the other team's coaches open with a code you send them. They see only their own clips, can download and share them, and everything is deleted two weeks after the game."}},{"@type":"Question","name":"What does it actually cost?","acceptedAnswer":{"@type":"Answer","text":"Nothing for Courtside itself. What you pay for is hosting. On Open Source Cloud the Personal plan costs €15 a month excl. VAT and covers about 10 games a month. Professional, €69 a month, has room for hundreds of games plus your own domain and email on your club's domain. No fees per team or per viewer."}},{"@type":"Question","name":"Do we have to use Open Source Cloud?","acceptedAnswer":{"@type":"Answer","text":"No. Courtside is open source and you can run it wherever you like. On OSC the setup is automatic, updates are one click and you only pay for the hours you stream. If you host it yourself, hosting, updates and costs are up to you."}},{"@type":"Question","name":"Do new versions cost anything?","acceptedAnswer":{"@type":"Answer","text":"No. New features and fixes are free. You update with one click when you sign in here. It can't be done in the middle of a broadcast, since the site is down for a few minutes while it rebuilds."}},{"@type":"Question","name":"What are tokens?","acceptedAnswer":{"@type":"Answer","text":"Tokens are Open Source Cloud's currency. Your plan tops up with a fixed amount every day. Courtside uses a little all the time and more only while you stream. The calculator above shows what your setup needs."}},{"@type":"Question","name":"What if we run out of tokens mid-game?","acceptedAnswer":{"@type":"Answer","text":"Your plan tops up every day and unused tokens are saved. If you're close to the limit before a tournament, buy a token pack in advance. It never expires."}},{"@type":"Question","name":"Can anyone watch our games?","acceptedAnswer":{"@type":"Answer","text":"Only people with the link, and with a PIN switched on, only people who also have the code. We always recommend a PIN when kids and teenagers are playing."}},{"@type":"Question","name":"How do we handle GDPR and consent?","acceptedAnswer":{"@type":"Answer","text":"Your club is the controller and decides about the videos. Open Source Cloud stores them for you in Stockholm, under OSC's data processing agreement. Tell parents and the visiting team that games are streamed and recorded, fill in About the recordings in the admin view, and delete clips or games if someone asks. Templates are at courtside.apps.osaas.io/en/gdpr."}},{"@type":"Question","name":"What if we forget the admin code?","acceptedAnswer":{"@type":"Answer","text":"The owner signs in here with their OSC account and picks Forgot the admin code?. The viewer code and all recordings stay as they are."}},{"@type":"Question","name":"Are the videos stored safely?","acceptedAnswer":{"@type":"Answer","text":"Videos are kept in your club's own storage until you delete them or close the OSC account. There's no automatic backup of the videos, so download the clips you want to keep forever. Read more about your videos."}},{"@type":"Question","name":"Do we need someone who knows IT?","acceptedAnswer":{"@type":"Answer","text":"No. Whoever sets up Courtside signs in, chooses a name and clicks Create. All keys and connections are handled automatically. After that it's one button on the phone."}},{"@type":"Question","name":"Does it work for sports other than basketball?","acceptedAnswer":{"@type":"Answer","text":"Streaming and recording work for any sport, but periods, breaks and clip length are tuned for basketball today. More sports are next."}}]}]}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","@id":"https://courtside.apps.osaas.io/#website","url":"https://courtside.apps.osaas.io/","name":"Courtside","inLanguage":"en"},{"@type":"SoftwareApplication","name":"Courtside","url":"https://courtside.apps.osaas.io/","description":"Free basketball streaming software built by a dad for his daughter’s team. Stream from an iPhone, use a viewer PIN and save highlights. Swedish hosting from €15/month excluding VAT.","image":"https://courtside.apps.osaas.io/og-image-en.png","inLanguage":"en","applicationCategory":"MultimediaApplication","operatingSystem":"iOS, Web","isAccessibleForFree":true,"license":"https://www.apache.org/licenses/LICENSE-2.0","offers":{"@type":"Offer","price":"0","priceCurrency":"EUR"}},{"@type":"FAQPage","@id":"https://courtside.apps.osaas.io/#faq","inLanguage":"en","mainEntity":[{"@type":"Question","name":"Do we need to buy equipment?","acceptedAnswer":{"@type":"Answer","text":"An ordinary iPhone and a good Wi-Fi or mobile connection are enough to stream. A tripod helps. Viewers watch in a browser, including on Android."}},{"@type":"Question","name":"How much can we store?","acceptedAnswer":{"@type":"Answer","text":"Courtside doesn’t charge extra for more recordings. Capacity depends on your hosting. Game footage isn’t backed up automatically. How to look after your recordings."}},{"@type":"Question","name":"Can the other team get their highlights?","acceptedAnswer":{"@type":"Answer","text":"Yes. Tap the star to save their clips and give their coach the code for the game’s guest area. Guest clips are deleted after two weeks."}},{"@type":"Question","name":"Who’s behind Courtside?","acceptedAnswer":{"@type":"Answer","text":"I built Courtside for my daughter’s basketball team. I work on it in my spare time and share it for free. Courtside isn’t a company. Eyevinn Technology AB is responsible for this website and the camera app and runs Liivo Cloud. Read about privacy and responsibilities."}}]}]}</script>
   <link rel="stylesheet" href="/fonts/inter.css">
   <link rel="stylesheet" href="/site.css">
   <link rel="stylesheet" href="/films.css">
@@ -40,15 +68,25 @@
       Courtside
     </a>
     <nav class="site-nav" aria-label="Main menu">
-      <a href="#funktioner">Features</a>
+      <a href="#jamfor">Compare</a>
       <a href="#pris">Pricing</a>
-      <a href="#sa-funkar-det">How it works</a>
+      <a href="#funktioner">How it works</a>
       <a href="#faq">FAQ</a>
       <a href="#kontakt">Contact</a>
     </nav>
     <div class="header-actions">
+      <button type="button" id="theme-switch" hidden>
+        <span class="to-light">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg>
+          <span>Light mode</span>
+        </span>
+        <span class="to-dark">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.9 13.4A9 9 0 0 1 10.6 3.1a9 9 0 1 0 10.3 10.3Z"/></svg>
+          <span>Dark mode</span>
+        </span>
+      </button>
       <a class="lang-switch" href="/sv/" hreflang="sv" lang="sv" aria-label="Switch language to Swedish" title="Svenska"><span aria-hidden="true">🇸🇪</span> SV</a>
-      <a class="btn btn-primary btn-sm" href="/auth/signin?returnTo=%2F%3Fstart%3D1" data-start id="header-cta">Get started</a>
+      <a class="btn btn-primary btn-sm" href="#sa-funkar-det" data-start id="header-cta">Get started</a>
     </div>
   </div>
 </header>
@@ -94,8 +132,8 @@
                 <p class="form-error" id="create-error" role="alert"></p>
                 <button type="submit" class="btn btn-primary btn-block" id="create-btn">Create</button>
               </form>
-              <p class="muted" style="margin-top:1rem">Usually takes 4–6 minutes and runs on its own. Everything is created in your own OSC account and uses tokens from it.</p>
-              <p class="muted inst-dpa">Your club is responsible for what it records. The videos are stored by Open Source Cloud in Stockholm, and Eyevinn processes them for you under <a href="https://www.osaas.io/dpa" target="_blank" rel="noopener">OSC's data processing agreement</a>. Accept it for your account in the OSC console. <a href="/en/gdpr/">More on GDPR</a></p>
+              <p class="muted" style="margin-top:1rem">Usually takes 4–6 minutes and runs on its own. Everything is created in your own Liivo account and uses tokens from it.</p>
+              <p class="muted inst-dpa">Your club is responsible for what it records. The videos are stored by Liivo Cloud in Stockholm, and Eyevinn processes them for you under <a href="https://www.liivo.ai/dpa.html" target="_blank" rel="noopener">Liivo's data processing agreement</a>. Accept it for your account in the Liivo console. <a href="/en/gdpr/">More on GDPR</a></p>
             </div>
             <div id="progress-view" hidden>
               <h3 id="progress-h">Creating <span id="progress-club"></span></h3>
@@ -144,8 +182,8 @@
   <!-- GUEST WELCOME: only visible at #gast, where a shared guest clip from another club links -->
   <aside class="guest-welcome" id="gast" aria-labelledby="gast-h2">
     <div class="wrap guest-welcome-inner">
-      <h2 id="gast-h2">Got highlights from another club?</h2>
-      <p>Here's how to start your own. Put an iPhone on a tripod and press one button: your team gets live streams, instant highlights and every game saved. Free to use, you only pay for hosting.</p>
+      <h2 id="gast-h2">Did another club send you highlights?</h2>
+      <p>Stream your next game yourself. Courtside is free for your team too. You just pay for hosting.</p>
       <div class="actions">
         <a class="btn btn-primary" href="/auth/signin?returnTo=%2F%3Fstart%3D1" data-start>Get started</a>
         <a class="btn btn-secondary" href="#sa-funkar-det">How it works</a>
@@ -153,22 +191,38 @@
     </div>
   </aside>
 
-  <!-- HERO -->
   <section class="hero" aria-labelledby="hero-h1">
-    <div class="wrap hero-grid">
-      <div>
-        <span class="eyebrow">Live streaming for sports clubs</span>
-        <h1 id="hero-h1">The whole team in the stands. Even the ones who can't make it.</h1>
-        <p class="hero-sub">Put an iPhone on a tripod and press one button. The game goes live in any browser, highlights are ready to watch instantly and the whole game is saved. No app for viewers, no ads.</p>
-        <a class="price-badge" href="#pris"><b>Courtside is free</b> You only pay for hosting, from €15 a month for the whole club. No fees per team or per viewer.</a>
-        <div class="actions">
-          <a class="btn btn-primary" href="/auth/signin?returnTo=%2F%3Fstart%3D1" data-start>Get started</a>
-          <a class="btn btn-secondary" href="#sa-funkar-det">See how easy it is</a>
-        </div>
-        <p class="fineprint"><span>No app for viewers</span><span>No ads</span><span>Your club owns the videos</span></p>
+    <img src="/basket/finish.webp" fetchpriority="high" alt="">
+    <div class="wrap">
+      <span class="eyebrow">Built in Sweden · Stream basketball from an iPhone</span>
+      <h1 id="hero-h1">From my daughter’s team. <span>To yours.</span></h1>
+      <p>I’m a basketball dad who happens to be a streaming expert. I built Courtside for my daughter’s team in my spare time. Now you can stream your games so more families can cheer from home.</p>
+      <p class="gift">I don’t make money from Courtside. Every feature is free.</p>
+      <div class="actions">
+        <a class="btn btn-primary" href="#sa-funkar-det" data-start>Try it free →</a>
+        <a class="demo" href="#funktioner"><span aria-hidden="true">▶</span> See how it works</a>
       </div>
-      <div class="hero-art">
-        
+      <a class="cost" href="#pris">Hosting in Sweden from €15/month excluding VAT ↓</a>
+    </div>
+  </section>
+  <div class="benefits"><ul class="wrap"><li>No special camera</li><li>Viewer code for live and replay</li><li>No paywall</li></ul></div>
+
+  <section id="agarskap" aria-labelledby="own-h2">
+    <div class="wrap split">
+      <div>
+        <span class="eyebrow">Kids on camera</span>
+        <h2 id="own-h2">Who can watch the game?</h2>
+        <p>It’s easy to forward a link from the team chat. With a viewer code enabled, the link alone won’t open the game. You set the code and decide who gets it for live games and replays.</p>
+        <p class="rights">Your club keeps the rights to its footage and decides what to keep or delete. Swedish provider Liivo Cloud stores the recordings in your club’s own account in Stockholm.</p>
+        <p class="aside">A separate link to a shared clip works without a code. Anyone with that link can watch the clip.</p>
+      </div>
+      <div class="folds">
+        <details><summary>What about the GDPR?</summary><p>A viewer code helps protect access, but people can pass it on. Your club must identify a lawful basis for processing, inform both teams and make arrangements for children who need to stay off camera. <a href="/en/gdpr/">Get the templates and gym sign</a> or read the <a href="https://www.imy.se/nyheter/imy-ger-vagledning-om-streaming-av-barn--och-ungdomsidrott/">Swedish privacy authority’s guidance (in Swedish)</a>.</p></details>
+        <details id="for-vem"><summary>One game, four ways to be part of it</summary>
+          <p><strong>Families</strong> · Two kids, two gyms, same tip-off? Open the link to the other game on your phone. Rewind if you miss a play.</p><p><strong>Coaches</strong> · Analyse the replay with your team. How did you break the press? Where did you turn the ball over? Work on those plays at your next practice.</p><p><strong>Players</strong> · Whoever’s filming can tap the star to save a clip of about eight seconds. Download it and share it with a teammate or someone in your family.</p><p><strong>Clubs</strong> · Bring live games, replays and highlights together on a page with your club’s colours and logo. Families can watch without an account or an app.</p>
+        </details>
+        <details id="funktioner"><summary>See how it works</summary>
+          <details name="film" class="demo-film" open><summary>From the sidelines to the sofa</summary>
 <div class="film film-live" role="group" aria-label="Animation: a phone on a tripod starts a stream and the game appears live in a browser">
   <div class="film-bar"></div>
   <div class="scene a1" aria-hidden="true" data-dur="3200" data-caption="A phone on a tripod. One button.">
@@ -219,67 +273,7 @@
   </div>
   <div class="film-caption"><span></span><button type="button" class="film-toggle" aria-label="Play film">▶</button></div>
 </div>
-
-      </div>
-    </div>
-  </section>
-
-  <!-- PROOF -->
-  <section class="proof" id="bevis" aria-label="Built in the stands, not in a boardroom.">
-    <div class="wrap proof-inner">
-      <div class="proof-badge" aria-hidden="true">
-        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3v18M5.6 5.6c3 3 3 9.8 0 12.8M18.4 5.6c-3 3-3 9.8 0 12.8"/></svg>
-      </div>
-      <p><strong>Built in the stands, not in a boardroom.</strong> Courtside started as one parent's fix for a basketball team in Stockholm and has streamed the team's games every weekend since early 2026. Now other clubs can do the same.</p>
-    </div>
-    <div class="wrap facts">
-      <div class="fact"><b>1 button</b><span>to go live</span></div>
-      <div class="fact"><b>0 apps</b><span>for viewers</span></div>
-      <div class="fact"><b>≈ €1.50</b><span>hosting per game on the Personal plan</span></div>
-    </div>
-  </section>
-
-  <!-- FEATURES -->
-  <section id="funktioner" aria-labelledby="feat-h2">
-    <div class="wrap">
-      <div class="section-head">
-        <span class="eyebrow">Features</span>
-        <h2 id="feat-h2">Everything a club needs. Nothing it doesn't.</h2>
-        <p class="subline">Built for how a youth game actually works, with warm-ups, breaks and a parent doing the filming.</p>
-      </div>
-
-      <div class="split">
-        <div class="split-text">
-          <h3>Live in the browser, with rewind</h3>
-          <p>Viewers open a link in any browser. No app to download, no account to create. Missed a play? Rewind during the live game, then jump back to live.</p>
-          <ul class="ticks"><li>Works on phones, tablets and computers, Android included</li><li>Rewind during the game</li><li>The whole game is saved automatically as a replay</li></ul>
-        </div>
-        <div class="panel" aria-hidden="true">
-          <svg viewBox="0 0 480 260">
-            <rect x="0" y="0" width="480" height="200" rx="10" fill="#1a1a1e"/>
-            <clipPath id="live-frame"><rect width="480" height="200" rx="10"/></clipPath>
-            <image href="/basket/wide.webp" width="480" height="200" preserveAspectRatio="xMidYMid slice" clip-path="url(#live-frame)"/>
-            <rect x="14" y="14" width="54" height="22" rx="5" fill="#ef4444"/><text x="41" y="29.5" text-anchor="middle" font-family="Inter" font-weight="700" font-size="11" fill="#fff">LIVE</text>
-            <circle cx="40" cy="160" r="25" fill="rgba(0,0,0,.72)"/><path d="M34 149 L51 160 L34 171z" fill="#fff"/>
-            <rect x="14" y="220" width="452" height="6" rx="3" fill="rgba(255,255,255,.12)"/>
-            <rect x="14" y="220" width="300" height="6" rx="3" fill="#ff5f02"/>
-            <rect x="314" y="220" width="152" height="6" rx="3" fill="rgba(255, 95, 2, .35)"/>
-            <circle cx="314" cy="223" r="9" fill="#fff"/>
-            <text x="14" y="252" font-family="Inter" font-size="12" fill="#a1a1aa">Start</text>
-            <text x="314" y="252" text-anchor="middle" font-family="Inter" font-size="12" fill="#fff" font-weight="600">You are here</text>
-            <text x="466" y="252" text-anchor="end" font-family="Inter" font-size="12" fill="#ff9a5c" font-weight="600">Live ●</text>
-          </svg>
-        </div>
-      </div>
-
-      <div class="split reverse">
-        <div class="split-text">
-          <span class="badge-now">★ Ready right away</span>
-          <h3>Highlights you can watch right away</h3>
-          <p>The person filming taps the star. The clip is cut on the spot and <strong>is ready to watch right after it happened</strong>, while the game goes on. During breaks and timeouts the stream switches to a carousel of the game's highlights. A pause sign shows that play has stopped, and a chime sounds when it starts again. Clips of the other team go to a guest space of their own, which their coaches open with a code.</p>
-          <ul class="ticks"><li>One tap, no editing</li><li>The clip is ready to watch seconds after it happened</li><li>A highlight carousel in every break</li><li>Download and share clips. A shared link works without the PIN</li><li>The other team's clips in a guest space behind a code, deleted two weeks after the game</li></ul>
-        </div>
-        <div class="split-film">
+</details><details name="film" class="demo-film"><summary>How to save highlights</summary>
 <div class="film film-clip" role="group" aria-label="Animation: the person filming taps the star, the clip appears in the highlight list and plays during the break">
   <div class="film-bar"></div>
   <div class="scene b1" aria-hidden="true" data-dur="3000" data-caption="Something great happens.">
@@ -321,243 +315,14 @@
   </div>
   <div class="film-caption"><span></span><button type="button" class="film-toggle" aria-label="Play film">▶</button></div>
 </div>
-</div>
-      </div>
-
-      <div class="card-grid three" style="margin-top:5rem">
-        
-        <article class="card">
-          <div class="chip" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2" width="14" height="20" rx="3"/><path d="M11 18h2"/></svg></div>
-          <h3>One button on the phone</h3>
-          <p>The camera app is made for a parent holding a coffee in the other hand. Go live, pause, clip. That's it.</p>
-        </article>
-        <article class="card">
-          <div class="chip" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></div>
-          <h3>Viewer PIN</h3>
-          <p>It's often kids on camera. Lock the stream with a code only the team's families get. We always recommend it.</p>
-        </article>
-        <article class="card">
-          <div class="chip" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="13.5" cy="6.5" r="2.5"/><circle cx="19" cy="13" r="2.5"/><circle cx="6" cy="12" r="2.5"/><circle cx="10" cy="19" r="2.5"/></svg></div>
-          <h3>Your logo, your colours</h3>
-          <p>Pick a name, upload your logo and choose your club colour in the admin view. Changes show instantly for every viewer.</p>
-        </article>
-        <article class="card">
-          <div class="chip" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg></div>
-          <h3>Game archive</h3>
-          <p>Every game collected and saved. Perfect before a rematch or the end-of-season party.</p>
-        </article>
-        <article class="card">
-          <div class="chip" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20V10M18 20V4M6 20v-4"/></svg></div>
-          <h3>Admin view</h3>
-          <p>Rename games, delete what shouldn't stay, and pair new cameras by scanning a QR code.</p>
-        </article>
-        <article class="card">
-          <div class="chip" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg></div>
-          <h3>More sports on the way</h3>
-          <p>Built for basketball today. Periods, breaks and clip length are settings, so more sports are next.</p>
-        </article>
-      </div>
-    </div>
-  </section>
-
-  <!-- PRICE -->
-  <section id="pris" aria-labelledby="price-h2">
-    <div class="wrap">
-      <div class="section-head">
-        <span class="eyebrow">Pricing</span>
-        <h2 id="price-h2">Courtside is free. You only pay for hosting.</h2>
-        <p class="subline">There's no licence and no subscription for Courtside. The only thing that costs money is hosting, the servers that stream and store your games. And it only costs as much as you stream and record.</p>
-      </div>
-
-      <div class="card-grid three price-explain">
-        
-        <article class="card">
-          <p class="pe-big">€0</p>
-          <p class="pe-label">for Courtside</p>
-          <p>The software is free and open source. Every feature is included. No licences, no fees per team or per viewer.</p>
-        </article>
-        <article class="card">
-          <p class="pe-big">Hosting</p>
-          <p class="pe-label">based on how much you stream</p>
-          <p>You pay for the servers that stream and store your games, nothing else. Stream a little and it costs a little. A team streaming its home games gets by on €15 a month.</p>
-        </article>
-        <article class="card">
-          <p class="pe-big">Updates</p>
-          <p class="pe-label">included on Open Source Cloud</p>
-          <p>New versions come to you, and one click is all it takes to update. Host it yourself and you fetch, build and install every new version on your own.</p>
-        </article>
-      </div>
-
-      <div class="host-head plans-head">
-        <h3>Choose a hosting plan</h3>
-        <p>The plan is paid to Open Source Cloud and decides how much you can stream. Courtside is free on both.</p>
-      </div>
-      <div class="plans" id="pris-planer">
-        <article class="plan-card featured" id="card-personal">
-          <span class="plan-flag" id="flag-personal">Right for most clubs</span>
-          <h3>Personal</h3>
-          <p class="plan-price"><b>15</b> € / month for hosting <small>excl. VAT</small></p>
-          <p class="for">The team or smaller club streaming its home games.</p>
-          <dl class="plan-rows"><div><dt>Courtside</dt><dd>Free</dd></div><div><dt>Games</dt><dd>About 10 a month (2–3 a week)</dd></div><div><dt>Price per game</dt><dd>≈ €1.50</dd></div><div><dt>Every feature</dt><dd>✓</dd></div><div><dt>Your own domain</dt><dd class="no">–</dd></div><div><dt>Email on your club's domain</dt><dd class="no">–</dd></div><div><dt>Tokens per day</dt><dd>40</dd></div></dl>
-          <button type="button" class="btn btn-primary btn-block" data-plan="PERSONAL">Start with Personal</button>
-        </article>
-        <article class="plan-card" id="card-professional">
-          <span class="plan-flag" id="flag-professional">For large clubs</span>
-          <h3>Professional</h3>
-          <p class="plan-price"><b>69</b> € / month for hosting <small>excl. VAT</small></p>
-          <p class="for">The club with many teams streaming home and away.</p>
-          <dl class="plan-rows"><div><dt>Courtside</dt><dd>Free</dd></div><div><dt>Games</dt><dd>Room for hundreds a month</dd></div><div><dt>Price per game</dt><dd>Drops the more you stream</dd></div><div><dt>Every feature</dt><dd>✓</dd></div><div><dt>Your own domain, e.g. live.yourclub.com</dt><dd>✓</dd></div><div><dt>Email on your club's domain</dt><dd>✓</dd></div><div><dt>Tokens per day</dt><dd>300</dd></div></dl>
-          <button type="button" class="btn btn-secondary btn-block" data-plan="PROFESSIONAL">Start with Professional</button>
-        </article>
-      </div>
-      <div class="try-free card">
-        <div>
-          <h3>Want to try first?</h3>
-          <p>OSC's free tier gives you 100 tokens. That's enough to set up Courtside and stream a practice game before you decide.</p>
-        </div>
-        <a class="btn btn-secondary" href="/auth/signin?returnTo=%2F%3Fstart%3D1" data-start>Try it free</a>
-      </div>
-
-      <p class="calc-explain" id="pris-raknare">Open Source Cloud bills in tokens: Courtside uses 31 a day for the website and storage and about 7 per hour of streaming, and the Personal plan gives you 40 a day.</p>
-      <div class="calc" aria-labelledby="calc-h3">
-        <div>
-          <h3 id="calc-h3">How far does the plan go?</h3>
-          <p class="subline">Drag the sliders or pick an example.</p>
-          <div class="field">
-            <div class="presets" role="group" aria-label="Examples">
-              <button type="button" class="preset" data-m="2" data-h="2">One team, home games</button>
-              <button type="button" class="preset" data-m="5" data-h="2">A few teams</button>
-              <button type="button" class="preset" data-m="20" data-h="2">The whole club</button>
-            </div>
-          </div>
-          <div class="field">
-            <div class="field-top"><label for="matches">Games per week</label><output id="matches-out" for="matches">2</output></div>
-            <input type="range" id="matches" min="1" max="40" step="1" value="2">
-            <div class="hint">All teams combined, in season.</div>
-          </div>
-          <div class="field">
-            <div class="field-top"><label for="hours">Streaming time per game</label><output id="hours-out" for="hours">2 h</output></div>
-            <input type="range" id="hours" min="1" max="4" step="0.5" value="2">
-            <div class="hint">Including warm-up and breaks. The streaming engine stays on standby for 15 minutes after the game, and that's included.</div>
-          </div>
-        </div>
-        <div class="result" aria-live="polite">
-          <div class="result-big">You need about<strong><span id="tok-month">1 103</span> tokens / month</strong></div>
-          <div class="bar" aria-hidden="true"><span class="base" id="bar-base"></span><span class="live" id="bar-live"></span></div>
-          <div class="legend">
-            <span><i style="background:#6b7280"></i>Base (always on) <b id="tok-base">930</b></span>
-            <span><i style="background:var(--accent)"></i>Streaming <b id="tok-live">173</b></span>
-            <span>of <b id="tok-plan">1 200</b> in the plan</span>
-          </div>
-          <div class="reco">
-            <div class="k">Recommended OSC plan</div>
-            <div class="plan" id="reco-plan">Personal <em>€15/month</em></div>
-            <p id="reco-text"></p>
-          </div>
-        </div>
-      </div>
-
-      <div class="extras">
-        
-        <div class="card extra">
-          <div class="chip" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12v10H4V12M2 7h20v5H2zM12 22V7M12 7H7.5a2.5 2.5 0 0 1 0-5C11 2 12 7 12 7zM12 7h4.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7z"/></svg></div>
-          <div>
-            <h3>Tournament weekend? Top up.</h3>
-            <p>Token packs cost €9.90 for 100 tokens and never expire. One pack covers about 5 more games, perfect for a tournament running from morning to night.</p>
-          </div>
-        </div>
-        <div class="card extra">
-          <div class="chip" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 3 14h9l-1 8 10-12h-9z"/></svg></div>
-          <div>
-            <h3>A quiet week pays for a busy weekend.</h3>
-            <p>Tokens you don't use are saved and roll over.</p>
-          </div>
-        </div>
-      </div>
-      <p class="note">The estimate is based on Open Source Cloud list prices and assumes the streaming engine only runs during games, plus 15 minutes after. All prices in euros excl. VAT.</p>
-
-      <div class="included" id="pris-ingar">
-        <div class="included-head">
-          <h3>All of this is included, free</h3>
-          <p>Everything. There are no paid features to unlock. Your hosting plan only decides how much you can stream.</p>
-        </div>
-        <ul class="included-list">
-          <li><strong>Your club's own web address</strong><span>with your logo, name and club colour</span></li>
-          <li><strong>Live streaming in the browser</strong><span>no app and no account for viewers</span></li>
-          <li><strong>Rewind during the game</strong><span>and jump back to live</span></li>
-          <li><strong>Instant highlights</strong><span>one tap on the star, the clip is ready to watch right away</span></li>
-          <li><strong>Highlight carousel during breaks</strong><span>with a pause sign and a chime when play resumes</span></li>
-          <li><strong>Download and share clips</strong><span>shared links work without the PIN</span></li>
-          <li><strong>Every game saved as a replay</strong><span>automatically, in a game archive</span></li>
-          <li><strong>Viewer PIN</strong><span>so only the team's families can watch</span></li>
-          <li><strong>Admin view</strong><span>rename and delete games, pair cameras with a QR code</span></li>
-          <li><strong>The iPhone camera app</strong><span>free, coming to the App Store</span></li>
-          <li><strong>Storage for your recordings</strong><span>in your club's own account</span></li>
-          <li><strong>Automatic setup</strong><span>all keys and connections configured for you</span></li>
-          <li><strong>Never locked out</strong><span>reset a forgotten admin code with your OSC account</span></li>
-          <li><strong>No ads</strong><span>and no one else, not even Eyevinn, uses your videos</span></li>
-        </ul>
-        <p class="note">€15 is Open Source Cloud's Personal plan excl. VAT, paid to OSC for hosting. Courtside runs in your own OSC account.</p>
-      </div>
-
-      <div class="host" id="pris-drift">
-        <div class="host-head">
-          <h3>Why it pays to host on Open Source Cloud</h3>
-          <p>Courtside is just as free wherever you run it. The difference is who looks after hosting and updates.</p>
-        </div>
-        <div class="card-grid two">
-          
-          <article class="card host-card us">
-            <h4>Host on Open Source Cloud</h4>
-            <ul><li><strong>New versions come to you.</strong> When we release an update, an Update button appears in your Courtside. One click and you have the new features. No extra cost.</li><li><strong>Up and running in minutes.</strong> Sign in, choose a name and click Create. All keys and connections are set up for you.</li><li><strong>You only pay for what you use.</strong> The streaming engine starts for the game and shuts down afterwards.</li><li><strong>Your videos stay in Sweden.</strong> They are stored in Stockholm under OSC's data processing agreement.</li></ul>
-          </article>
-          <article class="card host-card">
-            <h4>Host it yourself</h4>
-            <ul><li><strong>The code is yours to use.</strong> It's openly available <a href="https://github.com/borisasadanin/courtside" rel="noopener">on GitHub</a>, and you may download it and run it wherever you like.</li><li><strong>Every update is your job.</strong> New versions don't arrive on their own. You fetch, build and install them yourself, every time.</li><li><strong>You run the hosting.</strong> Servers, streaming engine and storage are your responsibility.</li><li><strong>Hosting costs money there too.</strong> Servers, storage and traffic cost money with every provider, plus the time it takes to keep it all running.</li></ul>
-          </article>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <!-- HOW -->
-  <section id="sa-funkar-det" aria-labelledby="how-h2">
-    <div class="wrap">
-      <div class="section-head">
-        <span class="eyebrow">How it works</span>
-        <h2 id="how-h2">From idea to live stream in one evening</h2>
-        <p class="subline">No camera operator, no fixed camera in the gym, no IT skills needed. An iPhone, a tripod and Wi-Fi or 4G is all it takes.</p>
-      </div>
-      <div class="how-grid">
-        <div class="steps">
-          
-          <div class="step">
-            <div class="step-num">1</div>
-            <h3>Create your Courtside</h3>
-            <p>Sign in with an Open Source Cloud account, choose a name and click Create. A few minutes later your club has its own web address. All keys are set up automatically.</p>
-            <span class="time">Once per club</span>
-          </div>
-          <div class="step">
-            <div class="step-num">2</div>
-            <h3>Pair the phone</h3>
-            <p>Install the free camera app and scan the QR code in the admin view. Now the phone knows where to stream. Share the link in the team chat.</p>
-            <span class="time">Two minutes before tip-off</span>
-          </div>
-          <div class="step">
-            <div class="step-num">3</div>
-            <h3>Press Go live</h3>
-            <p>You're live. Tap the star when something great happens. When the final buzzer goes, the whole game is saved automatically.</p>
-            <span class="time">One button during the game</span>
-          </div>
-        </div>
-        <div class="how-film">
+</details><details name="film" class="demo-film"><summary>How to connect your camera</summary>
 <div class="film film-setup" role="group" aria-label="Animation: sign in, choose a name, the club's address is ready, the phone scans a QR code and pairs">
   <div class="film-bar"></div>
-  <div class="scene c1" aria-hidden="true" data-dur="3000" data-caption="Sign in with your OSC account.">
+  <div class="scene c1" aria-hidden="true" data-dur="3000" data-caption="Sign in with your Liivo account.">
     <div class="browser"><div class="browser-bar"><b></b><b></b><b></b><span>courtside.apps.osaas.io</span></div></div>
     <div class="screen-ui"><div class="card">
       <h4>Start your Courtside</h4>
-      <div class="go">Sign in with OSC</div>
+      <div class="go">Sign in with Liivo</div>
     </div></div>
     <span class="tap"></span>
   </div>
@@ -587,210 +352,160 @@
   </div>
   <div class="film-caption"><span></span><button type="button" class="film-toggle" aria-label="Play film">▶</button></div>
 </div>
-</div>
+</details>
+        </details>
       </div>
-      <div class="section-cta">
-        <a class="btn btn-primary" href="/auth/signin?returnTo=%2F%3Fstart%3D1" data-start>Get started</a>
-        <p class="muted">The camera app is free for iPhone and is coming to the App Store.</p>
+    </div>
+    <details class="wrap compare" id="jamfor">
+      <summary>Compare Courtside with YouTube and Solidsport</summary>
+      <p>These are two common alternatives. Other platforms and individual agreements may have different terms.</p>
+      <table>
+        <thead><tr><th scope="col">Question</th><th scope="col">Courtside</th><th scope="col">Social media (YouTube)</th><th scope="col">Commercial service (Solidsport / Solidtango)</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Who can watch?</th><td data-label="Courtside">You share the viewer code. Families watch for free.</td><td data-label="Social media (YouTube)">Anyone with the link can watch an unlisted video. Private videos require an invitation.</td><td data-label="Commercial service (Solidsport / Solidtango)">Viewers sign in and often pay for a game, pass or subscription.</td></tr>
+          <tr><th scope="row">Who owns the footage?</th><td data-label="Courtside">You keep your rights. Recordings stay in your account.</td><td data-label="Social media (YouTube)">You keep your rights and grant YouTube a licence.</td><td data-label="Commercial service (Solidsport / Solidtango)">The partner keeps ownership and grants rights to distribute and promote the footage.</td></tr>
+          <tr><th scope="row">GDPR and access</th><td data-label="Courtside">Your club manages the code and deletes footage. Storage in Sweden. Shared clip links work without a code.</td><td data-label="Social media (YouTube)">Anyone can forward an unlisted link. Check visibility settings and assess how personal data will be processed before publishing.</td><td data-label="Commercial service (Solidsport / Solidtango)">The partner has its own responsibilities. Solidsport acts as a processor when handling personal data on the partner’s behalf.</td></tr>
+          <tr><th scope="row">Highlights</th><td data-label="Courtside">Tap the star to save a highlight instantly. Included.</td><td data-label="Social media (YouTube)">Clips and highlights for eligible streams.</td><td data-label="Commercial service (Solidsport / Solidtango)">Star button in the Broadcaster app.</td></tr>
+          <tr><th scope="row">Rewind during a game</th><td data-label="Courtside">Yes.</td><td data-label="Social media (YouTube)">Yes, with DVR enabled.</td><td data-label="Commercial service (Solidsport / Solidtango)">Yes, with DVR enabled.</td></tr>
+          <tr><th scope="row">Equipment</th><td data-label="Courtside">A parent’s everyday iPhone. No special camera.</td><td data-label="Social media (YouTube)">Phone or computer. Mobile streaming requires at least 50 subscribers, among other conditions.</td><td data-label="Commercial service (Solidsport / Solidtango)">An iPhone or Android phone. No special camera required.</td></tr>
+          <tr><th scope="row">Cost</th><td data-label="Courtside">All current and future features included. Hosting is separate.</td><td data-label="Social media (YouTube)">Free to publish. Ads may appear.</td><td data-label="Commercial service (Solidsport / Solidtango)">Team pricing depends on the agreement. Viewers can pay per game, buy a pass or subscribe.</td></tr>
+          <tr><th scope="row">Cancellation</th><td data-label="Courtside">No Courtside subscription. Cancel paid hosting separately at any time.</td><td data-label="Social media (YouTube)">Delete videos or the channel. No subscription needed to publish.</td><td data-label="Commercial service (Solidsport / Solidtango)">Partners give written notice. The agreement ends 30 days after confirmation of receipt and final payment. Separate terms apply to viewers.</td></tr>
+        </tbody>
+      </table>
+      <p class="sources">Sources and terms ·
+        <a href="https://www.youtube.com/static?template=terms">YouTube</a> ·
+        <a href="https://support.google.com/youtube/answer/157177?hl=en">YouTube Privacy</a> ·
+        <a href="https://support.google.com/youtube/answer/9228390?hl=en">YouTube Live</a> ·
+        <a href="https://www.solidsport.com/our-terms">Solidsport §§ 7, 10–11</a> ·
+        <a href="https://guide.solidsport.com/en/streaming-academy/solidsport-broadcaster-app-fuctions-2">Broadcaster</a> ·
+        <a href="https://www.solidsport.com/platform-features">DVR</a> ·
+        <a href="https://guide.solidsport.com/en/streaming-academy/accesstypes">Solidsport Access</a>
+      </p>
+    </details>
+  </section>
+
+  <section id="pris" aria-labelledby="price-h2">
+    <div class="wrap">
+      <span class="eyebrow">Pricing</span>
+      <h2 id="price-h2">Where does the money go?</h2>
+      <p class="intro">Courtside is my hobby project. Your club pays Liivo Cloud directly for hosting. I don’t add a markup. You’ll still need servers and storage if you host it yourself.</p>
+      <div id="pris-ingar" class="columns">
+        <article class="card">
+          <h3><span>€0</span>All of Courtside</h3><p>Highlights, rewind, replays and all future features are included. No fees per team, viewer or recorded game. Courtside adds no ads.</p>
+        </article><article class="card">
+          <h3><span>€15/month</span>Hosting on Personal</h3><p>Stream ten two-hour games in a month and the average is €1.50 per game, excluding VAT. The base cost applies between games too. Extra capacity may cost more.</p>
+        </article><article class="card">
+          <h3><span>One click</span>Free updates</h3><p>When a new version is available on Liivo, click Update between games. The rest happens automatically. No technical work required.</p>
+        </article>
       </div>
+      <details id="pris-planer">
+        <summary>Compare hosting plans and estimate your usage</summary>
+        <p>Liivo measures usage in tokens. Your plan sets the capacity. Every plan includes every Courtside feature.</p>
+        <div class="plans">
+        <article class="plan-card featured" id="card-personal">
+          <span class="plan-flag" id="flag-personal">One team</span>
+          <h3>Personal</h3>
+          <p class="plan-price"><b>15</b> € / month <small>excl. VAT</small></p>
+          <p class="for">For a team streaming a couple of games a week.</p>
+          <dl class="plan-rows"><div><dt>Tokens per day</dt><dd>40</dd></div></dl>
+          <button type="button" class="btn btn-primary btn-block" data-plan="PERSONAL">View Personal on Liivo</button>
+        </article>
+        <article class="plan-card" id="card-professional">
+          <span class="plan-flag" id="flag-professional">Multiple teams</span>
+          <h3>Professional</h3>
+          <p class="plan-price"><b>69</b> € / month <small>excl. VAT</small></p>
+          <p class="for">For clubs streaming a busy schedule of games.</p>
+          <dl class="plan-rows"><div><dt>Tokens per day</dt><dd>300</dd></div></dl>
+          <button type="button" class="btn btn-secondary btn-block" data-plan="PROFESSIONAL">View Professional on Liivo</button>
+        </article></div>
+      <p class="calc-explain" id="pris-raknare">The site and storage use about 31 tokens a day. Streaming uses about 7 tokens an hour, including the 15 minutes the service runs after each game.</p>
+      <div class="calc" aria-labelledby="calc-h3">
+        <div>
+          <h3 id="calc-h3">How far does the plan go?</h3>
+          <p class="subline">Drag the sliders or pick an example.</p>
+          <div class="field">
+            <div class="presets" role="group" aria-label="Examples">
+              <button type="button" class="preset" data-m="2" data-h="2">One team, home games</button>
+              <button type="button" class="preset" data-m="5" data-h="2">A few teams</button>
+              <button type="button" class="preset" data-m="20" data-h="2">The whole club</button>
+            </div>
+          </div>
+          <div class="field">
+            <div class="field-top"><label for="matches">Games per week</label><output id="matches-out" for="matches">2</output></div>
+            <input type="range" id="matches" min="1" max="40" step="1" value="2">
+            <div class="hint">All teams combined, in season.</div>
+          </div>
+          <div class="field">
+            <div class="field-top"><label for="hours">Streaming time per game</label><output id="hours-out" for="hours">2 h</output></div>
+            <input type="range" id="hours" min="1" max="4" step="0.5" value="2">
+            <div class="hint">Including warm-up and breaks. The streaming engine stays on standby for 15 minutes after the game, and that's included.</div>
+          </div>
+        </div>
+        <div class="result" aria-live="polite">
+          <div class="result-big">You need about<strong><span id="tok-month">1 060</span> tokens / month</strong></div>
+          <div class="bar" aria-hidden="true"><span class="base" id="bar-base"></span><span class="live" id="bar-live"></span></div>
+          <div class="legend">
+            <span><i style="background:#6b7280"></i>Base (always on) <b id="tok-base">930</b></span>
+            <span><i style="background:var(--accent)"></i>Streaming <b id="tok-live">130</b></span>
+            <span>of <b id="tok-plan">1 200</b> in the plan</span>
+          </div>
+          <div class="reco">
+            <div class="k">Recommended Liivo plan</div>
+            <div class="plan" id="reco-plan">Personal <em>€15/month</em></div>
+            <p id="reco-text"></p>
+          </div>
+        </div>
+      </div>
+        <p class="note">Estimate for 30 days, with a 5% buffer when choosing a plan. Assumes Courtside is the only service running on the account. <a href="https://www.liivo.ai/#pricing">Check current hosting prices</a>.</p>
+      </details>
+      <details id="pris-drift"><summary>Can we host it ourselves?</summary><p>Yes. <a href="https://github.com/borisasadanin/courtside">The code is open source</a>. You manage the servers, storage and updates. The current version uses Liivo services. Replacing them takes technical work.</p></details>
+      <details><summary>How do we cancel?</summary><p>Courtside has no subscription. Paid Liivo hosting plans renew automatically until you cancel. You can cancel at any time and keep your plan until the end of the billing period. Deleting Courtside does not cancel your plan. Save anything you want to keep before deleting it. <a href="https://www.liivo.ai/terms.html">Liivo’s terms</a>.</p></details>
     </div>
   </section>
 
-  <!-- WHO -->
-  <section id="for-vem" aria-labelledby="who-h2">
+  <section id="sa-funkar-det" aria-labelledby="how-h2">
     <div class="wrap">
-      <div class="section-head">
-        <span class="eyebrow">For everyone around the team</span>
-        <h2 id="who-h2">One stream, four winners</h2>
-        <p class="subline">Youth sports have always had more fans than seats in the stands.</p>
+      <span class="eyebrow">Get started</span>
+      <h2 id="how-h2">Try it before your next practice</h2>
+      <ol class="columns">
+        <li><h3>Create a free Liivo account</h3><p>Choose Basic for hosting. You get 100 tokens once, without a paid subscription. Liivo asks for a card before your site goes live. Adding a card is free.</p></li><li><h3>Connect Courtside to your account</h3><p>Sign in with the same account, enter your club’s name and click Create. After about 4–6 minutes, choose an admin code and a viewer code.</p></li><li><h3>Point the phone at an empty hoop</h3><p>Get the <a href="/en/app/">camera app via TestFlight</a> on an iPhone running iOS 16 or later. Scan the QR code under Add camera, tap Go live and ask someone at home to try the link and viewer code.</p></li>
+      </ol>
+      <div class="actions">
+        <a class="btn btn-primary" href="https://cloud.liivo.ai/sign-in" id="liivo-signup">Create a Liivo account ↗</a>
+        <a class="btn btn-secondary" href="/auth/signin?returnTo=%2F%3Fstart%3D1" data-start>Sign in with Liivo</a>
       </div>
-      <div class="card-grid four">
-        
-        <article class="card">
-          <div class="chip" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1.1L12 21l7.8-7.5 1-1.1a5.5 5.5 0 0 0 0-7.8z"/></svg></div>
-          <h3>Family</h3>
-          <p>Grandma three hours away, the dad stuck at work and the sibling at another game see it all live, wherever they are. Late arrivals just rewind.</p>
-          <p class="quote">"Grandma hasn't missed a game since spring."</p>
-        </article>
-        <article class="card">
-          <div class="chip" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg></div>
-          <h3>The coach</h3>
-          <p>Every game is saved as a replay. Walk through the defence at the next practice and show what worked.</p>
-        </article>
-        <article class="card">
-          <div class="chip" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m12 2 3.1 6.3 6.9 1-5 4.9 1.2 6.8L12 17.8 5.8 21l1.2-6.8-5-4.9 6.9-1z"/></svg></div>
-          <h3>The players</h3>
-          <p>Highlights ready to watch right away, to download and share in the group chat the same evening.</p>
-        </article>
-        <article class="card">
-          <div class="chip" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18M5 21V7l7-4 7 4v14M9 21v-6h6v6"/></svg></div>
-          <h3>The club</h3>
-          <p>Your own channel in your club colours and with your logo, at your own address. More people following the team, more to show sponsors.</p>
-        </article>
-      </div>
-    </div>
-  </section>
-
-  <!-- OWNERSHIP -->
-  <section class="trust" id="agarskap" aria-labelledby="trust-h2">
-    <div class="wrap">
-      <div class="section-head">
-        <span class="eyebrow">Your videos, your rules</span>
-        <h2 id="trust-h2">Your club owns its games</h2>
-        <p class="subline">Courtside runs in your club's own Open Source Cloud account. No other platform holds your videos, shows ads around your kids or decides what happens to the footage. Not even us: Eyevinn does not watch or use your videos.</p>
-      </div>
-      <div class="card-grid four">
-        
-        <article class="card">
-          <div class="chip" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></div>
-          <h3>Your storage, your call</h3>
-          <p>Recordings live in your club's own storage. You decide how long to keep them, and you delete a game when a parent asks.</p>
-        </article>
-        <article class="card">
-          <div class="chip" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M4.9 4.9l14.2 14.2"/></svg></div>
-          <h3>No ads, no algorithm</h3>
-          <p>The page shows your game and your highlights. Nothing else.</p>
-        </article>
-        <article class="card">
-          <div class="chip" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg></div>
-          <h3>Never locked out</h3>
-          <p>Forgot the admin code? The owner signs in with their OSC account here on this page and gets back in. Videos and viewer code stay as they are.</p>
-        </article>
-        <article class="card">
-          <div class="chip" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 18l6-6-6-6M8 6l-6 6 6 6"/></svg></div>
-          <h3>Free and open source</h3>
-          <p>Courtside costs nothing to use and is built on open source (Apache-2.0). You can download all of it and run it wherever you like. No lock-in.</p>
-        </article>
-      </div>
-    </div>
-  </section>
-
-  <!-- COMPARE -->
-  <section id="jamfor" aria-labelledby="cmp-h2">
-    <div class="wrap">
-      <div class="section-head">
-        <span class="eyebrow">Compare</span>
-        <h2 id="cmp-h2">Why not just stream on social media?</h2>
-        <p class="subline">You can, and many do. Here's the difference.</p>
-      </div>
-      <div class="table-scroll">
-        <table class="cmp">
-          <thead><tr><th scope="col"></th><th scope="col" class="us">Courtside</th><th scope="col">Social media</th><th scope="col">Commercial sports channel</th></tr></thead>
-          <tbody>
-            <tr><th scope="row">Who owns the video</th><td class="us">Your club</td><td>The platform, on its terms</td><td>The provider</td></tr>
-            <tr><th scope="row">Ads around the stream</th><td class="us">No</td><td>Yes</td><td>Often</td></tr>
-            <tr><th scope="row">Who can watch</th><td class="us">Only the team's families, with a PIN</td><td>Hard to restrict</td><td>Paywall</td></tr>
-            <tr><th scope="row">Highlights</th><td class="us">Instantly, with one tap</td><td>No</td><td>Sometimes, as an add-on</td></tr>
-            <tr><th scope="row">Rewind during the game</th><td class="us">Yes</td><td>Varies</td><td>Yes</td></tr>
-            <tr><th scope="row">Equipment</th><td class="us">An iPhone and a tripod</td><td>A phone</td><td>Often a fixed camera in the gym</td></tr>
-            <tr><th scope="row">Licence or subscription</th><td class="us">None, open source</td><td>None</td><td>Yes</td></tr>
-            <tr><th scope="row">Cost</th><td class="us">Free to use. Hosting from €15 a month for the whole club</td><td>Free</td><td>Subscription per team or venue</td></tr>
-          </tbody>
-        </table>
-      </div>
-      <div class="section-cta"><a class="btn btn-secondary" href="#pris">See what hosting costs</a></div>
-    </div>
-  </section>
-
-  <!-- WORRIES -->
-  <section id="oro" aria-labelledby="worry-h2">
-    <div class="wrap">
-      <div class="section-head"><h2 id="worry-h2">What people usually ask</h2></div>
-      <div class="worries">
-        <div class="worry"><h3>"Nobody here knows IT."</h3><p>You don't need anyone. Sign in, choose a name, click Create. Everything else is set up for you.</p></div>
-        <div class="worry"><h3>"There are kids on camera."</h3><p>Turn on the PIN and only the team's families can watch. The videos are in your own account, and you delete a game when someone asks.</p></div>
-        <div class="worry"><h3>"What if we forget the code?"</h3><p>The owner signs in with their OSC account and gets back in. You're never locked out.</p></div>
-        <div class="worry"><h3>"It must be expensive."</h3><p>Courtside is free. Hosting costs €15 a month for the whole club, around €1.50 a game. No fees per team or per viewer.</p></div>
-      </div>
-      <div class="section-cta"><a class="btn btn-primary" href="/auth/signin?returnTo=%2F%3Fstart%3D1" data-start>Get started</a></div>
+      <p class="aside">Set up shortly before your test. Even an empty site uses tokens.</p>
     </div>
   </section>
 
   <!-- FAQ -->
   <section id="faq" aria-labelledby="faq-h2">
     <div class="wrap faq-wrap">
-      <div class="section-head"><h2 id="faq-h2">Frequently asked questions</h2></div>
+      <div class="section-head"><h2 id="faq-h2">Questions from the stands</h2></div>
       <div class="faq">
         <details>
-          <summary>What equipment do we need?</summary>
-          <p>An iPhone, a tripod and a connection through the venue's Wi-Fi or mobile data. A good phone mount and a power bank help on a long game day, but that's all you need.</p>
+          <summary>Do we need to buy equipment?</summary>
+          <p>An ordinary iPhone and a good Wi-Fi or mobile connection are enough to stream. A tripod helps. Viewers watch in a browser, including on Android.</p>
         </details>
         <details>
-          <summary>Where do we get the camera app?</summary>
-          <p>The camera app is free for iPhone and coming to the App Store. Want to try it before then? Get in touch. You pair the app with your Courtside by scanning the QR code in the admin view.</p>
+          <summary>How much can we store?</summary>
+          <p>Courtside doesn’t charge extra for more recordings. Capacity depends on your hosting. Game footage isn’t backed up automatically. <a href="/en/data/">How to look after your recordings</a>.</p>
         </details>
         <details>
-          <summary>Does it work with Android?</summary>
-          <p>For viewers, yes: the stream plays in any browser. The camera app is iPhone only for now.</p>
+          <summary>Can the other team get their highlights?</summary>
+          <p>Yes. Tap the star to save their clips and give their coach the code for the game’s guest area. Guest clips are deleted after two weeks.</p>
         </details>
         <details>
-          <summary>How soon can you watch a highlight?</summary>
-          <p>Right away. When the person filming taps the star, the play is clipped and ready to watch a few seconds later, while the game is still on. During breaks, all highlights play in a carousel.</p>
-        </details>
-        <details>
-          <summary>Can we share clips?</summary>
-          <p>Yes. Clips can be downloaded and shared. A shared clip link works without the PIN, so think about what you share and with whom.</p>
-        </details>
-        <details>
-          <summary>Can the other team get their clips?</summary>
-          <p>Yes. When the person filming taps the star, they can pick the other team. Those clips go to a guest space for that game, which the other team's coaches open with a code you send them. They see only their own clips, can download and share them, and everything is deleted two weeks after the game.</p>
-        </details>
-        <details>
-          <summary>What does it actually cost?</summary>
-          <p>Nothing for Courtside itself. What you pay for is hosting. On Open Source Cloud the Personal plan costs €15 a month excl. VAT and covers about 10 games a month. Professional, €69 a month, has room for hundreds of games plus your own domain and email on your club's domain. No fees per team or per viewer.</p>
-        </details>
-        <details>
-          <summary>Do we have to use Open Source Cloud?</summary>
-          <p>No. Courtside is open source and you can run it wherever you like. On OSC the setup is automatic, updates are one click and you only pay for the hours you stream. If you host it yourself, hosting, updates and costs are up to you.</p>
-        </details>
-        <details>
-          <summary>Do new versions cost anything?</summary>
-          <p>No. New features and fixes are free. You update with one click when you sign in here. It can't be done in the middle of a broadcast, since the site is down for a few minutes while it rebuilds.</p>
-        </details>
-        <details>
-          <summary>What are tokens?</summary>
-          <p>Tokens are Open Source Cloud's currency. Your plan tops up with a fixed amount every day. Courtside uses a little all the time and more only while you stream. The calculator above shows what your setup needs.</p>
-        </details>
-        <details>
-          <summary>What if we run out of tokens mid-game?</summary>
-          <p>Your plan tops up every day and unused tokens are saved. If you're close to the limit before a tournament, buy a token pack in advance. It never expires.</p>
-        </details>
-        <details>
-          <summary>Can anyone watch our games?</summary>
-          <p>Only people with the link, and with a PIN switched on, only people who also have the code. We always recommend a PIN when kids and teenagers are playing.</p>
-        </details>
-        <details>
-          <summary>How do we handle GDPR and consent?</summary>
-          <p>Your club is the controller and decides about the videos. Open Source Cloud stores them for you in Stockholm, under OSC's data processing agreement. Tell parents and the visiting team that games are streamed and recorded, fill in About the recordings in the admin view, and delete clips or games if someone asks. Templates are at courtside.apps.osaas.io/en/gdpr.</p>
-        </details>
-        <details>
-          <summary>What if we forget the admin code?</summary>
-          <p>The owner signs in here with their OSC account and picks <em>Forgot the admin code?</em>. The viewer code and all recordings stay as they are.</p>
-        </details>
-        <details>
-          <summary>Are the videos stored safely?</summary>
-          <p>Videos are kept in your club's own storage until you delete them or close the OSC account. There's no automatic backup of the videos, so download the clips you want to keep forever. <a href="/en/data/">Read more about your videos</a>.</p>
-        </details>
-        <details>
-          <summary>Do we need someone who knows IT?</summary>
-          <p>No. Whoever sets up Courtside signs in, chooses a name and clicks Create. All keys and connections are handled automatically. After that it's one button on the phone.</p>
-        </details>
-        <details>
-          <summary>Does it work for sports other than basketball?</summary>
-          <p>Streaming and recording work for any sport, but periods, breaks and clip length are tuned for basketball today. More sports are next.</p>
+          <summary>Who’s behind Courtside?</summary>
+          <p>I built Courtside for my daughter’s basketball team. I work on it in my spare time and share it for free. Courtside isn’t a company. Eyevinn Technology AB is responsible for this website and the camera app and runs Liivo Cloud. <a href="/en/privacy/">Read about privacy and responsibilities</a>.</p>
         </details>
       </div>
     </div>
   </section>
 
-  <!-- CONTACT -->
-  <section id="kontakt" aria-labelledby="contact-h2">
-    <div class="wrap">
-      <div class="section-head">
-        <span class="eyebrow">Contact</span>
-        <h2 id="contact-h2">Get in touch</h2>
-        <p class="subline">Questions, ideas for new features, or want help getting started? Write a few lines and we'll get back to you as soon as we can.</p>
-      </div>
+  <details id="kontakt" class="wrap">
+    <summary>Get in touch</summary>
+    <p>Questions, ideas for new features, or want help getting started? Write a few lines and we'll get back to you as soon as we can.</p>
       <form class="contact card" id="contact-form" novalidate>
         <div class="contact-row">
           <div class="field"><label for="c-name">Name</label><input type="text" id="c-name" name="name" autocomplete="name" maxlength="100" required></div>
@@ -809,29 +524,27 @@
         <h3>Thanks, your message is on its way!</h3>
         <p>You'll get a receipt at the email address you gave, and we'll reply as soon as we can.</p>
       </div>
-    </div>
-  </section>
+  </details>
 
   <!-- CTA -->
   <section class="cta-band" id="kom-igang" aria-labelledby="cta-h2">
     <div class="wrap">
-      <h2 id="cta-h2">Your next home game could be live.</h2>
-      <p>Set up Courtside one weeknight, stream at the weekend. Free to use, €15 a month in hosting for the whole club.</p>
+      <h2 id="cta-h2">Go live at your next game. Try it free.</h2>
+      <p>Liivo Basic includes 100 tokens once. Start close to game day so you have enough left to stream.</p>
       <p class="auth-notice" id="auth-notice" role="alert" hidden></p>
       <div class="actions">
-        <a class="btn btn-primary" href="/auth/signin?returnTo=%2F%3Fstart%3D1" data-start>Get started</a>
-        <a class="btn btn-secondary" href="#kontakt">Talk to us</a>
+        <a class="btn btn-primary" href="#sa-funkar-det" data-start>Try with your team</a>
+        <a class="btn btn-secondary" href="#kontakt">Contact us</a>
       </div>
-      <p class="muted" style="margin-top:1rem">Try it free on OSC's free tier.</p>
+
     </div>
   </section>
 </main>
 
 <footer>
   <div class="wrap">
-    <p>Courtside runs on <a href="https://www.osaas.io" rel="noopener">Eyevinn Open Source Cloud</a> · Open source (Apache-2.0)</p>
+    <p>Courtside runs on <a href="https://www.liivo.ai/" rel="noopener">Liivo Cloud</a> · Open source (Apache-2.0)</p>
     <p><a href="/en/data/">Your videos</a> · <a href="/en/gdpr/">GDPR</a> · <a href="/en/privacy/">Privacy</a> · <a href="/en/support/">Support</a> · <a href="/sv/" hreflang="sv">🇸🇪 Svenska</a></p>
-    <p>More services: <a href="https://openlive.apps.osaas.io/" rel="noopener">Open Live</a> · <a href="https://intercom.apps.osaas.io/" rel="noopener">Open Intercom</a></p>
   </div>
 </footer>
 

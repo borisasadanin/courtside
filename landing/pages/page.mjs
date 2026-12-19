@@ -3,14 +3,11 @@
 import { readFileSync } from "node:fs";
 
 const here = (f) => new URL(f, import.meta.url);
-const chips = JSON.parse(readFileSync(here("chips.json"), "utf8"));
-const proofBadge = readFileSync(here("proof-badge.html"), "utf8");
-const livePanel = readFileSync(here("live-panel.html"), "utf8");
+const themeScript = readFileSync(here("theme.js"), "utf8");
 const filmsSrc = readFileSync(here("films.html"), "utf8");
 
 const SITE = "https://courtside.apps.osaas.io";
 const START = (t) => `/auth/signin?returnTo=${encodeURIComponent(t.path + "?start=1")}`;
-const chip = (i) => `<div class="chip" aria-hidden="true">${chips[i]}</div>`;
 
 /** What search engines read about the page: the product, the site and the FAQ. */
 function structuredData(t) {
@@ -67,7 +64,8 @@ export function page(t) {
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>${t.title}</title>
   <meta name="description" content="${t.description}">
-  <meta name="theme-color" content="#0a0a0a">
+  <meta name="theme-color" content="#0c1422">
+  <script>${themeScript}</script>
   <link rel="canonical" href="${SITE}${t.path}">
   <link rel="alternate" hreflang="sv" href="${SITE}/sv/">
   <link rel="alternate" hreflang="en" href="${SITE}/">
@@ -102,15 +100,25 @@ export function page(t) {
       Courtside
     </a>
     <nav class="site-nav" aria-label="${t.nav.menu}">
-      <a href="#funktioner">${t.nav.features}</a>
+      <a href="#jamfor">${t.nav.features}</a>
       <a href="#pris">${t.nav.price}</a>
-      <a href="#sa-funkar-det">${t.nav.how}</a>
+      <a href="#funktioner">${t.nav.how}</a>
       <a href="#faq">${t.nav.faq}</a>
       <a href="#kontakt">${t.nav.contact}</a>
     </nav>
     <div class="header-actions">
+      <button type="button" id="theme-switch" hidden>
+        <span class="to-light">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg>
+          <span>${t.theme.light}</span>
+        </span>
+        <span class="to-dark">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.9 13.4A9 9 0 0 1 10.6 3.1a9 9 0 1 0 10.3 10.3Z"/></svg>
+          <span>${t.theme.dark}</span>
+        </span>
+      </button>
       <a class="lang-switch" href="${t.other.path}" hreflang="${t.other.code.toLowerCase()}" lang="${t.other.code.toLowerCase()}" aria-label="${t.nav.lang}" title="${t.other.label}"><span aria-hidden="true">${t.other.flag}</span> ${t.other.code}</a>
-      <a class="btn btn-primary btn-sm" href="${start}" data-start id="header-cta">${t.nav.start}</a>
+      <a class="btn btn-primary btn-sm" href="#sa-funkar-det" data-start id="header-cta">${t.nav.start}</a>
     </div>
   </div>
 </header>
@@ -209,108 +217,76 @@ export function page(t) {
     </div>
   </aside>
 
-  <!-- HERO -->
   <section class="hero" aria-labelledby="hero-h1">
-    <div class="wrap hero-grid">
-      <div>
-        <span class="eyebrow">${t.hero.eyebrow}</span>
-        <h1 id="hero-h1">${t.hero.h1}</h1>
-        <p class="hero-sub">${t.hero.lead}</p>
-        <a class="price-badge" href="#pris"><b>${t.hero.priceBig}</b> ${t.hero.priceSmall}</a>
-        <div class="actions">
-          <a class="btn btn-primary" href="${start}" data-start>${t.hero.cta}</a>
-          <a class="btn btn-secondary" href="#sa-funkar-det">${t.hero.cta2}</a>
-        </div>
-        <p class="fineprint">${t.hero.chips.map((c) => `<span>${c}</span>`).join("")}</p>
-      </div>
-      <div class="hero-art">
-        ${film("film-live", t)}
-      </div>
-    </div>
-  </section>
-
-  <!-- PROOF -->
-  <section class="proof" id="bevis" aria-label="${t.proof.strong}">
-    <div class="wrap proof-inner">
-      ${proofBadge}
-      <p><strong>${t.proof.strong}</strong> ${t.proof.text}</p>
-    </div>
-    <div class="wrap facts">
-      ${t.proof.facts.map(([n, l]) => `<div class="fact"><b>${n}</b><span>${l}</span></div>`).join("\n      ")}
-    </div>
-  </section>
-
-  <!-- FEATURES -->
-  <section id="funktioner" aria-labelledby="feat-h2">
+    <img src="/basket/finish.webp" fetchpriority="high" alt="">
     <div class="wrap">
-      <div class="section-head">
-        <span class="eyebrow">${t.feat.eyebrow}</span>
-        <h2 id="feat-h2">${t.feat.h2}</h2>
-        <p class="subline">${t.feat.sub}</p>
+      <span class="eyebrow">${t.hero.eyebrow}</span>
+      <h1 id="hero-h1">${t.hero.h1}</h1>
+      <p>${t.hero.lead}</p>
+      <p class="gift">${t.hero.gift}</p>
+      <div class="actions">
+        <a class="btn btn-primary" href="#sa-funkar-det" data-start>${t.hero.cta} →</a>
+        <a class="demo" href="#funktioner"><span aria-hidden="true">▶</span> ${t.hero.demo}</a>
       </div>
-
-      <div class="split">
-        <div class="split-text">
-          <h3>${t.feat.liveH}</h3>
-          <p>${t.feat.liveP}</p>
-          <ul class="ticks">${t.feat.liveTicks.map((x) => `<li>${x}</li>`).join("")}</ul>
-        </div>
-        ${livePanel.replace(/\$\{t\.feat\.(\w+)\}/g, (_, k) => t.feat[k])}
-      </div>
-
-      <div class="split reverse">
-        <div class="split-text">
-          <span class="badge-now">★ ${t.lang === "en" ? "Ready right away" : "Klart direkt"}</span>
-          <h3>${t.feat.clipH}</h3>
-          <p>${t.feat.clipP}</p>
-          <ul class="ticks">${t.feat.clipTicks.map((x) => `<li>${x}</li>`).join("")}</ul>
-        </div>
-        <div class="split-film">${film("film-clip", t)}</div>
-      </div>
-
-      <div class="card-grid three" style="margin-top:5rem">
-        ${t.feat.cards.map(([h, b], i) => `
-        <article class="card">
-          ${chip(4 + i)}
-          <h3>${h}</h3>
-          <p>${b}</p>
-        </article>`).join("")}
-      </div>
+      <a class="cost" href="#pris">${t.hero.price} ↓</a>
     </div>
   </section>
+  <div class="benefits"><ul class="wrap">${t.hero.chips.map((label) => `<li>${label}</li>`).join("")}</ul></div>
 
-  <!-- PRICE -->
+  <section id="agarskap" aria-labelledby="own-h2">
+    <div class="wrap split">
+      <div>
+        <span class="eyebrow">${t.own.eyebrow}</span>
+        <h2 id="own-h2">${t.own.h2}</h2>
+        <p>${t.own.lead}</p>
+        <p class="rights">${t.own.text}</p>
+        <p class="aside">${t.own.note}</p>
+      </div>
+      <div class="folds">
+        <details><summary>${t.own.more}</summary><p>${t.own.gdpr}</p></details>
+        <details id="for-vem"><summary>${t.who.h2}</summary>
+          ${t.who.cards.map(([title, text]) => `<p><strong>${title}</strong> · ${text}</p>`).join("")}
+        </details>
+        <details id="funktioner"><summary>${t.hero.demo}</summary>
+          ${["film-live", "film-clip", "film-setup"].map((name, i) => `<details name="film" class="demo-film"${i === 0 ? " open" : ""}><summary>${t.who.films[i]}</summary>${film(name, t)}</details>`).join("")}
+        </details>
+      </div>
+    </div>
+    <details class="wrap compare" id="jamfor">
+      <summary>${t.cmp.h2}</summary>
+      <p>${t.cmp.sub}</p>
+      <table>
+        <thead><tr>${t.cmp.head.map(h => `<th scope="col">${h}</th>`).join("")}</tr></thead>
+        <tbody>${t.cmp.rows.map(([label, ...cells]) => `
+          <tr><th scope="row">${label}</th>${cells.map((cell,i) => `<td data-label="${t.cmp.head[i+1]}">${cell}</td>`).join("")}</tr>`).join("")}
+        </tbody>
+      </table>
+      <p class="sources">${t.cmp.sources} ·
+        <a href="https://www.youtube.com/static?template=terms">YouTube</a> ·
+        <a href="https://support.google.com/youtube/answer/157177?hl=${t.lang}">YouTube Privacy</a> ·
+        <a href="https://support.google.com/youtube/answer/9228390?hl=${t.lang}">YouTube Live</a> ·
+        <a href="https://www.solidsport.com/${t.lang === "sv" ? "sv/" : ""}our-terms">Solidsport §§ 7, 10–11</a> ·
+        <a href="https://guide.solidsport.com/en/streaming-academy/solidsport-broadcaster-app-fuctions-2">Broadcaster</a> ·
+        <a href="https://www.solidsport.com/platform-features">DVR</a> ·
+        <a href="https://guide.solidsport.com/en/streaming-academy/accesstypes">Solidsport Access</a>
+      </p>
+    </details>
+  </section>
+
   <section id="pris" aria-labelledby="price-h2">
     <div class="wrap">
-      <div class="section-head">
-        <span class="eyebrow">${p.eyebrow}</span>
-        <h2 id="price-h2">${p.h2}</h2>
-        <p class="subline">${p.sub}</p>
-      </div>
-
-      <div class="card-grid three price-explain">
-        ${p.explain.map(([big, label, body]) => `
-        <article class="card">
-          <p class="pe-big">${big}</p>
-          <p class="pe-label">${label}</p>
-          <p>${body}</p>
+      <span class="eyebrow">${p.eyebrow}</span>
+      <h2 id="price-h2">${p.h2}</h2>
+      <p class="intro">${p.sub}</p>
+      <div id="pris-ingar" class="columns">
+        ${p.explain.map(([big, label, body]) => `<article class="card">
+          <h3><span>${big}</span>${label}</h3><p>${body}</p>
         </article>`).join("")}
       </div>
-
-      <div class="host-head plans-head">
-        <h3>${p.plansH}</h3>
+      <details id="pris-planer">
+        <summary>${p.plansH}</summary>
         <p>${p.plansP}</p>
-      </div>
-      <div class="plans" id="pris-planer">${plan("personal", true, "personal")}${plan("pro", false, "professional")}
-      </div>
-      <div class="try-free card">
-        <div>
-          <h3>${p.tryH}</h3>
-          <p>${p.tryP}</p>
-        </div>
-        <a class="btn btn-secondary" href="${start}" data-start>${p.tryCta}</a>
-      </div>
-
+        <div class="plans">${plan("personal", true, "personal")}${plan("pro", false, "professional")}</div>
       <p class="calc-explain" id="pris-raknare">${p.calcExplain}</p>
       <div class="calc" aria-labelledby="calc-h3">
         <div>
@@ -335,11 +311,11 @@ export function page(t) {
           </div>
         </div>
         <div class="result" aria-live="polite">
-          <div class="result-big">${p.calc.lead}<strong><span id="tok-month">1 103</span> ${p.calc.unit}</strong></div>
+          <div class="result-big">${p.calc.lead}<strong><span id="tok-month">1 060</span> ${p.calc.unit}</strong></div>
           <div class="bar" aria-hidden="true"><span class="base" id="bar-base"></span><span class="live" id="bar-live"></span></div>
           <div class="legend">
             <span><i style="background:#6b7280"></i>${p.calc.base} <b id="tok-base">930</b></span>
-            <span><i style="background:var(--accent)"></i>${p.calc.live} <b id="tok-live">173</b></span>
+            <span><i style="background:var(--accent)"></i>${p.calc.live} <b id="tok-live">130</b></span>
             <span>${p.calc.ofPlan[0]} <b id="tok-plan">1 200</b> ${p.calc.ofPlan[1]}</span>
           </div>
           <div class="reco">
@@ -349,139 +325,25 @@ export function page(t) {
           </div>
         </div>
       </div>
-
-      <div class="extras">
-        ${p.extras.map(([h, b], i) => `
-        <div class="card extra">
-          ${chip(13 + i)}
-          <div>
-            <h3>${h}</h3>
-            <p>${b}</p>
-          </div>
-        </div>`).join("")}
-      </div>
-      <p class="note">${p.note}</p>
-
-      <div class="included" id="pris-ingar">
-        <div class="included-head">
-          <h3>${p.incH}</h3>
-          <p>${p.incIntro}</p>
-        </div>
-        <ul class="included-list">
-          ${p.included.map(([h, b]) => `<li><strong>${h}</strong><span>${b}</span></li>`).join("\n          ")}
-        </ul>
-        <p class="note">${p.incFoot}</p>
-      </div>
-
-      <div class="host" id="pris-drift">
-        <div class="host-head">
-          <h3>${p.host.h}</h3>
-          <p>${p.host.sub}</p>
-        </div>
-        <div class="card-grid two">
-          ${[["osc", " us"], ["self", ""]].map(([k, cls]) => `
-          <article class="card host-card${cls}">
-            <h4>${p.host[k].h}</h4>
-            <ul>${p.host[k].items.map(([h, b]) => `<li><strong>${h}</strong> ${b}</li>`).join("")}</ul>
-          </article>`).join("")}
-        </div>
-      </div>
+        <p class="note">${p.note}</p>
+      </details>
+      <details id="pris-drift"><summary>${p.host}</summary><p>${p.self}</p></details>
+      <details><summary>${p.stop}</summary><p>${p.cancel}</p></details>
     </div>
   </section>
 
-  <!-- HOW -->
   <section id="sa-funkar-det" aria-labelledby="how-h2">
     <div class="wrap">
-      <div class="section-head">
-        <span class="eyebrow">${t.how.eyebrow}</span>
-        <h2 id="how-h2">${t.how.h2}</h2>
-        <p class="subline">${t.how.sub}</p>
+      <span class="eyebrow">${t.how.eyebrow}</span>
+      <h2 id="how-h2">${t.how.h2}</h2>
+      <ol class="columns">
+        ${t.how.steps.map(([h, b]) => `<li><h3>${h}</h3><p>${b}</p></li>`).join("")}
+      </ol>
+      <div class="actions">
+        <a class="btn btn-primary" href="https://cloud.liivo.ai/sign-in" id="liivo-signup">${t.how.cta} ↗</a>
+        <a class="btn btn-secondary" href="${start}" data-start>${t.how.login}</a>
       </div>
-      <div class="how-grid">
-        <div class="steps">
-          ${t.how.steps.map(([h, b, time], i) => `
-          <div class="step">
-            <div class="step-num">${i + 1}</div>
-            <h3>${h}</h3>
-            <p>${b}</p>
-            <span class="time">${time}</span>
-          </div>`).join("")}
-        </div>
-        <div class="how-film">${film("film-setup", t)}</div>
-      </div>
-      <div class="section-cta">
-        <a class="btn btn-primary" href="${start}" data-start>${t.how.cta}</a>
-        <p class="muted">${t.how.small}</p>
-      </div>
-    </div>
-  </section>
-
-  <!-- WHO -->
-  <section id="for-vem" aria-labelledby="who-h2">
-    <div class="wrap">
-      <div class="section-head">
-        <span class="eyebrow">${t.who.eyebrow}</span>
-        <h2 id="who-h2">${t.who.h2}</h2>
-        <p class="subline">${t.who.sub}</p>
-      </div>
-      <div class="card-grid four">
-        ${t.who.cards.map(([h, b, q], i) => `
-        <article class="card">
-          ${chip(i)}
-          <h3>${h}</h3>
-          <p>${b}</p>${q ? `\n          <p class="quote">${q}</p>` : ""}
-        </article>`).join("")}
-      </div>
-    </div>
-  </section>
-
-  <!-- OWNERSHIP -->
-  <section class="trust" id="agarskap" aria-labelledby="trust-h2">
-    <div class="wrap">
-      <div class="section-head">
-        <span class="eyebrow">${t.own.eyebrow}</span>
-        <h2 id="trust-h2">${t.own.h2}</h2>
-        <p class="subline">${t.own.sub}</p>
-      </div>
-      <div class="card-grid four">
-        ${t.own.cards.map(([h, b], i) => `
-        <article class="card">
-          ${chip([10, 11, 1, 12][i])}
-          <h3>${h}</h3>
-          <p>${b}</p>
-        </article>`).join("")}
-      </div>
-    </div>
-  </section>
-
-  <!-- COMPARE -->
-  <section id="jamfor" aria-labelledby="cmp-h2">
-    <div class="wrap">
-      <div class="section-head">
-        <span class="eyebrow">${t.cmp.eyebrow}</span>
-        <h2 id="cmp-h2">${t.cmp.h2}</h2>
-        <p class="subline">${t.cmp.sub}</p>
-      </div>
-      <div class="table-scroll">
-        <table class="cmp">
-          <thead><tr>${t.cmp.head.map((h, i) => `<th scope="col"${i === 1 ? ' class="us"' : ""}>${h}</th>`).join("")}</tr></thead>
-          <tbody>
-            ${t.cmp.rows.map((r) => `<tr><th scope="row">${r[0]}</th><td class="us">${r[1]}</td><td>${r[2]}</td><td>${r[3]}</td></tr>`).join("\n            ")}
-          </tbody>
-        </table>
-      </div>
-      <div class="section-cta"><a class="btn btn-secondary" href="#pris">${t.cmp.cta}</a></div>
-    </div>
-  </section>
-
-  <!-- WORRIES -->
-  <section id="oro" aria-labelledby="worry-h2">
-    <div class="wrap">
-      <div class="section-head"><h2 id="worry-h2">${t.worry.h2}</h2></div>
-      <div class="worries">
-        ${t.worry.items.map(([q, a]) => `<div class="worry"><h3>${q}</h3><p>${a}</p></div>`).join("\n        ")}
-      </div>
-      <div class="section-cta"><a class="btn btn-primary" href="${start}" data-start>${t.worry.cta}</a></div>
+      <p class="aside">${t.how.small}</p>
     </div>
   </section>
 
@@ -498,14 +360,9 @@ export function page(t) {
     </div>
   </section>
 
-  <!-- CONTACT -->
-  <section id="kontakt" aria-labelledby="contact-h2">
-    <div class="wrap">
-      <div class="section-head">
-        <span class="eyebrow">${t.contact.eyebrow}</span>
-        <h2 id="contact-h2">${t.contact.h2}</h2>
-        <p class="subline">${t.contact.sub}</p>
-      </div>
+  <details id="kontakt" class="wrap">
+    <summary>${t.contact.h2}</summary>
+    <p>${t.contact.sub}</p>
       <form class="contact card" id="contact-form" novalidate>
         <div class="contact-row">
           <div class="field"><label for="c-name">${t.contact.name}</label><input type="text" id="c-name" name="name" autocomplete="name" maxlength="100" required></div>
@@ -524,8 +381,7 @@ export function page(t) {
         <h3>${t.contact.doneH}</h3>
         <p>${t.contact.doneP}</p>
       </div>
-    </div>
-  </section>
+  </details>
 
   <!-- CTA -->
   <section class="cta-band" id="kom-igang" aria-labelledby="cta-h2">
@@ -534,19 +390,18 @@ export function page(t) {
       <p>${t.end.sub}</p>
       <p class="auth-notice" id="auth-notice" role="alert" hidden></p>
       <div class="actions">
-        <a class="btn btn-primary" href="${start}" data-start>${t.end.cta}</a>
+        <a class="btn btn-primary" href="#sa-funkar-det" data-start>${t.end.cta}</a>
         <a class="btn btn-secondary" href="#kontakt">${t.end.cta2}</a>
       </div>
-      <p class="muted" style="margin-top:1rem">${t.end.small}</p>
+
     </div>
   </section>
 </main>
 
 <footer>
   <div class="wrap">
-    <p>${t.foot.runs} <a href="https://www.osaas.io" rel="noopener">Eyevinn Open Source Cloud</a> · ${t.foot.oss}</p>
+    <p>${t.foot.runs} <a href="https://www.liivo.ai/" rel="noopener">Liivo Cloud</a> · ${t.foot.oss}</p>
     <p>${t.foot.links.map(([h, l]) => `<a href="${h}">${l}</a>`).join(" · ")} · <a href="${t.other.path}" hreflang="${t.other.code.toLowerCase()}">${t.other.flag} ${t.other.label}</a></p>
-    <p>${t.foot.more} <a href="https://openlive.apps.osaas.io/" rel="noopener">Open Live</a> · <a href="https://intercom.apps.osaas.io/" rel="noopener">Open Intercom</a></p>
   </div>
 </footer>
 

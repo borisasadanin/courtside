@@ -280,7 +280,7 @@ app.get("/api/installations", async (req, reply) => {
     [apps, domains] = await Promise.all([who.osc.listApps(), who.osc.listDomains().catch(() => domains)]);
   } catch (err) {
     req.log.error(err, "listing apps failed");
-    return reply.code(502).send({ error: "Kunde inte läsa era installationer från Open Source Cloud." });
+    return reply.code(502).send({ error: "Kunde inte läsa era installationer från Liivo Cloud." });
   }
   const installed = apps
     .filter((a) => sameRepo(a.gitUrl, SOURCE.gitUrl) && a.name.endsWith("api"))
