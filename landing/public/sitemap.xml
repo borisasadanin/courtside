@@ -2,17 +2,31 @@
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">
   <url>
     <loc>https://courtside.apps.osaas.io/sv/</loc>
-    <lastmod>2026-12-16</lastmod>
+    <lastmod>2026-12-19</lastmod>
     <priority>1.0</priority>
     <xhtml:link rel="alternate" hreflang="sv" href="https://courtside.apps.osaas.io/sv/"/>
     <xhtml:link rel="alternate" hreflang="en" href="https://courtside.apps.osaas.io/"/>
   </url>
   <url>
     <loc>https://courtside.apps.osaas.io/</loc>
-    <lastmod>2026-12-16</lastmod>
+    <lastmod>2026-12-19</lastmod>
     <priority>1.0</priority>
     <xhtml:link rel="alternate" hreflang="sv" href="https://courtside.apps.osaas.io/sv/"/>
     <xhtml:link rel="alternate" hreflang="en" href="https://courtside.apps.osaas.io/"/>
+  </url>
+  <url>
+    <loc>https://courtside.apps.osaas.io/historien/</loc>
+    <lastmod>2026-12-19</lastmod>
+    <priority>0.7</priority>
+    <xhtml:link rel="alternate" hreflang="sv" href="https://courtside.apps.osaas.io/historien/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://courtside.apps.osaas.io/en/story/"/>
+  </url>
+  <url>
+    <loc>https://courtside.apps.osaas.io/en/story/</loc>
+    <lastmod>2026-12-19</lastmod>
+    <priority>0.7</priority>
+    <xhtml:link rel="alternate" hreflang="sv" href="https://courtside.apps.osaas.io/historien/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://courtside.apps.osaas.io/en/story/"/>
   </url>
   <url>
     <loc>https://courtside.apps.osaas.io/data/</loc>

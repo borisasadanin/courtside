@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>The story behind Courtside – Boris Asadanin</title>
+  <meta name="description" content="I wanted more parents to be able to watch my daughter’s basketball team play in Älta. It’s turned into quite a hobby.">
+  <meta name="author" content="Boris Asadanin">
+  <meta name="theme-color" content="#0c1422">
+  <script>// Inlined before stylesheets so the first paint uses the visitor's preference.
+(() => {
+  const key = "courtside.theme";
+  const root = document.documentElement;
+  const color = document.querySelector('meta[name="theme-color"]');
+  const system = matchMedia("(prefers-color-scheme: dark)");
+  let choice;
+  try { choice = localStorage.getItem(key); } catch { /* Storage may be disabled. */ }
+
+  function apply() {
+    const dark = choice === "dark" || (choice !== "light" && system.matches);
+    root.dataset.theme = dark ? "dark" : "light";
+    color.content = dark ? "#0c1422" : "#fffdf7";
+  }
+  apply();
+  system.addEventListener("change", apply);
+
+  document.addEventListener("DOMContentLoaded", () => {
+    const button = document.getElementById("theme-switch");
+    button.hidden = false;
+    button.addEventListener("click", () => {
+      choice = root.dataset.theme === "dark" ? "light" : "dark";
+      apply();
+      try { localStorage.setItem(key, choice); } catch { /* Keep this page's choice. */ }
+    });
+  });
+})();
+</script>
+  <link rel="canonical" href="https://courtside.apps.osaas.io/en/story/">
+  <link rel="alternate" hreflang="sv" href="https://courtside.apps.osaas.io/historien/">
+  <link rel="alternate" hreflang="en" href="https://courtside.apps.osaas.io/en/story/">
+  <link rel="alternate" hreflang="x-default" href="https://courtside.apps.osaas.io/en/story/">
+  <meta property="og:site_name" content="Courtside">
+  <meta property="og:title" content="The story behind Courtside">
+  <meta property="og:description" content="I wanted more parents to be able to watch my daughter’s basketball team play in Älta. It’s turned into quite a hobby.">
+  <meta property="og:type" content="article">
+  <meta property="og:url" content="https://courtside.apps.osaas.io/en/story/">
+  <meta property="og:locale" content="en_GB">
+  <meta property="og:image" content="https://courtside.apps.osaas.io/historien/laktaren.webp">
+  <meta property="og:image:alt" content="A parent filming a basketball game from the stands.">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="/courtside.png" type="image/png">
+  <link rel="stylesheet" href="/historien/story.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <a class="wordmark" href="/"><img src="/courtside.png" alt="" width="33" height="33">Courtside</a>
+      <nav aria-label="Main navigation">
+        <button type="button" id="theme-switch" hidden>
+          <span class="to-light">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg>
+            <span>Light mode</span>
+          </span>
+          <span class="to-dark">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.9 13.4A9 9 0 0 1 10.6 3.1a9 9 0 1 0 10.3 10.3Z"/></svg>
+            <span>Dark mode</span>
+          </span>
+        </button>
+        <a class="lang-switch" href="/historien/" hreflang="sv" lang="sv" aria-label="Läs på svenska"><span aria-hidden="true">🇸🇪</span> SV</a>
+        <a class="back" href="/"><span aria-hidden="true">←</span> Home</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <article>
+      <header class="hero">
+        <img src="/basket/finish.webp" alt="" fetchpriority="high">
+        <div class="wrap">
+          <div class="eyebrow">The story behind Courtside</div>
+          <h1>“Oh, that’s cool. <span>Thanks, Dad!”</span></h1>
+          <p>Then she went off to see a friend.</p>
+          <p>That was the entire reaction I got from my then twelve-year-old daughter, Ida, when I showed her the complete production and streaming platform I’d built for her basketball team.</p>
+        </div>
+      </header>
+
+      <div class="prose">
+        <p class="lead">To be honest, I was expecting a bit more.</p>
+        <p>How many twelve-year-olds have a whole streaming platform of their own for their basketball team? The sad part is that the only people who seem to understand how cool this is are my colleagues in the industry.</p>
+        <p>My name is Boris Asadanin. I’m a basketball dad who happens to have a background in media production and streaming. After twenty years in the industry, I figured I could do my bit for my daughter’s team in Älta by streaming their games. That way, parents who couldn’t make it to the gym could still watch their kids play. It’s turned into quite an elaborate hobby.</p>
+      </div>
+
+      <section class="build">
+        <div class="spread">
+          <div>
+            <h2>How hard could it be?</h2>
+            <p>On my very first test, just before lunch on Sunday 15 March, I had to turn off the recording. It was eating up all the memory and crashing the live stream.</p>
+            <p>By the time I sat down for my afternoon coffee, I’d worked out how to stream the game live from my phone.</p>
+          </div>
+          <figure>
+            <img src="/historien/forsta-versionen.webp" alt="Älta IF Basket’s first game page. The message reads ‘The broadcast hasn’t started yet.’">
+            <figcaption>The first version, Saturday 7 March 2026 at 9:54 am. Absolutely everything you see in this picture worked.</figcaption>
+          </figure>
+          <p>One thing led to another. I added recordings, breaks between quarters, my own camera app for my iPhone, highlight clips and guest pages. Along the way, I ended up with a pretty efficient way to produce a game.</p>
+        </div>
+      </section>
+
+      <section class="prose">
+        <h2>Whose highlight is it?</h2>
+        <p>Your daughter throws a fantastic cross-court pass to a teammate who scores two points. You’re filming. By the time you think, “I’ve got to send that to her grandad,” the ball is already heading the other way.</p>
+        <p>That’s why I added highlights. There’s a button in the camera app. You tap it <em>after</em> you’ve seen something you like, and Courtside automatically clips what just happened and publishes it straight away. You keep filming.</p>
+        <p>Between quarters, the highlights play on a loop for the people watching from their sofas at home.</p>
+        <figure class="game camera">
+          <img src="/historien/courtside-cam.webp" width="2259" height="1232" alt="Courtside Cam during a free throw. Five people are watching live. The star at the top right saves a highlight.">
+          <figcaption>Here’s what Courtside Cam looked like during one of our games. Pretty close to a professional sports production. And the person behind the camera can do the whole thing single-handedly.</figcaption>
+        </figure>
+        <p>Now say a girl on the other team intercepts that pass, runs the length of the court and makes a beautiful layup. My team and I have absolutely no interest in that particular highlight. To her, it’s worth its weight in gold. Why not save her highlight too?</p>
+        <figure class="game passning">
+          <img src="/basket/wide.webp" alt="A player in blue tries to intercept a pass between two players in white.">
+        </figure>
+        <p>That’s why I built guest pages.</p>
+        <p>Every time I save a highlight, I also choose which team it belongs to. The other team’s clips go on their own guest page. After the game, I give their coach a personal access code. The highlights stay on the page for two weeks, giving them plenty of time to download and share the clips. Free of charge, of course. Nobody should have to pay to watch our kids do well in sport.</p>
+        <p class="privacy"><strong>What about privacy and GDPR?</strong> When you’re filming children, this really matters.</p>
+        <p>Clubs using Courtside can protect live streams and replays with a viewer code. The club administrator decides what to keep and what to delete. Anyone who receives a separate link to a highlight can watch that particular clip without a code.</p>
+        <p>The club is responsible for complying with GDPR. I’ve built some help into Courtside, including <a href="/en/gdpr/">a checklist and ready-to-use messages for the team</a>. If someone shouldn’t be on camera, I’d really like to know that before I start filming.</p>
+      </section>
+
+      <section class="ending">
+        <div class="prose">
+          <h2>Why should we be the only ones?</h2>
+          <p>The entire production crew is standing in the bleachers. One parent with an iPhone. The whole idea is to keep it simple. A bit of guerrilla filmmaking, you might say.</p>
+          <p>Once I’d built the guest pages, it struck me that it would be a bit silly if every basketball team had to have a streaming expert among the parents. So I spent October making myself redundant.</p>
+          <figure class="game sideline">
+            <img src="/historien/laktaren.webp" width="1672" height="941" alt="A parent films the game from the stands with a phone on a tripod.">
+          </figure>
+          <p>Anyone can now set up their own Courtside platform in minutes from the <a href="/">Courtside home page</a>. You don’t need any technical experience. You create a free account, click a few buttons, pick a name and set a few passwords. The software takes care of the rest. In November we moved Älta’s games and about 200 highlights over to the same Courtside that’s now available to everyone.</p>
+          <p>Courtside is my personal hobby project, entirely separate from my consulting work. Courtside isn’t a company. I have no product to sell and I don’t make any money from it.</p>
+          <p>The app is free and on its way to the App Store. For now, it’s available through TestFlight. All the features and future updates are free too. Courtside runs in the cloud, so you pay separately for hosting. The cost depends on how many games you record. I chose Liivo Cloud, which my company offers.</p>
+          <p><a href="https://github.com/borisasadanin/courtside">Courtside is open source</a>, so anyone can change it and run it however they like. Hosting it yourself takes considerable technical know-how and quite a bit of work. You also lose the automatic updates, so you have to keep installing those yourself. And since Liivo costs about the same as other hosting options, everyone’s opted to stay put.</p>
+        </div>
+      </section>
+
+      <section class="prose">
+        <h2>What am I hoping to achieve?</h2>
+        <p>So what do I get out of it? I genuinely enjoy doing my bit for youth sport, and I hope as many teams as possible get something out of Courtside. For me, it’s a hobby that keeps teaching me new things. For everyone else, I hope it’s a really useful service that gives them some joy and helps them succeed.</p>
+        <p>If you stream a game with Courtside, I’d love you to <a href="/#kontakt">drop me a line</a> and tell me how it went. Or get in touch if you need a hand.</p>
+        <p class="newsletter">
+          <a href="https://www.linkedin.com/newsletters/the-art-of-sideline-streaming-7538839337434509312/" class="blog">
+            <span>To follow along as I build Courtside, subscribe to my blog, <span class="blog-title"><strong>The Art of Sideline Streaming</strong>.</span></span>
+            <img src="/historien/TAoSS.png" width="2956" height="1503" alt="">
+          </a>
+        </p>
+        <p class="greeting">All the best,</p>
+        <p class="sign">Boris</p>
+      </section>
+    </article>
+  </main>
+  <footer>
+    <div class="wrap">
+      <div class="links"><a href="/">Courtside</a><a href="/en/gdpr/">GDPR</a><a href="/en/privacy/">Privacy and responsibilities</a><a href="/en/support/">Support</a></div>
+      <p>The Courtside Cam screenshot shows a real basketball game. The opening image, the pass and the view from the stands are AI-generated.</p>
+    </div>
+  </footer>
+</body>
+</html>

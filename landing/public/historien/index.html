@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="sv">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Historien om Courtside – Boris Asadanin</title>
+  <meta name="description" content="Jag ville att fler föräldrar skulle kunna se min dotters basketlag i Älta spela. Det har nu blivit en ganska avancerad hobby.">
+  <meta name="author" content="Boris Asadanin">
+  <meta name="theme-color" content="#0c1422">
+  <script>// Inlined before stylesheets so the first paint uses the visitor's preference.
+(() => {
+  const key = "courtside.theme";
+  const root = document.documentElement;
+  const color = document.querySelector('meta[name="theme-color"]');
+  const system = matchMedia("(prefers-color-scheme: dark)");
+  let choice;
+  try { choice = localStorage.getItem(key); } catch { /* Storage may be disabled. */ }
+
+  function apply() {
+    const dark = choice === "dark" || (choice !== "light" && system.matches);
+    root.dataset.theme = dark ? "dark" : "light";
+    color.content = dark ? "#0c1422" : "#fffdf7";
+  }
+  apply();
+  system.addEventListener("change", apply);
+
+  document.addEventListener("DOMContentLoaded", () => {
+    const button = document.getElementById("theme-switch");
+    button.hidden = false;
+    button.addEventListener("click", () => {
+      choice = root.dataset.theme === "dark" ? "light" : "dark";
+      apply();
+      try { localStorage.setItem(key, choice); } catch { /* Keep this page's choice. */ }
+    });
+  });
+})();
+</script>
+  <link rel="canonical" href="https://courtside.apps.osaas.io/historien/">
+  <link rel="alternate" hreflang="sv" href="https://courtside.apps.osaas.io/historien/">
+  <link rel="alternate" hreflang="en" href="https://courtside.apps.osaas.io/en/story/">
+  <link rel="alternate" hreflang="x-default" href="https://courtside.apps.osaas.io/en/story/">
+  <meta property="og:site_name" content="Courtside">
+  <meta property="og:title" content="Historien om Courtside">
+  <meta property="og:description" content="Jag ville att fler föräldrar skulle kunna se min dotters basketlag i Älta spela. Det har nu blivit en ganska avancerad hobby.">
+  <meta property="og:type" content="article">
+  <meta property="og:url" content="https://courtside.apps.osaas.io/historien/">
+  <meta property="og:locale" content="sv_SE">
+  <meta property="og:image" content="https://courtside.apps.osaas.io/historien/laktaren.webp">
+  <meta property="og:image:alt" content="En förälder filmar en basketmatch från läktaren.">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="/courtside.png" type="image/png">
+  <link rel="stylesheet" href="/historien/story.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <a class="wordmark" href="/sv/"><img src="/courtside.png" alt="" width="33" height="33">Courtside</a>
+      <nav aria-label="Huvudmeny">
+        <button type="button" id="theme-switch" hidden>
+          <span class="to-light">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg>
+            <span>Ljust läge</span>
+          </span>
+          <span class="to-dark">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.9 13.4A9 9 0 0 1 10.6 3.1a9 9 0 1 0 10.3 10.3Z"/></svg>
+            <span>Mörkt läge</span>
+          </span>
+        </button>
+        <a class="lang-switch" href="/en/story/" hreflang="en" lang="en" aria-label="Read in English"><span aria-hidden="true">🇬🇧</span> EN</a>
+        <a class="back" href="/sv/"><span aria-hidden="true">←</span> Startsidan</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <article>
+      <header class="hero">
+        <img src="/basket/finish.webp" alt="" fetchpriority="high">
+        <div class="wrap">
+          <div class="eyebrow">Historien om Courtside</div>
+          <h1>”Vad coolt. <span>Tack, pappa!”</span></h1>
+          <p>Sen gick hon till en kompis.</p>
+          <p>Det var alltså hela reaktionen från Ida, min då tolvåriga dotter, när jag visade henne den kompletta produktions- och streamingplattform som jag hade byggt åt hennes basketlag.</p>
+        </div>
+      </header>
+
+      <div class="prose">
+        <p class="lead">Jag hade väl i ärlighetens namn förväntat mig lite mer.</p>
+        <p>Hur många tolvåringar har en egen komplett streamingplattform för sitt basketlag? Lite tragiskt är det ju att de enda som verkar förstå hur häftigt det är råkar vara mina branschkollegor.</p>
+        <p>Jag heter Boris Asadanin och är en basketfarsa som råkar ha jobbat med mediaproduktion och streaming. Efter tjugo år i branschen tänkte jag att jag kunde bidra med att sända matcherna i min dotters lag i Älta. Då kunde ju de föräldrar som inte kom till hallen också se sina barn spela. Det har nu blivit en ganska avancerad hobby.</p>
+      </div>
+
+      <section class="build">
+        <div class="spread">
+          <div>
+            <h2>Hur svårt kan det vara?</h2>
+            <p>Första testet, söndagen den 15 mars strax före lunch, fick jag stänga av inspelningen. Den åt upp allt minne och fick hela livesändningen att krascha.</p>
+            <p>Till trekaffet hade jag fått till en lösning som strömmade matchen live från min telefon.</p>
+          </div>
+          <figure>
+            <img src="/historien/forsta-versionen.webp" alt="Älta IF Baskets första matchsida med texten Sändningen har inte startat ännu.">
+            <figcaption>Första versionen, lördagen den 7 mars 2026 kl. 09.54. Här fungerade precis allt ni ser på bilden.</figcaption>
+          </figure>
+          <p>Efter det har det rullat på med den ena funktionen efter den andra. Inspelningar, periodpauser, en egen inspelningsapp till min iPhone, stöd för highlight-klipp, gästytor, och ett väldigt effektivt produktionssätt.</p>
+        </div>
+      </section>
+
+      <section class="prose">
+        <h2>Vems höjdpunkt?</h2>
+        <p>Din dotter slår en fantastisk passning tvärs över planen till en lagkompis som gör två poäng. Du filmar. När du tänker ”det där vill jag skicka till dotterns morfar” är bollen redan på väg åt andra hållet.</p>
+        <p>Därför skapade jag highlights. I kameraappen finns en knapp som automatiskt skapar ett highlightklipp. Du trycker på knappen när du har sett något du gillar och Courtside klipper automatiskt ut det som just hände och publicerar det direkt. Själv fortsätter du filma.</p>
+        <p>När det blir periodpaus så loopas highlight-klipp för tittarna hemma i soffan.</p>
+        <figure class="game camera">
+          <img src="/historien/courtside-cam.webp" width="2259" height="1232" alt="Courtside Cam under ett straffkast. Fem personer tittar live. Stjärnan uppe till höger sparar ett highlightklipp.">
+          <figcaption>Så här såg det ut i Courtside Cam under en av matcherna. Väldigt snarlikt en professionell sportproduktion. Men i Courtside är det fotografen som enkelt gör allt själv.</figcaption>
+        </figure>
+        <p>Säg nu att en tjej i motståndarlaget bryter passningen och gör en riktigt snygg layup i andra änden av hallen. Hennes highlight är helt ointressant för mig och mitt lag men guld värd för henne. Varför inte spela in den highlighten också?</p>
+        <figure class="game passning">
+          <img src="/basket/wide.webp" alt="En spelare i blått försöker bryta en passning mellan två vitklädda spelare.">
+        </figure>
+        <p>Därför skapade jag gästytorna.</p>
+        <p>För varje highlight jag skapar väljer jag också vems lag den tillhör. Motståndarlagets hamnar på deras egen gästyta. Efter matchen ger jag deras coach en personlig accesskod. Gästytan sparar alla highlights i två veckor och de har gott om tid på sig att ladda ner klippen och dela dem. Gratis såklart. Ingen ska behöva betala för att få följa våra barns idrottsframgångar.</p>
+        <p class="privacy"><strong>Hur är det med privacy och GDPR då?</strong> Filmar man barn så är detta av yttersta vikt.</p>
+        <p>Föreningar med Courtside kan skydda livesändningen och repriserna med en tittarkod. Föreningens admin väljer vad som ska sparas och raderas. Den som får en separat länk till ett highlightklipp kan se just det klippet utan kod.</p>
+        <p>Föreningen ansvarar för att följa GDPR, stödet finns i Courtside. Jag har gjort <a href="/gdpr/">en checklista och färdiga texter till laget</a>. Om någon inte ska vara med på bild vill jag som filmar väldigt gärna veta det före matchen.</p>
+      </section>
+
+      <section class="ending">
+        <div class="prose">
+          <h2>Varför ska bara vi ha det här?</h2>
+          <p>Hela produktionsteamet, en förälder, står på läktaren med sin iPhone. Hela idén är att det ska vara enkelt. Lite gerilla över det hela, får man väl säga.</p>
+          <p>Efter gästytorna slog det mig att det vore fånigt om varje basketlag skulle behöva en egen streamingexpert bland föräldrarna. Så jag ägnade oktober åt att göra mig själv överflödig.</p>
+          <figure class="game sideline">
+            <img src="/historien/laktaren.webp" width="1672" height="941" alt="En förälder filmar basketmatchen från läktaren med mobilen på ett stativ.">
+          </figure>
+          <p>Via <a href="/sv/">Courtsides landningssida</a> kan vem som helst starta sin egen Courtsideplattform på minuter. Ingen teknikvana krävs, man skapar ett gratis konto, klickar i några knappar och väljer namn och några lösenord. Resten sköter tekniken. I november flyttade vi över Ältas matcher och ca 200 highlights till samma Courtside som vem som helst nu kan använda.</p>
+          <p>Courtside är mitt privata hobbyprojekt, helt fristående från mitt konsultjobb. Courtside är inget bolag. Jag har ingen produkt att sälja och jag tjänar inga pengar på det här.</p>
+          <p>Appen är gratis och på väg till App Market (nu tillgänglig på TestFlight). Alla funktioner och framtida uppdateringar är också gratis. Courtside körs i molnet och då finns det en hostingkostnad vilken betalas separat och utifrån hur många matcher man spelar in. Jag har valt Liivo Cloud som mitt företag erbjuder.</p>
+          <p><a href="https://github.com/borisasadanin/courtside">Källkoden till Courtside är dock öppen</a> så vem som helst kan ändra och köra den som den vill. Dock krävs det mycket teknikkunskaper och en hel del jobb. Dessutom går man miste om de automatiska uppdateringarna – dessa får man ständigt uppdatera själv. Och med Liivo-kostnaden i paritet med andra hostinglösningar, så väljer alla att stanna kvar.</p>
+        </div>
+      </section>
+
+      <section class="prose">
+        <h2>Vad är mitt mål med det här?</h2>
+        <p>Så vad jag får ut av det? Jag har en personligt genuin glädje att bidra till ungdomars sportaktiviteter, och jag hoppas att så många lag som möjligt kan ha glädje av det här. För mig är det en hobby där jag lär mig saker, och för andra en riktigt bra tjänst som förhoppningsvis skapar glädje och framgångar.</p>
+        <p>Sänder ni en match med Courtside får ni gärna <a href="/sv/#kontakt">skriva till mig</a> och berätta hur det gick. Eller fråga om ni behöver hjälp.</p>
+        <p class="newsletter">
+          <a href="https://www.linkedin.com/newsletters/the-art-of-sideline-streaming-7538839337434509312/" class="blog">
+            <span>Följ gärna min resa med Courtside och prenumerera på min blogg – <span class="blog-title"><strong>The Art of Sideline Streaming</strong>.</span></span>
+            <img src="/historien/TAoSS.png" width="2956" height="1503" alt="">
+          </a>
+        </p>
+        <p class="greeting">Allt gott,</p>
+        <p class="sign">Boris</p>
+      </section>
+    </article>
+  </main>
+  <footer>
+    <div class="wrap">
+      <div class="links"><a href="/sv/">Courtside</a><a href="/gdpr/">GDPR</a><a href="/integritet/">Integritet och ansvar</a><a href="/support/">Support</a></div>
+      <p>Bilden i Courtside Cam är från en riktig basketmatch. Toppbilden, passningen och läktarbilden är AI-genererade.</p>
+    </div>
+  </footer>
+</body>
+</html>

@@ -51,6 +51,7 @@ const featureIcons = [
 ];
 
 export function page(t) {
+  const storyLink = `<a class="story-link" href="${t.story.path}">${t.story.label}</a>`;
   const start = START(t);
   const p = t.price;
   const plan = (key, featured, id) => {
@@ -232,7 +233,7 @@ export function page(t) {
       <span class="eyebrow">${t.hero.eyebrow}</span>
       <h1 id="hero-h1">${t.hero.h1}</h1>
       <p>${t.hero.lead}</p>
-      <p class="gift">${t.hero.gift}</p>
+      <p class="gift">${t.hero.gift} ${storyLink}</p>
       <div class="actions">
         <a class="btn btn-primary" href="#sa-funkar-det" data-start><span>${t.hero.cta}</span><span aria-hidden="true">→</span></a>
         <a class="demo" href="#funktioner"><span aria-hidden="true">▶</span> ${t.hero.demo}</a>
@@ -435,7 +436,7 @@ export function page(t) {
 <footer>
   <div class="wrap">
     <p>${t.foot.runs} <a href="https://www.liivo.ai/" rel="noopener">Liivo Cloud</a> · ${t.foot.oss}</p>
-    <p>${t.foot.links.map(([h, l]) => `<a href="${h}">${l}</a>`).join(" · ")} · <a href="${t.other.path}" hreflang="${t.other.code.toLowerCase()}">${t.other.flag} ${t.other.label}</a></p>
+    <p>${storyLink} · ${t.foot.links.map(([h, l]) => `<a href="${h}">${l}</a>`).join(" · ")} · <a href="${t.other.path}" hreflang="${t.other.code.toLowerCase()}">${t.other.flag} ${t.other.label}</a></p>
   </div>
 </footer>
 
