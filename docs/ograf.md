@@ -52,6 +52,8 @@ Sista provet kräver Google Chrome och FFmpeg med libx264. Det genererar själv 
 | --- | --- |
 | Fast videotid vid 0, 1, 1,25 och 1,6 sekunder | 0–8 vid start och 2–8 från sekund 1. Klockan går från 1:01 via 1:00 och 59.7 till stopp vid 59.5. |
 | 2, 2,4 och 7,6 sekunder | Period 3, sedan dold osynkad klocka, sedan helt dold tavla. |
+| Utökad spelare i 375 × 812 och 812 × 375 | Spelaren fyller fönstret och tavlan ryms i båda lägena. |
+| Simulerat nätavbrott utan HLS.js vid 12,5 sekunder | En hämtning av spellistan misslyckas. Tavlan förblir dold tills nästa hämtning kopplar siffrorna till rätt segment. Då visas en enda tavla med 6–8. |
 | HLS med växande spellista | 4, 6 och 7 segment. Kontrollera bakåt och framåt medan videon är pausad. |
 | HLS vid 1, 3, 5, 7, 9 och 11 sekunder | 2, 4, 6, 8, 10 och 12 poäng. Högst en bildrutas extra avvikelse jämfört med ordinarie tavla. |
 

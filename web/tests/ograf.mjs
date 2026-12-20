@@ -50,7 +50,7 @@ async function scenario(browser, mode) {
   const page = await browser.newPage({ viewport: { width: 854, height: 640 } });
   page.setDefaultTimeout(4500);
   const errors = [], events = [];
-  let manifests = 0, streamCalls = 0;
+  let manifests = 0, streamCalls = 0, playlists = 0;
   const writes = [];
   const settings = { club: { theme: "standard", intervals: [] }, teams: {}, matches: {} };
   page.on("pageerror", error => errors.push(error.message));
@@ -62,9 +62,20 @@ async function scenario(browser, mode) {
     if (path === "/api/teams") return json([own, opponent]);
     if (path.endsWith("/scoreboard")) {
       streamCalls++;
+      if (mode === "reconnect" && streamCalls > 1) {
+        // The score arrives before the next playlist refresh succeeds.
+        return json({ ...fixtures, recordings: { s1: [
+          { file: "p1_a1.ts", changes: [[0, "own", 6], [0, "opponent", 8]], last: 1 },
+        ] } });
+      }
       return json(path.includes("empty") ? { recordings: {} } : fixtures);
     }
-    if (path === "/film.m3u8") return route.fulfill({ body: "#EXTM3U\n#EXTINF:12,\n/s1/" + file });
+    if (path === "/film.m3u8") {
+      playlists++;
+      if (mode === "reconnect" && playlists === 2) return route.abort("internetdisconnected");
+      const added = mode === "reconnect" && playlists >= 3 ? "\n#EXTINF:12,\n/s1/p1_a1.ts" : "";
+      return route.fulfill({ body: "#EXTM3U\n#EXTINF:12,\n/s1/" + file + added });
+    }
     if (path === "/api/sponsors") return json({ surfaces: { scoreboard: [
       { id: "s", name: "Testpartner", logoUrl: "/graphics/demo.svg", variant: "premium" },
     ] } });
@@ -115,6 +126,23 @@ async function scenario(browser, mode) {
     }
     await graphic.locator(".board").waitFor();
     await graphic.locator(".sponsor").waitFor();
+    if (mode === "reconnect") {
+      // Simulate the player's playlist path without HLS.js, using real poll intervals.
+      const failed = page.waitForEvent("requestfailed", {
+        predicate: request => request.url().endsWith("film.m3u8"), timeout: 7000,
+      });
+      await page.evaluate(() => { dom.video.currentTime = 12.5; });
+      await graphic.locator(".board").waitFor({ state: "hidden" });
+      await failed;
+      assert.equal(await graphic.locator(".board").isVisible(), false);
+      await graphic.locator(".board").waitFor({ timeout: 7000 });
+      assert.equal(await graphic.locator(".own .score").textContent(), "6");
+      assert.equal(await graphic.locator(".opponent .score").textContent(), "8");
+      assert.equal(await page.locator(".scorebug-layer").count(), 1);
+      assert.equal(await old.isVisible(), false);
+      assert.ok(playlists >= 3);
+      return;
+    }
     if (mode === "measure") {
       await graphic.scrollIntoViewIfNeeded();
       const seen = () => page.waitForResponse(r => r.url().endsWith("/api/sponsors/events"), { timeout: 15000 });
@@ -166,10 +194,20 @@ async function scenario(browser, mode) {
     await page.evaluate(() => { state.isPlayingHighlights = false; });
     await graphic.locator(".board").waitFor();
     await page.evaluate(() => {
+      dom.wrapper.style.removeProperty("width");
       dom.wrapper.requestFullscreen = dom.wrapper.webkitRequestFullscreen = undefined;
       dom.fullscreenBtn.click();
     });
     await page.locator(".expanded-player").waitFor();
+    for (const size of [{ width: 375, height: 812 }, { width: 812, height: 375 }]) {
+      await page.setViewportSize(size);
+      await page.waitForFunction(({ width, height }) =>
+        dom.wrapper.clientWidth === width && dom.wrapper.clientHeight === height, size);
+      const bounds = await graphic.locator(".board").boundingBox();
+      assert.ok(bounds.x >= 0 && bounds.y >= 0);
+      assert.ok(bounds.x + bounds.width <= size.width && bounds.y + bounds.height <= size.height);
+    }
+    await page.setViewportSize({ width: 854, height: 640 });
     await page.keyboard.press("Escape");
     assert.equal(await page.locator(".expanded-player").count(), 0);
     assert.equal(await graphic.isVisible(), true);
@@ -234,7 +272,7 @@ async function scenario(browser, mode) {
 for (const engine of [chromium, webkit]) {
   const browser = await engine.launch();
   try {
-    for (const mode of ["off", "broken", "slow", "on", ...(engine === chromium ? ["measure"] : [])]) {
+    for (const mode of ["off", "broken", "slow", "on", "reconnect", ...(engine === chromium ? ["measure"] : [])]) {
       await scenario(browser, mode);
       console.log(engine.name(), mode, "OK");
     }
