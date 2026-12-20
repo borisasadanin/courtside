@@ -130,7 +130,7 @@ export function periodBreakSpans() {
 }
 
 /** Fragments of an HLS media playlist with their start times. */
-function playlistFragments(text) {
+export function playlistFragments(text) {
   const frags = [];
   let start = 0;
   let duration = null;

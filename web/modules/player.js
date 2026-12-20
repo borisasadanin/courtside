@@ -21,6 +21,7 @@ import {
   forgetSponsorSurfaces,
 } from "./sponsors.js";
 import { showCornerLogo, hideCornerLogo } from "./sponsor-corner.js";
+import { showScoreboard, hideScoreboard } from "./scoreboard.js";
 import {
   loadReplayMarkers, setReplayFragments, fetchReplayFragments, clearReplayMarkers, initReplayMarkers,
   periodBreakSpans, replayResumesAt,
@@ -1354,6 +1355,7 @@ export function openPlayer(hlsUrl, name, streamId, dvrUrl) {
   startStreamPolling();
   startViewerHeartbeat();
   showCornerLogo({ stream: streamId });
+  showScoreboard({ stream: streamId });
 }
 
 /**
@@ -1650,6 +1652,7 @@ export function openVodPlayer(hlsUrl, title, vodId, { startAt = 0 } = {}) {
   hideOverlay();
   loadReplayMarkers(vodId);
   showCornerLogo({ vod: vodId });
+  showScoreboard({ vod: vodId });
   if (replayStartClipsDue(startAt)) playVodStartClips(vodSponsors, startAt);
   else tryConnectVod({ startAt, play: true });
 }
@@ -1664,6 +1667,7 @@ export function closePlayer() {
   cancelSponsorReel();
   forgetSponsorSurfaces();
   hideCornerLogo();
+  hideScoreboard();
   reelPending = false;
   connectAt = null;
   stopHighlightCarousel();

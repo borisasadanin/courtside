@@ -1781,6 +1781,97 @@ a.sponsor-corner:focus-visible img { outline: 2px solid var(--accent); outline-o
   .sponsor-corner { top: 8px; right: 8px; }
 }
 
+/* The hall's scoreboard, top left on the picture. Sized after the player, not the
+   window, and under the controls, banners and overlay. Taps go to the player. */
+.scorebug-layer {
+  position: absolute;
+  inset: 0;
+  container-type: inline-size;
+  pointer-events: none;
+}
+
+.scorebug {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  display: flex;
+  overflow: hidden;
+  border-radius: 0.25em;
+  background: rgba(12, 14, 18, 0.9);
+  box-shadow: 0 0.1em 0.6em rgba(0, 0, 0, 0.45);
+  color: #fff;
+  font: 700 clamp(14px, 2vw, 30px)/1 var(--font-display);
+  font-size: clamp(14px, 2.5cqw, 44px);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.scorebug[hidden],
+.scorebug [hidden] { display: none; }
+
+.scorebug-team {
+  display: flex;
+  align-items: center;
+  gap: 0.4em;
+  height: 1.8em;
+  padding-left: 0.45em;
+  border-left: 0.25em solid var(--team);
+}
+
+.scorebug-team .team-badge {
+  width: 1.3em;
+  height: 1.3em;
+  min-width: 0;
+  flex: none;
+}
+
+.scorebug-name { letter-spacing: 0.04em; }
+
+.scorebug-score {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  align-self: stretch;
+  min-width: 1.9em;
+  padding: 0 0.3em;
+  background: rgba(255, 255, 255, 0.12);
+  font-size: 1.15em;
+  font-weight: 800;
+}
+
+.scorebug-score.is-new { animation: scorebug-new 1.6s ease-out; }
+
+@media (prefers-reduced-motion: reduce) {
+  .scorebug-score.is-new { animation: none; }
+}
+
+@keyframes scorebug-new {
+  0%, 35% { background: #fff; color: #111317; }
+  100% { background: rgba(255, 255, 255, 0.12); color: #fff; }
+}
+
+.scorebug-time {
+  display: flex;
+  align-items: center;
+  gap: 0.5em;
+  padding: 0 0.55em;
+}
+
+.scorebug-period { color: #c3c8d0; font-size: 0.85em; }
+.scorebug-period:empty, .scorebug-clock:empty { display: none; }
+/* Wide enough for "10:00", so nothing moves while it runs */
+.scorebug-clock { min-width: 2.2em; text-align: right; }
+.scorebug-clock.is-seconds { color: #ffcf4a; }
+
+/* What else comes up on the picture's upper edge keeps clear of it */
+.video-wrapper:has(.scorebug:not([hidden])) .gap-sign { top: calc(20px + clamp(26px, 4.6vw, 80px)); }
+@media (max-width: 900px) {
+  .video-wrapper:has(.pause-banner:not(.hidden)) .scorebug { display: none; }
+}
+@media (max-width: 600px) {
+  .scorebug { top: 8px; left: 8px; }
+}
+
 /* "Tryck för ljud": the browser started the video muted (#105) */
 .tap-for-sound {
   position: absolute;
