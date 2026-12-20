@@ -1,10 +1,11 @@
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { requireAdminAuth } from "../auth.js";
+import { defaultAwayTeam, defaultHomeTeam } from "../club-config.js";
 import {
   GRAPHIC_VERSION, THEMES, GraphicError, checkedDate, checkedTheme, firstGraphics, resolveGraphics, savedGraphics,
 } from "../graphics.js";
 import { CLUB_TIME_ZONE, type Match } from "../matches.js";
-import { graphicsSettings, matches, minio, streamMeta, teams } from "../state.js";
+import { collectors, graphicsSettings, matches, minio, streamMeta, teams } from "../state.js";
 
 export function graphicsErrorReply(reply: FastifyReply, err: unknown) {
   if (err instanceof GraphicError) return reply.code(err.status).send({ error: err.code, message: err.message });
@@ -32,6 +33,13 @@ async function lockedGraphics(matchId: string) {
   return firstGraphics([...vods, ...active.map(([, r]) => r)]) ?? savedGraphics();
 }
 
+function liveCollector(id: string) {
+  const meta = streamMeta.get(id);
+  const collector = collectors.get(id);
+  if (!meta || meta.stoppedAt || meta.pausedAt || !collector?.isRunning()) return;
+  return meta.wasLive || collector.hasSegments() ? collector : undefined;
+}
+
 export default async function graphicsRoutes(app: FastifyInstance): Promise<void> {
   app.addHook("onRequest", async (request, reply) => { requireAdminAuth(request, reply); });
   app.setErrorHandler((err, _request, reply) => graphicsErrorReply(reply, err));
@@ -44,10 +52,35 @@ export default async function graphicsRoutes(app: FastifyInstance): Promise<void
       ownTeam: { id: ownTeam.id, name: ownTeam.name },
       opponent: { id: opponent.id, name: opponent.name },
     }));
+    const streams = [...streamMeta].flatMap(([id, meta]) => liveCollector(id)
+      ? [{ id, own: meta.homeTeam || defaultHomeTeam, opponent: meta.awayTeam || defaultAwayTeam }]
+      : []);
     return reply.header("Cache-Control", "no-store").send({
       themes: THEMES, version: GRAPHIC_VERSION, timezone: CLUB_TIME_ZONE,
-      settings, teams: teamOptions, matches: matchOptions,
+      settings: { ...settings, periodCard: settings.periodCard === true }, teams: teamOptions, matches: matchOptions,
+      streams,
     });
+  });
+
+  app.put("/api/admin/graphics/period-card", async (request) => {
+    const { enabled } = objectBody(request.body);
+    if (typeof enabled !== "boolean") {
+      throw new GraphicError("invalid_input", "Ange om resultatskylten ska visas vid periodstart.");
+    }
+    await graphicsSettings.setPeriodCard(enabled);
+    return { enabled };
+  });
+
+  app.post<{ Params: { id: string } }>("/api/admin/graphics/streams/:id/card", async (request) => {
+    const { id } = request.params;
+    const collector = liveCollector(id);
+    if (!collector) throw new GraphicError("stream_not_live", "Välj en pågående livesändning.", 409);
+    const file = await collector.markLatestCard().catch((err) => {
+      request.log.error(err, "Could not save the result card");
+      throw new GraphicError("card_save_failed", "Kunde inte spara resultatskylten. Försök igen.", 503);
+    });
+    if (!file) throw new GraphicError("score_unavailable", "Det finns inga aktuella poäng för båda lagen i sändningen.", 409);
+    return { file };
   });
 
   for (const scope of ["club", "teams/:id"]) {

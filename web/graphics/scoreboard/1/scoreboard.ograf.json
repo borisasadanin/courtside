@@ -3,7 +3,7 @@
   "id": "dev.courtside.scoreboard",
   "version": "1.0.0",
   "name": "Courtside resultattavla",
-  "description": "Resultat, period och matchklocka för basket med valfritt tema och resultatsponsor.",
+  "description": "Resultat, period och matchklocka för basket, med stor resultatskylt, valfritt tema och resultatsponsor.",
   "author": {
     "name": "Courtside"
   },
@@ -107,13 +107,24 @@
         "enum": [
           "standard",
           "christmas",
-          "easter"
+          "newyear",
+          "easter",
+          "valentine",
+          "spring",
+          "autumn",
+          "halloween"
         ],
         "default": "standard"
       },
       "animate": {
         "type": "boolean",
         "title": "Animera nya poäng",
+        "default": false
+      },
+      "large": {
+        "type": "boolean",
+        "title": "Stor resultatskylt",
+        "description": "Visar hela lagnamnen i en centrerad resultatskylt.",
         "default": false
       }
     },

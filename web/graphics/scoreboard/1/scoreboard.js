@@ -1,6 +1,6 @@
 import style from "./style.js";
 
-const themes = ["standard", "christmas", "easter"];
+const themes = ["standard", "christmas", "newyear", "easter", "valentine", "spring", "autumn", "halloween"];
 const variants = ["classic", "premium"];
 const colorPattern = /^#[0-9a-f]{6}$/i;
 const string = (value) => typeof value === "string";
@@ -19,7 +19,7 @@ const sponsorFields = {
 const emptyTeam = { name: "", shortName: "", color: "#5c718c", logoUrl: null, score: null };
 const emptyState = {
   own: emptyTeam, opponent: emptyTeam, period: null, clock: null,
-  seconds: false, spoken: "", theme: "standard", sponsor: null, animate: false,
+  seconds: false, spoken: "", theme: "standard", sponsor: null, animate: false, large: false,
 };
 
 const template = `
@@ -27,12 +27,15 @@ const template = `
   <div class="scoreboard" hidden>
     <div class="frame">
       <div class="board" role="img">
+        <div class="trim" aria-hidden="true"><i></i><i></i><i></i></div>
         <div class="team own" aria-hidden="true">
+          <span class="team-ornament"></span>
           <img class="team-logo" referrerpolicy="no-referrer" alt="" hidden>
           <span class="team-name"></span>
           <span class="score"></span>
         </div>
         <div class="team opponent" aria-hidden="true">
+          <span class="team-ornament"></span>
           <img class="team-logo" referrerpolicy="no-referrer" alt="" hidden>
           <span class="team-name"></span>
           <span class="score"></span>
@@ -72,6 +75,7 @@ const dataFields = {
   sponsor: (value) => value === null ||
     (fieldsMatch(value, sponsorFields) && Object.keys(sponsorFields).every((key) => key in value)),
   animate: boolean,
+  large: boolean,
 };
 
 function mergeData(current, data) {
@@ -125,10 +129,11 @@ function teamNodes(root, side) {
   return { group, logo, name: group.querySelector(".team-name"), score: group.querySelector(".score") };
 }
 
-function renderTeam(nodes, team, oldTeam, fallback, animate) {
+function renderTeam(nodes, team, oldTeam, fallback, animate, large) {
+  const names = large ? [team.name, team.shortName] : [team.shortName, team.name];
+  setText(nodes.name, names[0].trim() || names[1].trim() || fallback);
   if (team !== oldTeam) {
     nodes.group.style.setProperty("--team-color", team.color);
-    setText(nodes.name, team.shortName.trim() || team.name.trim() || fallback);
     setLogo(nodes.logo, logoSource(team.logoUrl));
   }
   if (!oldTeam || team.score !== oldTeam.score) {
@@ -243,9 +248,11 @@ export default class CourtsideScoreboard extends HTMLElement {
     const ui = this.#ui;
     const data = this.#data;
     if (previous?.theme !== data.theme) ui.scoreboard.dataset.theme = data.theme;
-    renderTeam(ui.own, data.own, previous?.own, "Hem", animate);
-    renderTeam(ui.opponent, data.opponent, previous?.opponent, "Bor", animate);
-    const period = data.period === null ? "" : `P${data.period}`;
+    if (previous?.large !== data.large) ui.scoreboard.dataset.large = String(data.large);
+    ui.scoreboard.classList.toggle("long-names", data.large && Math.max(data.own.name.length, data.opponent.name.length) > 32);
+    renderTeam(ui.own, data.own, previous?.own, "Hem", animate, data.large);
+    renderTeam(ui.opponent, data.opponent, previous?.opponent, "Bor", animate, data.large);
+    const period = data.period === null ? "" : data.large ? `Period ${data.period}` : `P${data.period}`;
     setText(ui.period, period);
     ui.period.hidden = !period;
     setText(ui.clock, data.clock ?? "");

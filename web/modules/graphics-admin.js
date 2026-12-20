@@ -65,6 +65,7 @@ export async function renderGraphics(selection = "club", message = "") {
       </label>
       <p class="graphic-caption" data-saved></p>
       <div class="graphic-toolbar">
+        <label><input type="checkbox" name="large"> Stor resultatskylt</label>
         <label><input type="checkbox" name="mobile"> 320 px</label>
         <label><input type="checkbox" name="demo"> Visa testsponsor</label>
       </div>
@@ -76,6 +77,7 @@ export async function renderGraphics(selection = "club", message = "") {
       <p class="graphic-caption" data-active aria-live="polite"></p>
     </div>
     <p role="status"></p>
+    <section data-cards></section>
     <section data-intervals></section>`;
   const scope = field('[name="scope"]');
   for (const own of teams.filter(t => t.own)) scope.add(new Option("Lag · " + own.name, "teams/" + own.id));
@@ -95,6 +97,7 @@ export async function renderGraphics(selection = "club", message = "") {
   const preview = field("[data-preview]");
   const active = field("[data-active]");
   const mobile = field('[name="mobile"]');
+  const large = field('[name="large"]');
   const demo = field('[name="demo"]');
   const pair = {
     own: teamFor(match?.ownTeam.name || team?.name || getTeams().find(t => t.own)?.name || "Hemma"),
@@ -121,7 +124,7 @@ export async function renderGraphics(selection = "club", message = "") {
       preview.classList.toggle("graphic-narrow", mobile.checked);
       cleanup?.();
       cleanup = mountGraphicPreview(preview, {
-        theme: value, teams: pair, version: resolved.version,
+        theme: value, teams: pair, version: resolved.version, large: large.checked,
         sponsor: demo.checked ? {
           id: "demo", name: "Exempelsponsor", accent: "#ce9335", variant: "classic",
           logoUrl: new URL("/graphics/demo.svg", location.href).href,
@@ -131,7 +134,7 @@ export async function renderGraphics(selection = "club", message = "") {
       if (mine === generation && n === drawNumber) active.textContent = err.message;
     }
   }
-  for (const el of [theme, mobile, demo, date]) if (el) el.onchange = draw;
+  for (const el of [theme, mobile, large, demo, date]) if (el) el.onchange = draw;
   draw();
 
   async function change(button, path, method, body) {
@@ -149,6 +152,9 @@ export async function renderGraphics(selection = "club", message = "") {
     }
   }
   save.onclick = () => change(save, match ? "" : "/default", "PUT", { theme: theme.value || null });
+  if (selection === "club") {
+    cardControls(field("[data-cards]"), settings.periodCard, data.streams || []);
+  }
   if (match) return;
 
   const rules = field("[data-intervals]");
@@ -180,4 +186,87 @@ export async function renderGraphics(selection = "club", message = "") {
     };
     rules.append(form);
   }
+}
+
+// Keep on-air actions separate from the preview. Refreshing the stream list
+// must not discard an editor's unsaved theme or date choices.
+function cardControls(panel, enabled, streams) {
+  panel.innerHTML = `
+    <h3>Stor resultatskylt</h3>
+    <div class="graphic-panel">
+      <p class="graphic-caption">Visa lagens fullständiga namn, ställningen och eventuell resultatsponsor i tio sekunder. Skylten följer med i reprisen.</p>
+      <div class="graphic-toolbar">
+        <label><input type="checkbox" name="periodCard"> Visa vid varje periodstart</label>
+      </div>
+      <p class="graphic-caption" data-period-status aria-live="polite">Gäller för nya matcher i hela klubben när tavlan skickar periodnummer.</p>
+      <label>Pågående sändning<select name="cardStream"></select></label>
+      <div class="graphic-toolbar">
+        <button type="button" class="admin-pair-btn" data-show-card>Visa i sändningen · 10 s</button>
+        <button type="button" class="admin-pair-btn" data-refresh-streams>Uppdatera listan</button>
+      </div>
+      <p class="graphic-caption" data-card-status aria-live="polite"></p>
+    </div>`;
+  const field = selector => panel.querySelector(selector);
+  const period = field('[name="periodCard"]');
+  const periodStatus = field("[data-period-status]");
+  const stream = field('[name="cardStream"]');
+  const show = field("[data-show-card]");
+  const refresh = field("[data-refresh-streams]");
+  const status = field("[data-card-status]");
+  period.checked = enabled === true;
+  period.onchange = async () => {
+    period.disabled = true;
+    try {
+      const saved = await request("/period-card", "PUT", { enabled: period.checked });
+      period.checked = saved.enabled;
+      periodStatus.textContent = saved.enabled
+        ? "Sparat. Nya matcher visar skylten när tavlan skickar ett nytt periodnummer."
+        : "Sparat. Automatisk visning är av för nya matcher.";
+    } catch (err) {
+      period.checked = !period.checked;
+      periodStatus.textContent = err.message;
+    } finally {
+      period.disabled = false;
+    }
+  };
+
+  function setStreams(list) {
+    const previous = stream.value;
+    stream.replaceChildren(new Option(list.length ? "Välj sändning" : "Ingen pågående sändning", ""));
+    for (const item of list) stream.add(new Option(item.own + " – " + item.opponent, item.id));
+    if (list.some(item => item.id === previous)) stream.value = previous;
+    else if (list.length === 1) stream.selectedIndex = 1;
+    stream.disabled = !list.length;
+    stream.onchange();
+  }
+  stream.onchange = () => {
+    show.disabled = !stream.value || !CONFIG.OGRAF_ENABLED;
+    status.textContent = !CONFIG.OGRAF_ENABLED ? "OGraf är avstängt i spelaren." :
+      stream.value ? "Använder sändningens sparade tema och aktuella matchdata." : "";
+  };
+  setStreams(streams);
+  refresh.onclick = async () => {
+    show.disabled = refresh.disabled = stream.disabled = true;
+    try {
+      setStreams((await request()).streams || []);
+    } catch (err) {
+      status.textContent = err.message;
+    } finally {
+      refresh.disabled = false;
+    }
+  };
+  show.onclick = async () => {
+    const id = stream.value;
+    if (!id || show.disabled) return;
+    show.disabled = refresh.disabled = stream.disabled = true;
+    status.textContent = "Lägger in skylten …";
+    try {
+      await request("/streams/" + encodeURIComponent(id) + "/card", "POST");
+      status.textContent = "Skylten är inlagd. Den visas när tittarna når den här delen av matchen.";
+    } catch (err) {
+      status.textContent = err.message;
+    } finally {
+      show.disabled = refresh.disabled = stream.disabled = false;
+    }
+  };
 }

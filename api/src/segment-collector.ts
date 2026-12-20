@@ -3,6 +3,7 @@
  * .ts segments, and uploads them to MinIO.  Builds a VOD part-manifest on
  * stop/pause so the existing playlist-stitcher can produce index.m3u8.
  */
+import { SILENT_AFTER_S } from "../../web/modules/scoreboard-rules.js";
 import type { MinioClient } from "./minio.js";
 import type { FastifyBaseLogger } from "fastify";
 import { PartScoreboard, type SegmentScoreboard } from "./scoreboard.js";
@@ -204,6 +205,7 @@ export class SegmentCollector {
     this.running = true;
     this.logger.info(`SegmentCollector started for ${this.streamId} part ${this.partNumber}`);
     this.pollTimer = setInterval(() => this.pollOnce(), this.pollIntervalMs);
+    void this.saveScoreboard();
   }
 
   async stop(): Promise<string | null> {
@@ -238,6 +240,10 @@ export class SegmentCollector {
 
   getPartNumber(): number {
     return this.partNumber;
+  }
+
+  hasSegments(): boolean {
+    return this.segmentOrder.length > 0;
   }
 
   /** Return the ordered list of saved segments with MinIO keys and wall-clock timestamps. */
@@ -343,6 +349,18 @@ export class SegmentCollector {
     } catch (err) {
       this.logger.warn(err, `Could not save the scoreboard of ${this.streamId} part ${this.partNumber}`);
     }
+  }
+
+  markLatestCard(): Promise<string | undefined> {
+    const secondsToLiveEdge = new Map<string, number>();
+    let age = 0;
+    for (let i = this.segmentOrder.length - 1; i >= 0 && age <= SILENT_AFTER_S; i--) {
+      const { filename, duration } = this.segmentOrder[i];
+      if (runOf(filename) !== this.run) break;
+      age += duration;
+      secondsToLiveEdge.set(`p${this.partNumber}_${filename}`, age);
+    }
+    return this.scoreboard.markLatestCard(secondsToLiveEdge);
   }
 
   /** What each saved segment says about the hall's scoreboard, in order. */

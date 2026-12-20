@@ -2,7 +2,12 @@
 export const THEMES = [
   { id: "standard", name: "Standard" },
   { id: "christmas", name: "Jul" },
+  { id: "newyear", name: "Nyår" },
   { id: "easter", name: "Påsk" },
+  { id: "valentine", name: "Alla hjärtans dag" },
+  { id: "spring", name: "Vår" },
+  { id: "autumn", name: "Höst" },
+  { id: "halloween", name: "Halloween" },
 ];
 export const GRAPHIC_VERSION = "1";
 export const GRAPHIC_VERSIONS = [GRAPHIC_VERSION];

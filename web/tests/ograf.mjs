@@ -1,6 +1,7 @@
 // Run after npm run build. All HTTP requests are intercepted; no club, camera,
 // network service or viewer credentials are required.
 import { chromium, webkit } from "playwright";
+import { THEMES } from "../modules/graphic-catalog.js";
 import { build } from "esbuild";
 import { readFile } from "node:fs/promises";
 import assert from "node:assert/strict";
@@ -52,7 +53,7 @@ async function scenario(browser, mode) {
   const errors = [], events = [];
   let manifests = 0, streamCalls = 0, playlists = 0;
   const writes = [];
-  const settings = { club: { theme: "standard", intervals: [] }, teams: {}, matches: {} };
+  const settings = { club: { theme: "standard", intervals: [] }, teams: {}, matches: {}, periodCard: false };
   page.on("pageerror", error => errors.push(error.message));
   await page.route("**/*", route => {
     const req = route.request();
@@ -62,6 +63,14 @@ async function scenario(browser, mode) {
     if (path === "/api/teams") return json([own, opponent]);
     if (path.endsWith("/scoreboard")) {
       streamCalls++;
+      if (mode === "cards") {
+        // Existing viewers get a manual cue even after fetching the segment.
+        const replay = path.includes("/vod/");
+        return json({ ...fixtures, graphics: { ...fixtures.graphics, periodCard: replay },
+          cards: !replay && streamCalls > 1 ? { s1: [file] } : {},
+          recordings: streamCalls === 1 || replay ? { s1: [{ file, last: 12, changes: changes.slice(0, 4) }] } : {},
+          next: "1.1" });
+      }
       if (mode === "reconnect" && streamCalls > 1) {
         // The score arrives before the next playlist refresh succeeds.
         return json({ ...fixtures, recordings: { s1: [
@@ -93,8 +102,20 @@ async function scenario(browser, mode) {
       settings.club.intervals.push({ ...req.postDataJSON(), id: "rule" });
       return json(settings.club.intervals[0]);
     }
+    if (path === "/api/admin/graphics/period-card") {
+      assert.equal(req.method(), "PUT");
+      settings.periodCard = req.postDataJSON().enabled;
+      writes.push({ periodCard: settings.periodCard });
+      return json({ enabled: settings.periodCard });
+    }
+    if (path.match(/^\/api\/admin\/graphics\/streams\/[^/]+\/card$/)) {
+      assert.equal(req.method(), "POST");
+      writes.push({ card: path });
+      return json({ file });
+    }
     if (path === "/api/admin/graphics") return json({
-      themes: [{ id: "standard", name: "Standard" }, { id: "christmas", name: "Jul" }, { id: "easter", name: "Påsk" }],
+      themes: THEMES,
+      streams: [{ id: "s1", own: own.name, opponent: opponent.name }],
       settings,
       teams: [own, opponent], matches: [], timezone: "Europe/Stockholm",
     });
@@ -126,6 +147,26 @@ async function scenario(browser, mode) {
     }
     await graphic.locator(".board").waitFor();
     await graphic.locator(".sponsor").waitFor();
+    if (mode === "cards") {
+      const large = graphic.locator('[data-large="true"]');
+      assert.equal(await large.count(), 0);
+      await large.waitFor({ timeout: 7000 });
+      assert.equal(await large.locator(".own .team-name").textContent(), own.name);
+      assert.equal(await large.locator(".opponent .team-name").textContent(), opponent.name);
+      assert.equal(await large.locator(".sponsor").isVisible(), true);
+      assert.equal(await large.locator(".opponent .score").textContent(), "8");
+      await page.evaluate(() => { dom.video.currentTime = 10; });
+      await graphic.locator('[data-large="false"]').waitFor();
+      assert.equal(await graphic.locator(".own .team-name").textContent(), own.shortName);
+      await page.evaluate(() => { dom.video.currentTime = 9.99; });
+      await large.waitFor();
+      await page.evaluate(() => { state.isVodMode = true; showScoreboard({ vod: "s1" }); });
+      await large.waitFor();
+      assert.equal(await large.locator(".period").textContent(), "Period 2");
+      await page.evaluate(() => { dom.video.currentTime = 10.2; });
+      await graphic.locator('[data-large="false"]').waitFor();
+      return;
+    }
     if (mode === "reconnect") {
       // Simulate the player's playlist path without HLS.js, using real poll intervals.
       const failed = page.waitForEvent("requestfailed", {
@@ -243,13 +284,23 @@ async function scenario(browser, mode) {
       showAdminPage("graphics");
     });
     await graphic.locator(".board").waitFor();
-    await page.locator('#graphicsAdmin [name="theme"]').first().selectOption("easter");
     await page.locator('#graphicsAdmin [name="demo"]').check();
+    await page.locator('#graphicsAdmin [name="large"]').check();
+    for (const theme of ["standard", "christmas", "newyear", "valentine", "spring", "autumn", "halloween", "easter"]) {
+      await page.locator('#graphicsAdmin [name="theme"]').first().selectOption(theme);
+      await graphic.locator(`[data-large="true"][data-theme="${theme}"] .sponsor`).waitFor();
+    }
     await graphic.locator('[data-theme="easter"] .sponsor').waitFor();
     assert.deepEqual(writes, []);
     await page.locator("#graphicsAdmin [data-save]").click();
     await page.locator("#graphicsAdmin [data-saved]", { hasText: "Sparat val · Påsk" }).waitFor();
     assert.deepEqual(writes, ["easter"]);
+    await page.locator('[name="periodCard"]').check();
+    await page.locator("[data-period-status]", { hasText: "Sparat" }).waitFor();
+    assert.equal(await page.locator('[name="cardStream"]').inputValue(), "s1");
+    await page.locator("[data-show-card]").click();
+    await page.locator("[data-card-status]", { hasText: "inlagd" }).waitFor();
+    assert.deepEqual(writes, ["easter", { periodCard: true }, { card: "/api/admin/graphics/streams/s1/card" }]);
     const add = page.locator("#graphicsAdmin form").last();
     for (let attempt = 0; attempt < 2; attempt++) {
       await add.locator('[name="from"]').fill("2026-12-23");
@@ -272,7 +323,7 @@ async function scenario(browser, mode) {
 for (const engine of [chromium, webkit]) {
   const browser = await engine.launch();
   try {
-    for (const mode of ["off", "broken", "slow", "on", "reconnect", ...(engine === chromium ? ["measure"] : [])]) {
+    for (const mode of ["off", "broken", "slow", "on", "cards", "reconnect", ...(engine === chromium ? ["measure"] : [])]) {
       await scenario(browser, mode);
       console.log(engine.name(), mode, "OK");
     }

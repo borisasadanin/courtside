@@ -19,7 +19,7 @@ import { authHeaders } from "./auth.js";
 import { isSponsorReelPlaying } from "./sponsors.js";
 import { loadTeams, teamBadge, teamFor } from "./teams.js";
 import { playlistFragments } from "./replay-markers.js";
-import { clockText, scoreboardAt, segmentKey, spokenScoreboard } from "./scoreboard-rules.js";
+import { clockText, resultCards, scoreboardAt, segmentKey, spokenScoreboard } from "./scoreboard-rules.js";
 
 /** How often a live match asks for what is new; viewers are some 12 s behind. */
 const POLL_MS = 4000;
@@ -39,6 +39,7 @@ export function showScoreboard({ stream, vod }) {
       ? `${CONFIG.API_URL}/api/streams/${encodeURIComponent(stream)}/scoreboard`
       : `${CONFIG.API_URL}/api/vod/${encodeURIComponent(vod)}/scoreboard`,
     records: new Map(),
+    cards: new Set(),
     next: "",
     teams: null,
     frags: null,
@@ -89,6 +90,13 @@ async function fetchRecords(s) {
   s.next = answer.next ?? "";
   for (const [recording, records] of Object.entries(answer.recordings ?? {})) {
     for (const record of records) s.records.set(`${recording}/${record.file}`, record);
+  }
+  if (CONFIG.OGRAF_ENABLED) {
+    for (const [recording, files] of Object.entries(answer.cards ?? {})) {
+      for (const file of files) s.cards.add(recording + "/" + file);
+    }
+    s.periodCard = answer.graphics?.periodCard === true;
+    s.cardPlaylist = null;
   }
   if (s.records.size === 0) return;
   if (!state.hls) await fetchFragments(s);
@@ -195,14 +203,20 @@ function draw(s) {
   s.drawnAt = time;
   s.shown = shown;
   if (s.graphic && s.sponsor) s.watcher.setRow(shown ? s.graphic.sponsorRow : null);
-  const key = shown ? [shown.own, shown.opponent, shown.period, shown.clock && clockText(shown.clock)].join("|") : "";
+  const useCards = s.graphic && (s.periodCard || s.cards.size > 0);
+  if (useCards && frags && s.cardPlaylist !== frags) {
+    s.cardAt = resultCards(frags, s.records, s.cards, s.periodCard);
+    s.cardPlaylist = frags;
+  }
+  const large = !!(useCards && shown && s.cardAt(time, shown));
+  const key = shown ? [large, shown.own, shown.opponent, shown.period, shown.clock && clockText(shown.clock)].join("|") : "";
   if (s.key === key && s.lastSponsor === s.sponsor) return;
   const animate = !!s.key && played;
   s.key = key;
   s.lastSponsor = s.sponsor;
   dom.wrapper.classList.toggle("scoreboard-visible", !!shown);
   ui.bug.hidden = !!s.rendered || !shown;
-  s.graphic?.show(shown ? graphicData(s.pair, shown, s.theme, s.sponsor ?? null, animate) : null);
+  s.graphic?.show(shown ? graphicData(s.pair, shown, s.theme, s.sponsor ?? null, animate, large) : null);
   if (!shown) {
     ui.own.value = ui.opponent.value = undefined;
     return;

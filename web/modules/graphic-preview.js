@@ -8,7 +8,7 @@ function graphicTeam(team) {
 }
 
 // A local snapshot only. Never opens a stream or subscribes to sponsor events.
-export function mountGraphicPreview(container, { theme, sponsor = null, teams, version } = {}) {
+export function mountGraphicPreview(container, { theme, sponsor = null, teams, version, large = false } = {}) {
   const stage = document.createElement("div");
   stage.className = "graphic-preview";
   container.replaceChildren(stage);
@@ -21,6 +21,6 @@ export function mountGraphicPreview(container, { theme, sponsor = null, teams, v
   const player = graphicPlayer(stage, { version }, () => {}, () => {
     stage.textContent = "Förhandsvisningen kunde inte laddas.";
   });
-  player.show(graphicData(pair, example, graphicChoice({ theme }).theme, sponsor, false));
+  player.show(graphicData(pair, example, graphicChoice({ theme }).theme, sponsor, false, large));
   return () => { player.dispose(); stage.remove(); };
 }

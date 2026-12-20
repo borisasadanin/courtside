@@ -152,10 +152,10 @@ describe("graphics through the admin, live and replay routes", () => {
     const clubSimulation = await admin("POST", "/preview", { date: "2026-12-16", defaultTheme: "easter" });
     expect(clubSimulation.json()).toMatchObject({ theme: "easter", source: "club-default" });
     const menu = (await admin("GET")).json();
-    expect(menu.settings).toMatchObject({ club: { theme: "christmas" }, teams: { [team]: { theme: "standard" } } });
+    expect(menu.settings).toMatchObject({ periodCard: false, club: { theme: "christmas" }, teams: { [team]: { theme: "standard" } } });
     expect(menu).toMatchObject({
       timezone: "Europe/Stockholm",
-      themes: [{id: "standard", name: "Standard"}, {id: "christmas", name: "Jul"}, {id: "easter", name: "Påsk"}],
+      themes: expect.arrayContaining([{ id: "standard", name: "Standard" }, { id: "christmas", name: "Jul" }, { id: "easter", name: "Påsk" }]),
       teams: expect.arrayContaining([expect.objectContaining({ id: team, name: "F14" })]),
       matches: [expect.objectContaining({ id: match.id, status: "planned" })],
     });
@@ -231,6 +231,37 @@ describe("graphics through the admin, live and replay routes", () => {
     expect((await admin("POST", "/preview", { matchId: explicit.id })).json()).toMatchObject({ theme: "standard", source: "club-default" });
     const next = await platform.open({ name: "F18", deviceId: "camera-c", matchId: explicit.id });
     expect((await live(next.body.id)).json().graphics).toEqual(graphics("standard"));
+  });
+
+  it("locks the period card setting into a new recording and retains it on rejoin and replay", async () => {
+    const change = (enabled: unknown) => admin("PUT", "/period-card", { enabled });
+    expect((await change("true")).statusCode).toBe(400);
+    expect((await change(true)).json()).toEqual({ enabled: true });
+    expect((await admin("GET")).json().settings.periodCard).toBe(true);
+    expect((await new GraphicsSettingsStore(platform.storage).read()).periodCard).toBe(true);
+
+    const match = await schedule("U12");
+    const camera = { name: "U12", deviceId: "period-card", matchId: match.id };
+    const start = await platform.open(camera);
+    const id = start.body.id as string;
+    const graphics = { theme: "standard", version: GRAPHIC_VERSION, periodCard: true };
+    expect((await viewer(`/api/streams/${id}/scoreboard`)).json().graphics).toEqual(graphics);
+    expect(platform.storage.vod(id).graphics).toEqual(graphics);
+
+    expect((await change(false)).json()).toEqual({ enabled: false });
+    await saveStreamMeta(minio);
+    streamMeta.clear();
+    await restoreStreamMeta(minio);
+    expect((await viewer(`/api/streams/${id}/scoreboard`)).json().graphics).toEqual(graphics);
+    await platform.end(id);
+    const continued = await platform.open({ ...camera, resumeStreamId: id });
+    const tail = continued.body.id as string;
+    expect(platform.storage.vod(tail)).toMatchObject({ continues: id, graphics });
+    expect((await viewer(`/api/vod/${tail}/scoreboard`)).json().graphics).toEqual(graphics);
+
+    const nextMatch = await schedule("U13");
+    const next = await platform.open({ ...camera, name: "U13", deviceId: "second-camera", matchId: nextMatch.id });
+    expect(platform.storage.vod(next.body.id).graphics).toEqual({ theme: "standard", version: GRAPHIC_VERSION });
   });
 
   it("keeps names out of rule identity and rejects a merge before it moves anything", async () => {

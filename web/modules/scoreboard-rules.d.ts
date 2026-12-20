@@ -7,3 +7,4 @@ export function segmentKey(uri: unknown): string;
 export function scoreboardAt(frags: Fragment[], records: Map<string, SegmentRecord>, time: number): ShownScoreboard | null;
 export function clockText(clock: ShownClock): string;
 export function spokenScoreboard(shown: ShownScoreboard, teams: { own: string; opponent: string }): string;
+export function resultCards(frags: Fragment[], records: Map<string, SegmentRecord>, manual: Set<string>, automatic: boolean): (time: number, shown: ShownScoreboard | null) => boolean;

@@ -20,7 +20,9 @@ interface Answer {
   /** As on the match's cards: the club's own team and the opponent. */
   teams: { own: string | null; opponent: string | null };
   graphics: GraphicChoice;
-  recordings: Record<string, SegmentScoreboard[]>;
+  recordings: Record<string, Omit<SegmentScoreboard, "card">[]>;
+  /** Every manually marked segment, independently of the live scoreboard cursor. */
+  cards?: Record<string, string[]>;
   /** Live: send it back as `after` to get only what is new. */
   next?: string;
 }
@@ -31,6 +33,14 @@ function send(request: FastifyRequest, reply: FastifyReply, answer: Answer): Fas
   reply.type("application/json").header("Cache-Control", "no-store").header("Vary", "Accept-Encoding");
   if (body.length < GZIP_FROM || !/\bgzip\b/.test(String(request.headers["accept-encoding"] ?? ""))) return reply.send(body);
   return reply.header("Content-Encoding", "gzip").send(gzipSync(body));
+}
+
+function markedFiles(records: SegmentScoreboard[]): string[] {
+  return records.filter((record) => record.card === true).map(({ file }) => file);
+}
+
+function publicScores(records: SegmentScoreboard[]): Answer["recordings"][string] {
+  return records.map(({ file, last, changes }) => ({ file, last, changes }));
 }
 
 export default async function scoreboardRoutes(app: FastifyInstance): Promise<void> {
@@ -47,10 +57,12 @@ export default async function scoreboardRoutes(app: FastifyInstance): Promise<vo
     // "<part>.<how many>". Of another part, or more than there is: from the beginning.
     const [, ofPart, count] = /^(\d{1,6})\.(\d{1,9})$/.exec(String(request.query.after ?? "")) ?? [];
     const from = Number(ofPart) === part && Number(count) <= all.length ? Number(count) : 0;
+    const cards = markedFiles(all);
     return send(request, reply, {
       teams: { own: meta.homeTeam ?? null, opponent: meta.awayTeam ?? null },
       graphics: savedGraphics(meta.graphics),
-      recordings: { [id]: all.slice(from) },
+      recordings: { [id]: publicScores(all.slice(from)) },
+      ...(cards.length > 0 && { cards: { [id]: cards } }),
       next: `${part}.${all.length}`,
     });
   });
@@ -63,15 +75,20 @@ export default async function scoreboardRoutes(app: FastifyInstance): Promise<vo
       const film = recordingsOfFilm(await minio.readVodIndex(), id);
       if (film.length === 0) return reply.code(404).send({ error: "Recording not found" });
       const recordings: Answer["recordings"] = {};
+      const cards: NonNullable<Answer["cards"]> = {};
       for (const recording of film) {
         const parts = Math.max(0, ...(recording.pauses ?? []).map((p) => p.n)) + 1;
         const records = await Promise.all(Array.from({ length: parts }, (_, i) => readScoreboard(minio, recording.id, i + 1)));
-        recordings[recording.id] = records.flat();
+        const all = records.flat();
+        recordings[recording.id] = publicScores(all);
+        const marked = markedFiles(all);
+        if (marked.length > 0) cards[recording.id] = marked;
       }
       return send(request, reply, {
         teams: { own: film[0].homeTeam || null, opponent: film[0].awayTeam || null },
         graphics: savedGraphics(film[0].graphics),
         recordings,
+        ...(Object.keys(cards).length > 0 && { cards }),
       });
     } catch (err) {
       request.log.error(err, "Failed to read the scoreboard");

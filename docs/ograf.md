@@ -11,6 +11,8 @@ Införandeplan och provpunkter finns i [epic #338](https://github.com/borisasada
 
 ## Klubbens val
 
+Välj Standard eller ett av sju säsongsteman. Jul, Nyår, Påsk, Alla hjärtans dag, Vår, Höst och Halloween fungerar både i hörnet och på den stora resultatskylten. [Se alla teman med fiktiva lag och sponsorer](ograf-teman.png).
+
 Under **Grafik** kan du välja klubb, lag eller sparad match. Prova bredden 320 px, med och utan en fiktiv sponsor. Spara temat separat från datumreglerna. Båda änddatumen räknas i klubbens tidszon. Lägg upp nya datum för påsken varje år. Två regler på samma nivå och för samma ägare får inte överlappa.
 
 Vid start väljs första tillämpliga regel i följande ordning.
@@ -23,6 +25,16 @@ Vid start väljs första tillämpliga regel i följande ordning.
 6. Standard
 
 **Ärv** lämnar valet till nästa regel. **Standard** är ett uttryckligt val. Datumregler ändrar inte påbörjade matcher. Filmens första inspelning bestämmer tema och paketversion. En decemberrepris behåller alltså jultemat i april. Vid byte till telefonens inspelning bevaras stilen. Om det saknas tidsdata för de nya segmenten visas ingen tavla förrän sådana data finns.
+
+## Stor resultatskylt
+
+1. Öppna **Hantera → Grafik**. Kryssa i **Stor resultatskylt** i förhandsvisningen för att se hela lagnamnen, poängen, perioden och matchklockan. Prova även **Visa testsponsor**. Inget av dessa två val skickas till tittarna.
+2. Välj **Hela klubben** i **Gäller för**. Under **Stor resultatskylt** finns två sätt att visa skylten.
+   - **Visa vid varje periodstart** sparar en klubbinställning direkt. Den är från början avstängd och gäller nya matcher. Skylten visas vid det första kända periodnumret och när tavlan rapporterar en ny period, även förlängning. Om hallen byter period innan spelet börjar visas skylten då.
+   - **Visa i sändningen · 10 s** lägger in skylten direkt på den valda sändningens senaste segment med aktuella poäng. Välj rätt sändning när flera lag spelar. Om en match precis har startat, välj **Uppdatera listan**. Det manuella valet fungerar oavsett om automatiken är på.
+3. Tittarna ser skylten i tio sekunder av videon i stället för hörntavlan. Därefter återgår grafiken till hörnet. Det krävs läsbara poäng för båda lagen. Skylten använder samma resultatsponsor som hörntavlan, om en sådan är tilldelad.
+
+Tidpunkten följer filmen vid paus, spolning och ordinarie HLS-repris. En markering hör till sitt videosegment och flyttas inte till nya segment om filmen ersätts med en telefoninspelning utan motsvarande poängdata.
 
 ## Sponsring
 
@@ -43,10 +55,11 @@ npm run build
 npm test
 (cd web && npx playwright install chromium webkit)
 npm run test:ograf --prefix web
+(cd web && node tests/ograf-themes.mjs)
 node web/tests/ograf-hls.mjs
 ```
 
-Sista provet kräver Google Chrome och FFmpeg med libx264. Det genererar själv en 30 fps-film och sju tvåsekunderssegment. Ingen klubb eller extern inloggning behövs. [Referensbilden](ograf-reference.png) visar den befintliga tavlan vid 320 px. För att återskapa den, kör HLS-provet med `--refresh-reference`.
+Temaprovet kontrollerar båda formaten vid 320 och 1 280 pixlar i Chromium och WebKit. Lägg till `--refresh-gallery` i det provet för att spara en ny bildöversikt. Sista provet kräver Google Chrome och FFmpeg med libx264. Det genererar själv en 30 fps-film och sju tvåsekunderssegment. Ingen klubb eller extern inloggning behövs. [Referensbilden](ograf-reference.png) visar den befintliga tavlan vid 320 px. För att återskapa den, kör HLS-provet med `--refresh-reference`.
 
 | Prov | Förväntat resultat |
 | --- | --- |

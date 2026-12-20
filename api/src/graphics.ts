@@ -4,7 +4,7 @@ import { clubDate, isMatchDate } from "./matches.js";
 
 export { GRAPHIC_VERSION, THEMES };
 
-export type GraphicChoice = { theme: string; version: string };
+export type GraphicChoice = { theme: string; version: string; periodCard?: true };
 export type GraphicSource = "match" | "team-interval" | "team-default" | "club-interval" | "club-default" | "standard";
 export type GraphicInterval = { id: string; theme: string; from: string; to: string };
 export type GraphicOwner = { theme: string | null; intervals: GraphicInterval[] };
@@ -12,6 +12,7 @@ export interface GraphicSettings {
   club: GraphicOwner;
   teams: Record<string, GraphicOwner>;
   matches: Record<string, string>;
+  periodCard?: boolean;
 }
 
 export const GRAPHICS_KEY = "config/graphics.json";
@@ -34,7 +35,9 @@ export function checkedDate(date: unknown): string {
 
 /** A missing choice belongs to an older recording. Keep explicit versions even after upgrades. */
 export function savedGraphics(choice?: GraphicChoice): GraphicChoice {
-  return choice ? { theme: choice.theme, version: choice.version } : { theme: "standard", version: GRAPHIC_VERSION };
+  return choice ? {
+    theme: choice.theme, version: choice.version, ...(choice.periodCard === true && { periodCard: true }),
+  } : { theme: "standard", version: GRAPHIC_VERSION };
 }
 
 interface GraphicContext {
@@ -54,6 +57,7 @@ export function resolveGraphics(settings: GraphicSettings, { match, teamId, at, 
   const during = (owner?: GraphicOwner) => owner?.intervals.find((rule) => rule.from <= date && date <= rule.to);
   const found = (theme: string, source: GraphicSource, ruleId?: string) => ({
     theme, version: GRAPHIC_VERSION, date, source, ...(ruleId && { ruleId }),
+    ...(settings.periodCard === true && { periodCard: true as const }),
   });
   const teamInterval = during(team);
   const clubInterval = during(settings.club);
@@ -131,6 +135,13 @@ export class GraphicsSettingsStore {
       onReadError(err);
       return empty;
     })));
+  }
+
+  async setPeriodCard(enabled: boolean): Promise<void> {
+    return this.exclusive(async () => {
+      const before = await this.read();
+      await this.save({ ...before, periodCard: enabled });
+    });
   }
 
   async setDefault(teamId: string | null, theme: unknown, check: Check): Promise<string | null> {

@@ -102,3 +102,40 @@ export function spokenScoreboard(shown, teams) {
   if (shown.clock) parts.push("matchklocka " + clockText(shown.clock));
   return parts.join(", ");
 }
+
+// Index cues once per playlist/data change. Keep the fragment objects, since
+// hls.js can still adjust their starts as it aligns video timestamps.
+export function resultCards(frags, records, manual, automatic) {
+  const cues = [];
+  const periods = new Set();
+  let feed, first;
+  for (const frag of frags) {
+    const key = segmentKey(frag.uri);
+    const next = feedOf(key);
+    if (next !== feed) {
+      feed = next;
+      first = frag;
+    }
+    if (manual.has(key)) cues.push({ frag, feed, first, offset: 0 });
+    if (!automatic) continue;
+    for (const [offset, field, period] of records.get(key)?.changes ?? []) {
+      // Every segment repeats the hall's current figures. A lost reading or a
+      // resumed recording in the same period must not restart the card.
+      if (field !== "period" || !Number.isInteger(period) || period < 1 || periods.has(period)) continue;
+      periods.add(period);
+      cues.push({ frag, feed, first, offset, period });
+    }
+  }
+
+  return (time, shown) => {
+    if (!shown || shown.own === null || shown.opponent === null) return false;
+    const here = indexAt(frags, time);
+    if (here < 0) return false;
+    const now = feedOf(segmentKey(frags[here].uri));
+    return cues.some(cue => {
+      if (cue.feed !== now || (cue.period && cue.period !== shown.period)) return false;
+      const start = Math.max(cue.first.start, cue.frag.start + cue.offset);
+      return time >= start && time < start + 10;
+    });
+  };
+}
