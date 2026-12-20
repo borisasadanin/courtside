@@ -203,7 +203,7 @@ export default `
 
 @keyframes point-scored {
   0%, 20% { background: #fff; color: #141c27; }
-  100% { background: var(--score-face); color: #fff; }
+  100% { background: var(--score-face); color: var(--score-ink, #fff); }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -29,10 +29,12 @@ for (const engine of [chromium, webkit]) {
       return route.fulfill({ path: prefix + folder + path });
     });
     await page.goto("https://courtside.test/");
-    await page.evaluate(async themes => {
+    const examples = await page.evaluate(async themes => {
       customElements.define("test-board", (await import("/scoreboard.js")).default);
+      const examples = [];
       for (const { id, name } of themes) {
         const data = await (await fetch("/examples/" + id + ".json")).json();
+        examples.push(data);
         const item = document.createElement("article");
         const title = document.createElement("h2");
         title.textContent = name;
@@ -45,35 +47,110 @@ for (const engine of [chromium, webkit]) {
         await el.playAction({ goto: 0 });
         await Promise.all([...el.shadowRoot.querySelectorAll("img[src]")].map(img => img.decode()));
       }
+      return examples;
     }, THEMES);
     if (engine === chromium && process.argv.includes("--refresh-gallery")) {
       await page.screenshot({ path: "../docs/ograf-teman.png", fullPage: true });
     }
-    // Include long names, with and without team badges, in the smallest preview.
-    for (const width of [320, 1280]) {
-      for (const large of [true, false]) {
-        const failures = await page.evaluate(async ({ width, large }) => {
-          const errors = [];
-          for (const [i, el] of [...document.querySelectorAll("test-board")].entries()) {
-            const stage = el.parentElement;
-            stage.style.width = width + "px";
-            const name = "Stockholms Basketklubb Östra Skärgården Flickor U16 Lag Blå";
-            await el.updateAction({ data: { large, own: { name, ...(i % 2 && { logoUrl: null }) },
-              opponent: { name, ...(i % 2 && { logoUrl: null }) } } });
-            const root = el.shadowRoot;
-            const stageBox = stage.getBoundingClientRect();
-            for (const item of root.querySelectorAll(".team-name, .score, .sponsor:not([hidden]), .board")) {
-              const rect = item.getBoundingClientRect();
-              if (rect.top < stageBox.top - 1 || rect.bottom > stageBox.bottom + 1 ||
-                  rect.left < stageBox.left - 1 || rect.right > stageBox.right + 1 ||
-                  (large && item.matches(".team-name") && (item.textContent !== name || item.scrollWidth > item.clientWidth + 1))) {
-                errors.push([stage.previousSibling.textContent, item.className, rect.bottom - stageBox.bottom]);
+    for (const [width, height] of [[320, 180], [1280, 720]]) {
+      for (const withSponsor of [true, false]) {
+        for (const mode of ["corner", "large", "large with long names"]) {
+          const failures = await page.evaluate(async ({ width, height, withSponsor, mode, examples }) => {
+            const errors = [];
+            const large = mode !== "corner";
+            const longName = "Stockholms Basketklubb Östra Skärgården Flickor U16 Lag Blå";
+            const fallbackSponsor = examples.find(data => data.sponsor).sponsor;
+            const contains = (outer, inner) =>
+              inner.left >= outer.left - 1 && inner.right <= outer.right + 1 &&
+              inner.top >= outer.top - 1 && inner.bottom <= outer.bottom + 1;
+            const overlaps = (a, b) =>
+              Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 &&
+              Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1;
+
+            for (const [i, el] of [...document.querySelectorAll("test-board")].entries()) {
+              const stage = el.parentElement;
+              stage.style.width = width + "px";
+              stage.style.height = height + "px";
+              const { theme, own, opponent, sponsor } = examples[i];
+              const report = message => errors.push(theme + ": " + message);
+              // Cover long names both with and without team badges.
+              const longNames = mode === "large with long names";
+              const teams = [own, opponent].map(team => longNames
+                ? { ...team, name: longName, logoUrl: i % 2 ? null : team.logoUrl }
+                : team);
+              await el.updateAction({ data: {
+                large, own: teams[0], opponent: teams[1],
+                sponsor: withSponsor ? sponsor ?? fallbackSponsor : null,
+              } });
+              const root = el.shadowRoot;
+              // The board reveals newly added logos in their load handlers.
+              await Promise.all([...root.querySelectorAll("img[src]")].map(img =>
+                img.hidden
+                  ? Promise.all([img.decode(), new Promise(resolve => img.addEventListener("load", resolve, { once: true }))])
+                  : img.decode()));
+              const stageBox = stage.getBoundingClientRect();
+              const visibleBox = (selector, container) => {
+                const item = root.querySelector(selector);
+                const rect = item.getBoundingClientRect();
+                if (!rect.width || !rect.height || getComputedStyle(item).visibility !== "visible") {
+                  report(selector + " is hidden");
+                  return null;
+                }
+                if (!contains(container, rect)) report(selector + " extends outside its container");
+                if (item.matches(".team-name, .score, .period, .clock")) {
+                  const text = document.createRange();
+                  text.selectNodeContents(item);
+                  if (item.scrollWidth > item.clientWidth + 1 || !contains(container, text.getBoundingClientRect())) {
+                    report(selector + " has clipped text");
+                  }
+                }
+                return rect;
+              };
+              const checkOverlap = (items) => {
+                for (const [index, [name, box]] of items.entries()) {
+                  for (const [otherName, otherBox] of items.slice(index + 1)) {
+                    if (box && otherBox && overlaps(box, otherBox)) report(name + " overlaps " + otherName);
+                  }
+                }
+              };
+
+              const board = visibleBox(".board", stageBox);
+              if (!board) continue;
+              const selectors = [".period", ".clock"];
+              if (theme !== "standard") {
+                const scene = visibleBox(".season-art svg", board);
+                if (scene && (large ? scene.width < board.width * .95 : scene.width > board.width / 5)) {
+                  report("wrong artwork size for " + mode);
+                }
+                if (!large) selectors.push(".season-art");
+              } else if (root.querySelector(".season-art svg")) {
+                report("unexpected seasonal artwork on Standard");
+              }
+              for (const [side, team] of [[".own", teams[0]], [".opponent", teams[1]]]) {
+                const name = side + " .team-name";
+                selectors.push(name, side + " .score");
+                if (team.logoUrl) selectors.push(side + " .team-logo");
+                if (root.querySelector(name).textContent !== (large ? team.name : team.shortName)) {
+                  report(name + " shows unexpected text");
+                }
+              }
+              checkOverlap(selectors.map(selector => [selector, visibleBox(selector, board)]));
+
+              if (withSponsor) {
+                const sponsorBox = visibleBox(".sponsor", stageBox);
+                checkOverlap([[".board", board], [".sponsor", sponsorBox]]);
+                if (sponsorBox) {
+                  checkOverlap([".sponsor-logo", ".sponsor-copy"].map(selector =>
+                    [selector, visibleBox(selector, sponsorBox)]));
+                }
+              } else if (root.querySelector(".sponsor").getClientRects().length) {
+                report("sponsor is visible without sponsor data");
               }
             }
-          }
-          return errors;
-        }, { width, large });
-        assert.deepEqual(failures, [], engine.name() + " " + width + " large=" + large + " " + JSON.stringify(failures));
+            return errors;
+          }, { width, height, withSponsor, mode, examples });
+          assert.deepEqual(failures, [], `${engine.name()} ${width}x${height} ${mode} sponsor=${withSponsor}`);
+        }
       }
     }
     console.log(engine.name(), THEMES.length, "themes OK");

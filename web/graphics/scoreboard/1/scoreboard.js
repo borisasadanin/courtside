@@ -1,4 +1,5 @@
 import style from "./style.js";
+import { seasonArt } from "./season-art.js";
 
 const themes = ["standard", "christmas", "newyear", "easter", "valentine", "spring", "autumn", "halloween"];
 const variants = ["classic", "premium"];
@@ -27,15 +28,13 @@ const template = `
   <div class="scoreboard" hidden>
     <div class="frame">
       <div class="board" role="img">
-        <div class="trim" aria-hidden="true"><i></i><i></i><i></i></div>
+        <div class="season-art" aria-hidden="true"></div>
         <div class="team own" aria-hidden="true">
-          <span class="team-ornament"></span>
           <img class="team-logo" referrerpolicy="no-referrer" alt="" hidden>
           <span class="team-name"></span>
           <span class="score"></span>
         </div>
         <div class="team opponent" aria-hidden="true">
-          <span class="team-ornament"></span>
           <img class="team-logo" referrerpolicy="no-referrer" alt="" hidden>
           <span class="team-name"></span>
           <span class="score"></span>
@@ -167,6 +166,7 @@ export default class CourtsideScoreboard extends HTMLElement {
     const ui = {
       scoreboard: root.querySelector(".scoreboard"),
       board: root.querySelector(".board"),
+      art: root.querySelector(".season-art"),
       own: teamNodes(root, ".own"),
       opponent: teamNodes(root, ".opponent"),
       time: root.querySelector(".time"),
@@ -247,7 +247,10 @@ export default class CourtsideScoreboard extends HTMLElement {
   #render(previous, animate) {
     const ui = this.#ui;
     const data = this.#data;
-    if (previous?.theme !== data.theme) ui.scoreboard.dataset.theme = data.theme;
+    if (previous?.theme !== data.theme || previous?.large !== data.large) {
+      ui.scoreboard.dataset.theme = data.theme;
+      ui.art.innerHTML = seasonArt(data.theme, data.large);
+    }
     if (previous?.large !== data.large) ui.scoreboard.dataset.large = String(data.large);
     ui.scoreboard.classList.toggle("long-names", data.large && Math.max(data.own.name.length, data.opponent.name.length) > 32);
     renderTeam(ui.own, data.own, previous?.own, "Hem", animate, data.large);
