@@ -28,6 +28,7 @@ function resolveApiUrl() {
 }
 
 export const CONFIG = {
+  OGRAF_ENABLED: window.COURTSIDE_CONFIG?.ograf === true,
   // Backend API URL
   API_URL: resolveApiUrl(),
 

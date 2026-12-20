@@ -892,7 +892,19 @@ function onVolumeChange() {
   onMuteChangedByViewer();
 }
 
+let screenFocus = null;
+function leaveExpandedPlayer() {
+  if (!dom.wrapper.classList.contains("expanded-player")) return false;
+  dom.wrapper.classList.remove("expanded-player");
+  document.documentElement.classList.remove("player-expanded");
+  screenFocus?.focus({ preventScroll: true });
+  screenFocus = null;
+  updateFullscreenButton();
+  return true;
+}
+
 function toggleFullscreen() {
+  if (leaveExpandedPlayer()) return;
   if (document.fullscreenElement || document.webkitFullscreenElement) {
     (document.exitFullscreen || document.webkitExitFullscreen).call(document);
     return;
@@ -914,6 +926,16 @@ function toggleFullscreen() {
 }
 
 function enterNativeVideoFullscreen() {
+  if (dom.playerView.classList.contains("hidden")) return;
+  if (dom.wrapper.classList.contains("has-scoreboard")) {
+    screenFocus = document.activeElement;
+    dom.wrapper.classList.add("expanded-player");
+    document.documentElement.classList.add("player-expanded");
+    dom.fullscreenBtn.focus({ preventScroll: true });
+    updateFullscreenButton();
+    showControls();
+    return;
+  }
   if (dom.video.webkitEnterFullscreen) {
     try { dom.video.webkitEnterFullscreen(); } catch (_) {}
   }
@@ -921,10 +943,12 @@ function enterNativeVideoFullscreen() {
 
 function updateFullscreenButton() {
   const isFs = !!(
+    dom.wrapper.classList.contains("expanded-player") ||
     document.fullscreenElement ||
     document.webkitFullscreenElement ||
     dom.video.webkitDisplayingFullscreen
   );
+  dom.fullscreenBtn.setAttribute("aria-label", isFs ? "Lämna helskärm" : "Helskärm");
   dom.iconFsEnter.style.display = isFs ? "none" : "block";
   dom.iconFsExit.style.display = isFs ? "block" : "none";
 }
@@ -1318,6 +1342,7 @@ export function openPlayer(hlsUrl, name, streamId, dvrUrl) {
   // Guard: don't re-open the same stream
   if (state.currentStreamId === streamId && !dom.playerView.classList.contains("hidden")) return;
 
+  leaveExpandedPlayer();
   // Opening the player is usually a click: the chance to allow the resume
   // chime, and sound in the video on iOS (#104)
   unlockResumeSignal();
@@ -1618,6 +1643,7 @@ function onVodEnded() {
  * start clips (#168).
  */
 export function openVodPlayer(hlsUrl, title, vodId, { startAt = 0 } = {}) {
+  leaveExpandedPlayer();
   // Usually a click: the chance for sound on iOS, also when start clips
   // play first and the replay itself starts later (#104, #168)
   unlockVideoSound();
@@ -1662,6 +1688,7 @@ export function openVodPlayer(hlsUrl, title, vodId, { startAt = 0 } = {}) {
  * Delegates tab-restoration to the orchestrator callback.
  */
 export function closePlayer() {
+  leaveExpandedPlayer();
   vodSponsors = null;
   vodLoad++;
   cancelSponsorReel();
@@ -1821,7 +1848,7 @@ function bindPlayerEvents() {
         }
         break;
       case "Escape":
-        closePlayer();
+        if (!leaveExpandedPlayer()) closePlayer();
         break;
     }
   });

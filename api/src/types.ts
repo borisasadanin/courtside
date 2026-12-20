@@ -1,3 +1,5 @@
+import type { GraphicChoice } from "./graphics.js";
+
 export interface StreamInfo {
   id: string;
   /** Identifies this particular start on the stream, including a rejoin (#307). */
@@ -164,4 +166,6 @@ export interface VodEntry {
   gaps?: RecordingGap[];
   /** Its replay is made from this local recording of the camera's, since then (#292). */
   localRecording?: { id: string; at: string };
+  /** The theme and package version locked when filming began. */
+  graphics?: GraphicChoice;
 }

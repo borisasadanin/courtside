@@ -8,6 +8,7 @@
 import { gzipSync } from "node:zlib";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { requireViewerAuth } from "../auth.js";
+import { savedGraphics, type GraphicChoice } from "../graphics.js";
 import { recordingsOfFilm } from "../films.js";
 import { readScoreboard, type SegmentScoreboard } from "../scoreboard.js";
 import { collectors, minio, streamMeta } from "../state.js";
@@ -18,6 +19,7 @@ const GZIP_FROM = 2048;
 interface Answer {
   /** As on the match's cards: the club's own team and the opponent. */
   teams: { own: string | null; opponent: string | null };
+  graphics: GraphicChoice;
   recordings: Record<string, SegmentScoreboard[]>;
   /** Live: send it back as `after` to get only what is new. */
   next?: string;
@@ -47,6 +49,7 @@ export default async function scoreboardRoutes(app: FastifyInstance): Promise<vo
     const from = Number(ofPart) === part && Number(count) <= all.length ? Number(count) : 0;
     return send(request, reply, {
       teams: { own: meta.homeTeam ?? null, opponent: meta.awayTeam ?? null },
+      graphics: savedGraphics(meta.graphics),
       recordings: { [id]: all.slice(from) },
       next: `${part}.${all.length}`,
     });
@@ -65,7 +68,11 @@ export default async function scoreboardRoutes(app: FastifyInstance): Promise<vo
         const records = await Promise.all(Array.from({ length: parts }, (_, i) => readScoreboard(minio, recording.id, i + 1)));
         recordings[recording.id] = records.flat();
       }
-      return send(request, reply, { teams: { own: film[0].homeTeam || null, opponent: film[0].awayTeam || null }, recordings });
+      return send(request, reply, {
+        teams: { own: film[0].homeTeam || null, opponent: film[0].awayTeam || null },
+        graphics: savedGraphics(film[0].graphics),
+        recordings,
+      });
     } catch (err) {
       request.log.error(err, "Failed to read the scoreboard");
       return reply.code(500).send({ error: "Failed to load the scoreboard" });

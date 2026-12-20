@@ -50,13 +50,17 @@ const NO_SURFACES = Object.freeze({ teamName: "", surfaces: Object.freeze({}), o
  * Only surfaces that are on and have someone to show are in it. Never
  * rejects: an error is no surfaces, and the match plays as if there were none.
  */
-export async function fetchSurfaces({ stream, vod, match } = {}) {
+export async function fetchSurfaces({ stream, vod, match } = {}, { signal, fresh } = {}) {
   try {
     const q = new URLSearchParams();
     if (stream) q.set("stream", stream);
     if (vod) q.set("vod", vod);
     if (match) q.set("match", match);
-    const res = await fetch(`${CONFIG.API_URL}/api/sponsors?${q}`, { headers: authHeaders() });
+    const res = await fetch(`${CONFIG.API_URL}/api/sponsors?${q}`, {
+      headers: authHeaders(),
+      signal,
+      ...(fresh && { cache: "no-store" }),
+    });
     if (!res.ok) return NO_SURFACES;
     const body = await res.json();
     if (!body || typeof body.surfaces !== "object" || body.surfaces === null) return NO_SURFACES;

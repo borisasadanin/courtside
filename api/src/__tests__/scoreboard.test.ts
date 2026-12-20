@@ -10,6 +10,7 @@ import { SegmentCollector } from "../segment-collector.js";
 import { collectors, initServices, streamMeta } from "../state.js";
 import scoreboardRoutes from "../routes/scoreboard-routes.js";
 import { config } from "../config.js";
+import { GRAPHIC_VERSION } from "../graphics.js";
 import { segment, sei } from "./scoreboard-fakes.js";
 
 /** Everything the phone says, nothing of it new. */
@@ -175,7 +176,7 @@ describe("the API", () => {
   it("gives a live match what is new since last time", async () => {
     streamMeta.set("s1", { name: "", createdAt: "", partNumber: 1, periodNumber: 1, completedParts: [], homeTeam: "Hemmalaget", awayTeam: "Gästerna" });
     const ask = async (after = "") => (await app.inject({ url: `/api/streams/s1/scoreboard?after=${after}`, headers: VIEWER })).json();
-    expect(await ask()).toEqual({ teams: { own: "Hemmalaget", opponent: "Gästerna" }, recordings: { s1: [] }, next: "0.0" });
+    expect(await ask()).toEqual({ teams: { own: "Hemmalaget", opponent: "Gästerna" }, graphics: { theme: "standard", version: GRAPHIC_VERSION }, recordings: { s1: [] }, next: "0.0" });
 
     const c = collector();
     collectors.set("s1", c);
@@ -211,6 +212,7 @@ describe("the API", () => {
     const res = await app.inject({ url: "/api/vod/s1/scoreboard", headers: { ...VIEWER, "accept-encoding": "gzip, br" } });
     expect(res.headers["content-encoding"]).toBe("gzip");
     const answer = JSON.parse(gunzipSync(res.rawPayload).toString());
+    expect(answer.graphics).toEqual({ theme: "standard", version: GRAPHIC_VERSION });
     expect(answer.recordings.s1).toHaveLength(61);
     expect(answer.recordings.s2).toEqual([]);
     expect((await app.inject({ url: "/api/vod/s1/scoreboard", headers: VIEWER })).json()).toEqual(answer);

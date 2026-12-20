@@ -61,6 +61,8 @@ describe("migration from v0.8 (#123)", () => {
     // Clips on, as in v0.8; every new surface off.
     expect(Object.entries(s.surfaces).filter(([, on]) => on).map(([id]) => id)).toEqual(["start", "p1", "p2", "p3", "ot", "end"]);
     expect(s.seasonStart).toBeUndefined();
+    expect(s.surfaces.scoreboard).toBe(false);
+    expect(s.packages.every((p) => !p.surfaces.includes("scoreboard"))).toBe(true);
     // Nothing is written by reading.
     expect(storage.uploadBuffer).not.toHaveBeenCalled();
     expect(storage.files.get(SPONSORS_KEY)?.body).toBe(V081_FILE);
@@ -118,6 +120,8 @@ describe("migration from v0.8 (#123)", () => {
   it("starts empty with the default packages", async () => {
     const registry = new SponsorRegistry(memoryStorage());
     expect(registry.snapshot().packages).toEqual(DEFAULT_PACKAGES);
+    expect(registry.snapshot().surfaces.scoreboard).toBe(false);
+    expect(registry.snapshot().packages.every((p) => !p.surfaces.includes("scoreboard"))).toBe(true);
     await registry.ready();
     const s = registry.snapshot();
     expect(s).toMatchObject({ version: 2, clips: [], sponsors: [] });

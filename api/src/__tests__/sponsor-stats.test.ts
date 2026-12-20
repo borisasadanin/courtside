@@ -15,8 +15,9 @@ import rateLimit from "@fastify/rate-limit";
 import { Writable } from "node:stream";
 import { initServices, sponsors, sponsorStats, streamMeta } from "../state.js";
 import { createViewerToken } from "../auth.js";
-import { SPONSORS_KEY } from "../sponsors.js";
+import { SPONSORS_KEY, migrate } from "../sponsors.js";
 import sponsorRoutes from "../routes/sponsor-routes.js";
+import { buildReport, readSeasonFiles } from "../sponsor-report.js";
 import {
   SponsorStats,
   seasonOf,
@@ -203,6 +204,67 @@ describe("POST /api/sponsors/events (#138)", () => {
     expect((await send(event({ surface: "corner", kind: "seen", stream: undefined, vod: "v1", mode: "replay" }))).statusCode).toBe(204);
     expect(sponsorStats.counts("s1")!.sponsors[ICA].surfaces.corner.live).toMatchObject({ viewers: 1, seen: 1, starts: 0 });
     expect(sponsorStats.counts("v1")!.sponsors[ICA].surfaces.corner.replay).toMatchObject({ viewers: 1, seen: 1 });
+  });
+
+  it("validates result exposures against the playing media and keeps both modes and surfaces separate", async () => {
+    const seed = migrate(JSON.parse(V081_FILE));
+    const ica = seed.sponsors.find((s) => s.id === ICA)!;
+    ica.packageId = "platinum";
+    ica.logoType = "image/png";
+    seed.packages.find((p) => p.id === "platinum")!.surfaces.push("scoreboard");
+    seed.surfaces.corner = true;
+    storage.files.set(SPONSORS_KEY, { body: JSON.stringify(seed), type: "application/json" });
+    initServices({} as never, storage as never, {} as never);
+    const stream = streamMeta.get("s1")!;
+    stream.wasLive = true;
+    stream.matchId = "match-s1";
+    storage.vods.push({ id: "s1", matchId: "match-s1", createdAt: stream.createdAt, stoppedAt: "2026-11-20T19:00:00Z" });
+    storage.vods.push({ id: "unfinished", matchId: "match-s1", createdAt: stream.createdAt });
+
+    const seen = event({ surface: "scoreboard", kind: "seen" });
+    const replay = { ...seen, stream: undefined, vod: "s1", mode: "replay" };
+    expect((await send(seen)).statusCode).toBe(404);
+    await sponsors.setSurfaces({ scoreboard: true });
+    for (const [payload, status] of [
+      [{ ...seen, kind: "sound" }, 400],
+      [{ ...seen, mode: "replay" }, 400],
+      [{ ...replay, mode: "live" }, 400],
+      [{ ...seen, match: "wrong" }, 404],
+      [{ ...seen, vod: "s1" }, 404],
+      [{ ...seen, stream: undefined, match: "match-s1" }, 404],
+      [{ ...replay, vod: "unfinished" }, 404],
+      [{ ...seen, sponsorId: PIZZA }, 404],
+    ] as const) expect((await send(payload)).statusCode).toBe(status);
+    expect(sponsorStats.size).toBe(0);
+
+    expect((await send({ ...seen, surface: "corner" })).statusCode).toBe(204);
+    expect((await send(seen)).statusCode).toBe(204);
+    expect((await send(seen)).statusCode).toBe(204);
+    expect((await send({ ...seen, viewerId: "other-viewer-23" })).statusCode).toBe(204);
+    stream.stoppedAt = "2026-11-20T19:00:00Z";
+    expect((await send(seen)).statusCode).toBe(404);
+    expect((await send(replay)).statusCode).toBe(204);
+    expect((await send(replay)).statusCode).toBe(204);
+
+    await sponsorStats.flush();
+    const file = storage.files.get("stats/sponsors/2026/match-s1.json")!;
+    expect(file.body.toString()).not.toContain("viewer-secret-1234");
+    const report = buildReport(await readSeasonFiles(storage, "2026"), { id: ICA, name: "ICA Maxi" }, "2026");
+    expect(report.matches[0].viewers).toEqual({ live: 2, replay: 1 });
+    expect(report.surfaces).toMatchObject([
+      { id: "corner", live: { seen: 1 }, replay: { seen: 0 } },
+      { id: "scoreboard", label: "Resultatraden", live: { seen: 2 }, replay: { seen: 1 } },
+    ]);
+    initServices({} as never, storage as never, {} as never);
+    expect((await send(replay)).statusCode).toBe(204); // Deduplication starts fresh after a restart.
+    await sponsorStats.flush();
+    const afterRestart = buildReport(await readSeasonFiles(storage, "2026"), { id: ICA, name: "ICA Maxi" }, "2026");
+    expect(afterRestart.surfaces).toMatchObject([
+      { id: "corner", live: { seen: 1 }, replay: { seen: 0 } },
+      { id: "scoreboard", live: { seen: 2 }, replay: { seen: 2 } },
+    ]);
+    await sponsors.setSurfaces({ scoreboard: false });
+    expect((await send(replay)).statusCode).toBe(404);
   });
 
   it("never puts the viewer's id in an answer or a log line", async () => {

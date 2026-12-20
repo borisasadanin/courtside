@@ -1784,6 +1784,7 @@ a.sponsor-corner:focus-visible img { outline: 2px solid var(--accent); outline-o
 /* The hall's scoreboard, top left on the picture. Sized after the player, not the
    window, and under the controls, banners and overlay. Taps go to the player. */
 .scorebug-layer {
+  margin: auto;
   position: absolute;
   inset: 0;
   container-type: inline-size;
@@ -1863,10 +1864,13 @@ a.sponsor-corner:focus-visible img { outline: 2px solid var(--accent); outline-o
 .scorebug-clock { min-width: 2.2em; text-align: right; }
 .scorebug-clock.is-seconds { color: #ffcf4a; }
 
+.video-wrapper:has(.sponsor-corner) .scorebug-layer { --corner-clearance: 13%; }
+
 /* What else comes up on the picture's upper edge keeps clear of it */
-.video-wrapper:has(.scorebug:not([hidden])) .gap-sign { top: calc(20px + clamp(26px, 4.6vw, 80px)); }
+.video-wrapper.scoreboard-visible .gap-sign { top: calc(20px + clamp(58px, 7vw, 120px)); }
 @media (max-width: 900px) {
-  .video-wrapper:has(.pause-banner:not(.hidden)) .scorebug { display: none; }
+  .video-wrapper:has(.pause-banner:not(.hidden)) .scorebug-layer {
+  margin: auto; display: none; }
 }
 @media (max-width: 600px) {
   .scorebug { top: 8px; left: 8px; }
@@ -2090,6 +2094,28 @@ footer a.sponsor-mark.is-name { color: var(--text); }
 }
 
 /* --- Fullscreen --- */
+
+html.player-expanded, html.player-expanded body { overflow: hidden; overscroll-behavior: none; }
+.video-wrapper.expanded-player {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  height: 100%;
+  height: 100dvh;
+  aspect-ratio: auto;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  box-sizing: border-box;
+}
+.expanded-player .scorebug-layer { inset: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+.expanded-player .controls {
+  padding-bottom: max(12px, env(safe-area-inset-bottom));
+  left: env(safe-area-inset-left);
+  right: env(safe-area-inset-right);
+}
+.expanded-player .sponsor-corner {
+  right: calc(10px + env(safe-area-inset-right));
+  top: calc(10px + env(safe-area-inset-top));
+}
 
 .video-wrapper:fullscreen,
 .video-wrapper:-webkit-full-screen {
@@ -4782,4 +4808,46 @@ footer a:hover { color: var(--accent-ink); }
 
 @media (max-width: 480px) {
   .gap-sign { top: 8px; left: 8px; padding: 6px 10px; font-size: 0.8rem; }
+}
+
+/* Hantera → Grafik */
+#graphicsAdmin { max-width: 48rem; }
+.graphic-panel {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  margin-block: 14px;
+  padding: clamp(12px, 3vw, 20px);
+  background: var(--surface);
+  border: 1px solid #ffffff20;
+  border-radius: var(--radius);
+}
+#graphicsAdmin label { display: grid; gap: 6px; font-size: .9rem; min-width: 0; }
+#graphicsAdmin select, #graphicsAdmin input[type=date] {
+  font: inherit;
+  background: var(--surface-hover);
+  color: var(--text);
+  padding: 10px;
+  width: 100%;
+  min-width: 0;
+  border: 1px solid #ffffff40;
+  border-radius: 8px;
+  color-scheme: dark;
+}
+.graphic-toolbar { display: flex; gap: 12px; align-items: end; flex-wrap: wrap; }
+#graphicsAdmin .graphic-toolbar label:has(input[type=checkbox]) { display: flex; align-items: center; }
+.graphic-toolbar label:has(input[type=date]) { flex: 1 1 9rem; }
+.graphic-caption { color: var(--text-muted); font-size: .9rem; line-height: 1.5; }
+.graphic-narrow { width: min(320px, 100%); margin-inline: auto; }
+.graphic-preview {
+  position: relative;
+  overflow: hidden;
+  aspect-ratio: 16 / 9;
+  width: 100%;
+  border-radius: 8px;
+  background:
+    radial-gradient(circle closest-side, transparent 33%, #ffffff55 34% 35%, transparent 36%),
+    linear-gradient(90deg, transparent 49.75%, #ffffff55 49.75% 50.25%, transparent 50.25%),
+    repeating-linear-gradient(0deg, #0001 0 1px, transparent 1px 12px),
+    linear-gradient(125deg, #835d40, #c79b6e 65%, #926b48);
 }

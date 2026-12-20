@@ -1,0 +1,244 @@
+// Run after npm run build. All HTTP requests are intercepted; no club, camera,
+// network service or viewer credentials are required.
+import { chromium, webkit } from "playwright";
+import { build } from "esbuild";
+import { readFile } from "node:fs/promises";
+import assert from "node:assert/strict";
+
+const html = (await readFile("dist/index.html", "utf8")).replace(/<script[^>]*><\/script>/g, "");
+const driver = (await build({
+  stdin: {
+    contents: `
+      import { state, dom, initDom } from './modules/state.js';
+      import { showScoreboard, hideScoreboard } from './modules/scoreboard.js';
+      import { initPlayer } from './modules/player.js';
+      import { showAdminPage } from './modules/admin.js';
+      initDom();
+      initPlayer({});
+      Object.assign(window, { state, dom, showScoreboard, hideScoreboard, showAdminPage });
+      dom.playerView.classList.remove('hidden');
+      dom.overlay.classList.add("hidden");
+      dom.wrapper.style.width = "320px";
+      state.currentStreamUrl = '/film.m3u8';
+      state.currentStatus = "live";
+      Object.defineProperty(dom.video, 'currentTime', { writable:true, value:0 });
+    `,
+    resolveDir: process.cwd(),
+  },
+  bundle: true, format: "iife", target: "es2015", write: false,
+})).outputFiles[0].text;
+
+const own = { id: "A", own: true, name: "Havsvik Basket", shortName: "HAV", color: "#994411" };
+const opponent = { id: "B", own: false, name: "Åsby Basket", shortName: "ÅSB", color: "#224488" };
+const changes = [
+  [0, "synced", true], [0, "own", 0], [0, "opponent", 8], [0, "period", 2],
+  [0, "clock", [6100, -1, 100, 0]], [1, "own", 2], [1.1, "clock", [5990, -1, 10, 1.1]],
+  [1.5, "clock", [5950, 0, 1, 1.5]], [2, "period", 3], [2.2, "synced", false],
+];
+const file = "p1_a0.ts";
+const fixtures = { teams: { own: own.name, opponent: opponent.name },
+  graphics: { theme: "christmas", version: "1" },
+  recordings: { s1: [{ file, changes, last: 2.5 }] },
+};
+const selectors = "courtside-scoreboard-1";
+const samples = [
+  [0, "0", "P2", "1:01"], [0.99, "0", "P2", "1:01"], [1, "2", "P2", "1:00"],
+  [1.25, "2", "P2", "59.7"], [1.6, "2", "P2", "59.5"], [2, "2", "P3", "59.5"], [2.4, "2", "P3", ""],
+];
+
+async function scenario(browser, mode) {
+  const page = await browser.newPage({ viewport: { width: 854, height: 640 } });
+  page.setDefaultTimeout(4500);
+  const errors = [], events = [];
+  let manifests = 0, streamCalls = 0;
+  const writes = [];
+  const settings = { club: { theme: "standard", intervals: [] }, teams: {}, matches: {} };
+  page.on("pageerror", error => errors.push(error.message));
+  await page.route("**/*", route => {
+    const req = route.request();
+    const path = new URL(req.url()).pathname;
+    const json = data => route.fulfill({ json: data });
+    if (path === "/match/pilot") return route.fulfill({ contentType: "text/html", body: html });
+    if (path === "/api/teams") return json([own, opponent]);
+    if (path.endsWith("/scoreboard")) {
+      streamCalls++;
+      return json(path.includes("empty") ? { recordings: {} } : fixtures);
+    }
+    if (path === "/film.m3u8") return route.fulfill({ body: "#EXTM3U\n#EXTINF:12,\n/s1/" + file });
+    if (path === "/api/sponsors") return json({ surfaces: { scoreboard: [
+      { id: "s", name: "Testpartner", logoUrl: "/graphics/demo.svg", variant: "premium" },
+    ] } });
+    if (path === "/api/sponsors/events") {
+      events.push(req.postDataJSON());
+      return route.fulfill({ status: 204 });
+    }
+    if (path === "/api/admin/graphics/club/default") {
+      settings.club.theme = req.postDataJSON().theme;
+      writes.push(settings.club.theme);
+      return json({ theme: settings.club.theme });
+    }
+    if (path === "/api/admin/graphics/club/intervals") {
+      if (settings.club.intervals.length) return route.fulfill({ status: 409, json: { message: "Datumen överlappar" } });
+      settings.club.intervals.push({ ...req.postDataJSON(), id: "rule" });
+      return json(settings.club.intervals[0]);
+    }
+    if (path === "/api/admin/graphics") return json({
+      themes: [{ id: "standard", name: "Standard" }, { id: "christmas", name: "Jul" }, { id: "easter", name: "Påsk" }],
+      settings,
+      teams: [own, opponent], matches: [], timezone: "Europe/Stockholm",
+    });
+    if (path === "/api/admin/graphics/preview") return json({
+      date: "2026-12-23", theme: req.postDataJSON().defaultTheme || "standard", source: "club-default", version: "1",
+    });
+    if (path.endsWith(".ograf.json")) {
+      manifests++;
+      if (mode === "slow") return new Promise(resolve => setTimeout(resolve, 3300)).then(() => route.fulfill({ path: "dist" + path }));
+      if (mode === "broken") return json({ main: "https://example.invalid/untrusted.js" });
+    }
+    if (path.startsWith("/assets/") || path.startsWith("/graphics/")) return route.fulfill({ path: "dist" + path });
+    return route.fulfill({ status: 404 });
+  });
+  try {
+    await page.goto("https://courtside.test/match/pilot");
+    await page.evaluate(enabled => { window.COURTSIDE_CONFIG = { ograf: enabled }; }, mode !== "off");
+    await page.addScriptTag({ content: driver });
+    await page.evaluate(() => showScoreboard({ stream: "s1" }));
+    const old = page.locator(".scorebug");
+    const graphic = page.locator(selectors);
+    if (["off", "broken", "slow"].includes(mode)) {
+      await old.waitFor();
+      await page.waitForTimeout(mode === "slow" ? 3700 : 150);
+      assert.equal(manifests, mode === "off" ? 0 : 1);
+      assert.equal(await graphic.count(), 0);
+      assert.equal(await old.locator(".scorebug-score").first().textContent(), "0");
+      return;
+    }
+    await graphic.locator(".board").waitFor();
+    await graphic.locator(".sponsor").waitFor();
+    if (mode === "measure") {
+      await graphic.scrollIntoViewIfNeeded();
+      const seen = () => page.waitForResponse(r => r.url().endsWith("/api/sponsors/events"), { timeout: 15000 });
+      let event = seen();
+      assert.equal((await event).request().postDataJSON().mode, "live");
+      event = seen();
+      await page.evaluate(() => { state.isVodMode = true; showScoreboard({ vod: "s1" }); });
+      assert.equal((await event).request().postDataJSON().mode, "replay");
+      assert.equal(events.length, 2);
+      return;
+    }
+    assert.equal(await graphic.locator(".scoreboard").getAttribute("data-theme"), "christmas");
+    assert.equal(await old.isVisible(), false);
+    for (const [time, score, period, clock] of samples) {
+      const actual = await page.evaluate(async t => {
+        dom.video.currentTime = t;
+        await new Promise(requestAnimationFrame);
+        const host = document.querySelector("courtside-scoreboard-1");
+        const root = host.shadowRoot;
+        return [".own .score", ".period", ".clock"].map(s => root.querySelector(s).textContent)
+          .concat(root.querySelector(".board").getAttribute("aria-label") === document.querySelector(".scorebug").getAttribute("aria-label"));
+      }, time);
+      assert.deepEqual(actual, [score, period, clock, true], "Videotid " + time);
+    }
+    // Reserve space for a simultaneous corner sponsor, even at 320 px.
+    await page.evaluate(() => {
+      const corner = document.createElement("span");
+      corner.className = "sponsor-corner";
+      dom.wrapper.append(corner);
+      dom.video.currentTime = 1.25;
+    });
+    await graphic.locator(".clock").waitFor();
+    const board = await graphic.locator(".board").boundingBox();
+    const corner = await page.locator(".sponsor-corner").boundingBox();
+    assert.ok(board.x + board.width <= corner.x);
+    await page.evaluate(() => {
+      document.querySelector(".sponsor-corner").remove();
+      dom.video.currentTime = 7.6;
+    });
+    await graphic.locator(".board").waitFor({ state: "hidden" });
+    await page.evaluate(() => {
+      dom.video.dispatchEvent(new Event("seeking"));
+      dom.video.currentTime = 1;
+    });
+    await graphic.locator(".board").waitFor();
+    assert.equal(await graphic.locator(".is-new").count(), 0);
+    await page.evaluate(() => { state.isPlayingHighlights = true; });
+    await graphic.locator(".board").waitFor({ state: "hidden" });
+    await page.evaluate(() => { state.isPlayingHighlights = false; });
+    await graphic.locator(".board").waitFor();
+    await page.evaluate(() => {
+      dom.wrapper.requestFullscreen = dom.wrapper.webkitRequestFullscreen = undefined;
+      dom.fullscreenBtn.click();
+    });
+    await page.locator(".expanded-player").waitFor();
+    await page.keyboard.press("Escape");
+    assert.equal(await page.locator(".expanded-player").count(), 0);
+    assert.equal(await graphic.isVisible(), true);
+    await page.evaluate(() => {
+      document.querySelector("courtside-scoreboard-1").updateAction = () => Promise.reject(Error("Test"));
+      dom.video.currentTime = 0;
+    });
+    await old.waitFor();
+    assert.equal(await graphic.count(), 0);
+    await page.evaluate(() => {
+      showScoreboard({ stream: "empty" });
+      state.isVodMode = true;
+      state.hls = { levels: [{ details: { fragments: [{ relurl: "/s1/p1_a0.ts", start: 0, duration: 12 }] } }], currentLevel: 0 };
+      showScoreboard({ vod: "s1" });
+    });
+    await graphic.locator(".sponsor").waitFor();
+    assert.equal(await page.locator(".scorebug-layer").count(), 1);
+    // A pending action must neither resurrect a closed board nor replace its successor.
+    await graphic.evaluate(el => {
+      el.updateAction = () => new Promise(resolve => { window.finishUpdate = resolve; });
+      dom.video.currentTime = 1;
+    });
+    await page.waitForFunction(() => !!window.finishUpdate);
+    await page.evaluate(() => {
+      showScoreboard({ vod: "next" });
+      window.finishUpdate();
+    });
+    await graphic.locator(".own .score").waitFor();
+    assert.equal(await graphic.count(), 1);
+    await page.evaluate(() => {
+      hideScoreboard();
+      dom.adminView.classList.remove("hidden");
+      showAdminPage("graphics");
+    });
+    await graphic.locator(".board").waitFor();
+    await page.locator('#graphicsAdmin [name="theme"]').first().selectOption("easter");
+    await page.locator('#graphicsAdmin [name="demo"]').check();
+    await graphic.locator('[data-theme="easter"] .sponsor').waitFor();
+    assert.deepEqual(writes, []);
+    await page.locator("#graphicsAdmin [data-save]").click();
+    await page.locator("#graphicsAdmin [data-saved]", { hasText: "Sparat val · Påsk" }).waitFor();
+    assert.deepEqual(writes, ["easter"]);
+    const add = page.locator("#graphicsAdmin form").last();
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await add.locator('[name="from"]').fill("2026-12-23");
+      await add.locator('[name="to"]').fill("2026-12-27");
+      await add.locator('[type="submit"]').click();
+      if (!attempt) await page.locator("#graphicsAdmin form").nth(1).waitFor();
+    }
+    await page.getByText("Datumen överlappar", { exact: true }).waitFor();
+    assert.equal(await add.locator('[name="from"]').inputValue(), "2026-12-23");
+    await page.evaluate(() => showAdminPage("overview"));
+    assert.equal(await graphic.count(), 0);
+    assert.deepEqual(events, []);
+    assert.ok(streamCalls >= 2);
+  } finally {
+    await page.close();
+    assert.deepEqual(errors, []);
+  }
+}
+
+for (const engine of [chromium, webkit]) {
+  const browser = await engine.launch();
+  try {
+    for (const mode of ["off", "broken", "slow", "on", ...(engine === chromium ? ["measure"] : [])]) {
+      await scenario(browser, mode);
+      console.log(engine.name(), mode, "OK");
+    }
+  } finally {
+    await browser.close();
+  }
+}

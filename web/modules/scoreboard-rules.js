@@ -99,5 +99,6 @@ export function spokenScoreboard(shown, teams) {
   const score = (n) => (n === null ? "okänt" : n);
   const parts = [`Ställning: ${teams.own} ${score(shown.own)}, ${teams.opponent} ${score(shown.opponent)}`];
   if (shown.period !== null) parts.push(`period ${shown.period}`);
+  if (shown.clock) parts.push("matchklocka " + clockText(shown.clock));
   return parts.join(", ");
 }

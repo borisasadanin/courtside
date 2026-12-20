@@ -272,6 +272,11 @@
             <span class="admin-row-text"><span class="admin-row-title">Matcher</span><span class="admin-row-sub" id="adminRowMatchesSub">Kommande matcher</span></span>
             <svg class="admin-row-chevron" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
           </button>
+          <button class="admin-row" type="button" data-admin-open="graphics">
+            <svg class="admin-row-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="M12 4v16M6 10h2v4m8-4h2v4"/></svg>
+            <span class="admin-row-text"><span class="admin-row-title">Grafik</span><span class="admin-row-sub">Resultattavla, teman och datumregler</span></span>
+            <svg class="admin-row-chevron" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
+          </button>
           <button class="admin-row" type="button" data-admin-open="sponsors">
             <svg class="admin-row-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M7 15l3-6 3 6M8 13h4M16 9v6"/></svg>
             <span class="admin-row-text"><span class="admin-row-title">Sponsring</span><span class="admin-row-sub" id="adminRowSponsorsSub">Klipp vid start, pauser och avslut</span></span>
@@ -316,6 +321,12 @@
         </button>
       </div>
 
+      <div class="admin-page hidden" data-admin-page="graphics">
+        <button class="back-btn" type="button" data-admin-back>‹ Hantera</button>
+        <h2 class="admin-page-title">Grafik</h2>
+        <p class="privacy-admin-intro">Välj tema för resultattavlan. Matchens val går före lagets och klubbens. Temat sparas när matchen börjar.</p>
+        <div id="graphicsAdmin"></div>
+      </div>
       <div class="admin-page hidden" data-admin-page="branding">
         <button class="back-btn" type="button" data-admin-back><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>Hantera</button>
         <h2 class="admin-page-title">Utseende</h2>

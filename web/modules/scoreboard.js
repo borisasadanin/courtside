@@ -9,6 +9,10 @@
 // highlights in a pause. iPhone Safari's own fullscreen shows only the
 // <video>, so it is not seen there.
 
+import { graphicPlayer, graphicData } from "./graphic-player.js";
+import { graphicChoice } from "./graphic-catalog.js";
+import { mediaUrl } from "./utils.js";
+import { watchScoreboardSponsor } from "./scoreboard-sponsor.js";
 import { CONFIG } from "./config.js";
 import { dom, state } from "./state.js";
 import { authHeaders } from "./auth.js";
@@ -29,6 +33,7 @@ let current = null;
 export function showScoreboard({ stream, vod }) {
   hideScoreboard();
   const s = {
+    context: stream ? { stream } : { vod },
     live: Boolean(stream),
     url: stream
       ? `${CONFIG.API_URL}/api/streams/${encodeURIComponent(stream)}/scoreboard`
@@ -40,9 +45,11 @@ export function showScoreboard({ stream, vod }) {
     ui: null,
     timer: null,
     frame: null,
-    drawnAt: 0,
+    drawnAt: null,
+    reset: () => { s.drawnAt = null; s.key = null; },
   };
   current = s;
+  for (const event of ["seeking", "emptied", "waiting"]) dom.video.addEventListener(event, s.reset);
   load(s);
 }
 
@@ -50,7 +57,13 @@ export function hideScoreboard() {
   if (!current) return;
   clearTimeout(current.timer);
   cancelAnimationFrame(current.frame);
+  for (const event of ["seeking", "emptied", "waiting"]) dom.video.removeEventListener(event, current.reset);
+  current.graphic?.dispose();
+  current.watcher?.dispose();
+  current.resize?.disconnect();
+  if (current.fit) dom.video.removeEventListener("resize", current.fit);
   current.ui?.layer.remove();
+  dom.wrapper.classList.remove("scoreboard-visible", "has-scoreboard");
   current = null;
 }
 
@@ -87,7 +100,37 @@ async function fetchRecords(s) {
     opponent: teamFor(answer.teams?.opponent || "Borta"),
   };
   s.ui = build(s.teams);
-  dom.video.after(s.ui.layer);
+  const { layer, bug } = s.ui;
+  dom.video.after(layer);
+  dom.wrapper.classList.add("has-scoreboard");
+  // Follow the picture inside object-fit:contain, including portrait fullscreen.
+  s.fit = () => {
+    const { videoWidth, videoHeight, clientWidth, clientHeight } = dom.video;
+    if (!videoWidth || !videoHeight || !clientWidth || !clientHeight) return;
+    const scale = Math.min(clientWidth / videoWidth, clientHeight / videoHeight);
+    layer.style.width = videoWidth * scale + "px";
+    layer.style.height = videoHeight * scale + "px";
+  };
+  dom.video.addEventListener("resize", s.fit);
+  if (typeof ResizeObserver !== "undefined") {
+    s.resize = new ResizeObserver(s.fit);
+    s.resize.observe(dom.video);
+  }
+  s.fit();
+  if (CONFIG.OGRAF_ENABLED) {
+    const withLogo = (team) => ({ ...team, logoUrl: mediaUrl(team.logoUrl) });
+    s.pair = { own: withLogo(s.teams.own), opponent: withLogo(s.teams.opponent) };
+    s.theme = graphicChoice({ theme: answer.graphics?.theme }).theme;
+    s.watcher = watchScoreboardSponsor(s.context, sponsor => { s.sponsor = sponsor; });
+    s.graphic = graphicPlayer(layer, answer.graphics, visible => {
+      s.rendered = visible;
+      bug.hidden = visible || !s.shown;
+    }, () => {
+      s.watcher.dispose();
+      s.watcher = null;
+      s.graphic = null;
+    });
+  }
   tick(s);
 }
 
@@ -148,15 +191,24 @@ function draw(s) {
   const frags = match ? fragments(s) : null;
   const shown = frags?.length ? scoreboardAt(frags, s.records, time) : null;
   // Only a point scored while it played lights up, not one that was jumped past
-  const played = time >= s.drawnAt && time - s.drawnAt < 2;
+  const played = s.drawnAt !== null && !dom.video.paused && time > s.drawnAt && time - s.drawnAt < 0.5;
   s.drawnAt = time;
-  ui.bug.hidden = !shown;
+  s.shown = shown;
+  if (s.graphic && s.sponsor) s.watcher.setRow(shown ? s.graphic.sponsorRow : null);
+  const key = shown ? [shown.own, shown.opponent, shown.period, shown.clock && clockText(shown.clock)].join("|") : "";
+  if (s.key === key && s.lastSponsor === s.sponsor) return;
+  const animate = !!s.key && played;
+  s.key = key;
+  s.lastSponsor = s.sponsor;
+  dom.wrapper.classList.toggle("scoreboard-visible", !!shown);
+  ui.bug.hidden = !!s.rendered || !shown;
+  s.graphic?.show(shown ? graphicData(s.pair, shown, s.theme, s.sponsor ?? null, animate) : null);
   if (!shown) {
     ui.own.value = ui.opponent.value = undefined;
     return;
   }
-  drawScore(ui.own, shown.own, played);
-  drawScore(ui.opponent, shown.opponent, played);
+  drawScore(ui.own, shown.own, animate);
+  drawScore(ui.opponent, shown.opponent, animate);
   setText(ui.period, shown.period === null ? "" : `P${shown.period}`);
   setText(ui.clock, shown.clock ? clockText(shown.clock) : "");
   ui.clock.classList.toggle("is-seconds", Boolean(shown.clock?.seconds));

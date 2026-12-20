@@ -60,6 +60,7 @@ import {
   isPhoneSegment, readPlaylist, recordingAt, secondsOf, uncoveredSeconds,
   type Film, type FilmItem, type Layout, type PhonePause, type PhoneSegment, type PlacedSegment, type StoredRecording,
 } from "./recording-timeline.js";
+import { savedGraphics } from "./graphics.js";
 import type { StreamMeta } from "./state.js";
 import type { HighlightClip, MatchResult, RecordedPause, RecordingGap, VodEntry } from "./types.js";
 
@@ -674,6 +675,7 @@ class Run {
     const matchId = meta?.matchId ?? rest?.matchId ?? manifest.matchId;
     const cameraId = meta?.cameraId ?? rest?.cameraId ?? job.cameraId;
     const stoppedAt = meta ? meta.stoppedAt : new Date(this.endedAt()).toISOString();
+    const graphics = rest || meta ? savedGraphics(rest ? rest.graphics : meta?.graphics) : undefined;
     return {
       id,
       matchTitle: `${homeTeam} vs ${awayTeam}`,
@@ -688,6 +690,7 @@ class Run {
       ...(meta?.pauses && { pauses: meta.pauses }),
       ...(matchId && { matchId }),
       ...(cameraId && { cameraId }),
+      ...(graphics && { graphics }),
     };
   }
 
@@ -1376,9 +1379,14 @@ export async function joinFilm(storage: RecordingStorage, ids: string[], made: s
   const film = entries.filter((e) => keys.has(filmKey(e))).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   const [first, ...rest] = film;
   if (!first) return;
-  // The admin's choice of cover is kept on the film's first.
+  // Keep the first existing film's look even when restored footage starts before it.
+  const original = groupFilms(entries.filter((e) => !made.includes(e.id) && keys.has(filmKey(e))))
+    .map(([head]) => head).sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0];
+  const graphics = original ? original.graphics : first.graphics;
   const coverClipId = first.coverClipId ?? rest.find((e) => e.coverClipId)?.coverClipId;
-  if (first.continues || coverClipId !== first.coverClipId) await storage.updateVodEntry(first.id, { continues: undefined, coverClipId });
+  if (first.continues || coverClipId !== first.coverClipId || graphics !== first.graphics) {
+    await storage.updateVodEntry(first.id, { continues: undefined, coverClipId, graphics });
+  }
   for (const e of rest) if (e.continues !== first.id) await storage.updateVodEntry(e.id, { continues: first.id });
 }
 

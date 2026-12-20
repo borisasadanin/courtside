@@ -151,7 +151,7 @@ function sheet(r) {
       <p class="sponsor-report-period">Säsong ${escapeHtml(r.season.label)} · ${escapeHtml(day(r.season.from))} – ${escapeHtml(day(r.season.to))}</p>
     </div>
     ${r.matches.length === 0
-      ? `<p class="sponsor-report-empty">Inga matcher med ${escapeHtml(r.sponsor.name)} den här säsongen ännu. Antalen syns här när någon har sett sponsorns klipp i en sändning.</p>`
+      ? `<p class="sponsor-report-empty">Inga matcher med ${escapeHtml(r.sponsor.name)} den här säsongen ännu. Antalen syns här när någon har sett sponsorns logga eller klipp.</p>`
       : `
     <div class="sponsor-report-keys">
       ${key(number(r.matches.length), r.matches.length === 1 ? "match" : "matcher")}
@@ -179,6 +179,8 @@ function sheet(r) {
       <p><em>Startade</em> är hur många gånger ett klipp började spela. <em>Sågs klart</em> och <em>med ljud</em> är hur stor
       del av dem som sågs till slutet och som spelades med ljudet på. <em>Logga sedd</em> är hur många som såg loggan
       i minst 10 sekunder i följd, räknat per match.</p>
+      <p>Samma tittare räknas en gång per sponsor och match inom live respektive repris. Vid en serveromstart nollställs
+      historiken över vilka exponeringar som redan räknats. Sparade antal finns kvar, och en tittare kan räknas igen.</p>
       ${(r.offers || []).length ? `<p><em>Öppnade</em> är hur många gånger någon skannade QR-koden eller tryckte på knappen. <em>Hämtade</em> är nya
       kuponger, <em>inlösta</em> de som personalen löste in i butiken.</p>` : ""}
     </div>
@@ -256,23 +258,27 @@ function surfaceTable(surfaces, mode) {
 }
 
 /** "Klipp vid start" → "Start", as the columns in Sponsring name them. */
-const PLACES = { start: "Start", p1: "Paus 1", p2: "Paus 2", p3: "Paus 3", ot: "Övertid", end: "Avslut", waiting: "Väntskärmen", "sponsor-page": "Sponsorsidan" };
+const PLACES = { start: "Start", p1: "Paus 1", p2: "Paus 2", p3: "Paus 3", ot: "Övertid", end: "Avslut", waiting: "Väntskärmen", scoreboard: "Resultatraden", "sponsor-page": "Sponsorsidan" };
 
 function placeName(s) {
   return PLACES[s.id] || s.label || s.id;
 }
 
 function matchTable(matches) {
+  const scoreboardOf = (match) => match.surfaces.find((surface) => surface.id === "scoreboard");
+  const showScoreboard = matches.some((match) => scoreboardOf(match));
   return `<div class="sponsor-report-scroll"><table class="sponsor-report-table">
     <thead><tr>
       <th>Datum</th><th>Match</th>
       <th class="num">Tittare live</th><th class="num">Startade live</th><th class="num">Sågs klart</th><th class="num">Med ljud</th>
       <th class="num">Tittare repris</th>
+      ${showScoreboard ? '<th class="num">Resultatraden live</th><th class="num">Resultatraden repris</th>' : ""}
     </tr></thead>
     <tbody>${matches.map((m) => {
       const live = m.surfaces.reduce((t, s) => ({
         starts: t.starts + s.live.starts, completes: t.completes + s.live.completes, sounds: t.sounds + s.live.sounds,
       }), { starts: 0, completes: 0, sounds: 0 });
+      const scoreboard = scoreboardOf(m);
       return `<tr>
         <td class="nowrap">${escapeHtml(day(m.date))}</td>
         <td>${escapeHtml(matchName(m))}</td>
@@ -281,6 +287,7 @@ function matchTable(matches) {
         <td class="num">${percent(live.starts ? live.completes / live.starts : null)}</td>
         <td class="num">${percent(live.starts ? live.sounds / live.starts : null)}</td>
         <td class="num">${number(m.viewers.replay)}</td>
+        ${showScoreboard ? `<td class="num">${number(scoreboard?.live.seen)}</td><td class="num">${number(scoreboard?.replay.seen)}</td>` : ""}
       </tr>`;
     }).join("")}</tbody>
   </table></div>`;

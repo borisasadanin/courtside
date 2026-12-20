@@ -1,3 +1,4 @@
+import { GRAPHIC_VERSIONS } from "./modules/graphic-catalog.js";
 import * as esbuild from "esbuild";
 import { cpSync, mkdirSync, readFileSync, writeFileSync, rmSync } from "fs";
 import { createHash } from "crypto";
@@ -52,6 +53,17 @@ for (const [entry, out] of [["guest.js", "guest-bundle.js"], ["guest-clip.js", "
     banner: { js: polyfill },
   });
 }
+
+// Keep OGraf ES modules separate from the player bundle.
+for (const version of GRAPHIC_VERSIONS) {
+  const path = `graphics/scoreboard/${version}`;
+  cpSync(path, `dist/${path}`, {
+    recursive: true,
+    filter: (file) => !file.endsWith("README.md") && !file.endsWith("examples"),
+  });
+}
+
+cpSync("graphics/demo.svg", "dist/graphics/demo.svg");
 
 // 3. Copy static assets
 cpSync("style.css", "dist/assets/style.css");

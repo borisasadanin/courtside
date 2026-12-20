@@ -22,9 +22,16 @@ type Logger = { info: (...args: unknown[]) => void; warn: (...args: unknown[]) =
  * and an interrupted match could no longer be put together.
  */
 let storageRead = false;
+let saves: Promise<void> = Promise.resolve();
 
 /** Persist the current set of unfinished streams. */
-export async function saveStreamMeta(minio: MinioClient, logger?: Logger): Promise<void> {
+export function saveStreamMeta(minio: MinioClient, logger?: Logger): Promise<void> {
+  const save = saves.then(() => saveSnapshot(minio, logger));
+  saves = save.catch(() => {});
+  return save;
+}
+
+async function saveSnapshot(minio: MinioClient, logger?: Logger): Promise<void> {
   if (!storageRead) {
     await restoreStreamMeta(minio, logger);
     if (!storageRead) {

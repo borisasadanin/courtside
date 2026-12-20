@@ -1,0 +1,15 @@
+# Courtside resultattavla 1.0.0
+
+Öppna paketmappen i OGraf Devtool som en lokal mapp. Manifestet beskriver den fristående realtidsgrafiken med ett steg. `scoreboard.js` exporterar en egen webbkomponent som renderaren registrerar och placerar över videon. [EBU OGraf v1](https://ograf.ebu.io/v1/specification/docs/Specification.html)
+
+Anropa `load({ data, renderType: "realtime" })` före `playAction({ goto: 0 })`. Visa igen med steg 0 efter `stopAction()`. Vid borttagning anropas `dispose()`. `updateAction({ data, skipAnimation: true })` uppdaterar synliga värden direkt. Vanliga poängökningar på högst tre poäng får en kort markering när `animate` är på och tittaren har valt vanlig rörelse.
+
+En uppdatering behåller utelämnade fält, även inne i lagobjekten. Skicka `null` för att nollställa poäng, period, klocka, logotyper eller sponsor. Noll poäng visas som `0`. Skicka hela sponsorprofilen när den ändras. Saknat eller okänt tema använder Standard vid inläsning. Vid en uppdatering behålls tidigare tema om fältet utelämnas. `spoken` är tavlans samlade tillgängliga namn och bör innehålla de matchvärden som för tillfället visas, inklusive klockan när den är tillgänglig.
+
+Värden kan sätta `--corner-clearance` till en längd eller procent av videobredden när en hörnlogotyp ska få plats. Matchtiden behåller sin bredd och laglogotyperna döljs när utrymmet blir mindre.
+
+Värden levererar färdig visningsdata, inklusive klocktexten och synkad matchställning. Adresser som börjar med `./` läses relativt grafikpaketet. Spelaren kan lämna absoluta adresser till logotyper. `sponsorRow` returnerar den synliga raden när layouten rymmer den och en angiven logotyp har laddats.
+
+## Exempel
+
+`examples/standard.json`, `examples/christmas.json` och `examples/easter.json` innehåller samma fiktiva match. Prova med och utan resultatrad genom att sätta `sponsor` till en hel exempelprofil eller `null`. `examples/unknown.json` visar både noll poäng och okänd poäng samt saknad matchtid. Alla grafikresurser i exemplen är lokala och fiktiva. Skicka JSON-exemplen som `data` till `load()`. OGraf Devtools genererade formulär täcker GDD-fälten med enkel typ. Fälten som får vara `null` valideras med JSON Schema och kan lämnas som initialdata.

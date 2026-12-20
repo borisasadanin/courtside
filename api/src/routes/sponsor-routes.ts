@@ -62,6 +62,8 @@ import { offerAllowed } from "../offers.js";
 import { isPageClip, publicOffersFor } from "./offer-routes.js";
 import { isValidViewerId } from "../viewer-tracking.js";
 import { clubDate } from "../matches.js";
+import { presentFilm, recordingsOfFilm } from "../films.js";
+import { determineStreamStatus } from "../stream-status.js";
 import {
   MAX_UPLOAD_BYTES,
   SPONSOR_SLOTS,
@@ -157,6 +159,51 @@ function contextOf(q: { match?: string; stream?: string; vod?: string }): Sponso
     ...(typeof q.match === "string" && q.match && { matchId: q.match }),
     ...(typeof q.stream === "string" && q.stream && { streamId: q.stream }),
     ...(typeof q.vod === "string" && q.vod && { vodId: q.vod }),
+  };
+}
+
+type ScoreboardRequest = { match?: unknown; stream?: unknown; vod?: unknown };
+type ScoreboardContext = { ctx: SponsorContext; mode: StatMode };
+
+/** Resolve the viewer's context from playing media and discard any mismatched match id. */
+async function scoreboardContextOf(q: ScoreboardRequest): Promise<ScoreboardContext | null> {
+  if (typeof q.stream === "string" && MATCH_KEY.test(q.stream) && q.vod === undefined) {
+    const meta = streamMeta.get(q.stream);
+    if (!meta || determineStreamStatus(false, meta) !== "live") return null;
+    if (q.match !== undefined && q.match !== meta.matchId) return null;
+    return { ctx: { streamId: q.stream }, mode: "live" };
+  }
+  if (typeof q.vod === "string" && MATCH_KEY.test(q.vod) && q.stream === undefined) {
+    const entries = await minio.readVodIndex().catch(() => []);
+    const recordings = recordingsOfFilm(entries, q.vod);
+    if (recordings.length === 0) return null;
+    const film = presentFilm(recordings);
+    if (!film.stoppedAt || (film.durationSeconds !== undefined && film.durationSeconds < 10)) return null;
+    if (q.match !== undefined && q.match !== film.matchId) return null;
+    return { ctx: { vodId: film.id }, mode: "replay" };
+  }
+  return null;
+}
+
+async function scoreboardSponsorOf(context: ScoreboardContext, settings?: SponsorSettings) {
+  const { ctx } = context;
+  const teamId = await ownTeamOf(ctx);
+  settings ??= await sponsors.readAll();
+  if (ctx.streamId) {
+    const meta = streamMeta.get(ctx.streamId);
+    if (!meta || determineStreamStatus(false, meta) !== "live") return null;
+  }
+  const pick = sponsorsFor(settings, teamId, "scoreboard")[0];
+  if (!pick) return null;
+  const { sponsor } = pick;
+  const logoUrl = sponsorLogoUrl(sponsor);
+  if (!logoUrl) return null;
+  return {
+    id: sponsor.id,
+    name: sponsor.name,
+    logoUrl,
+    ...(sponsor.scoreboardAccent && { accent: sponsor.scoreboardAccent }),
+    variant: sponsor.scoreboardVariant ?? "classic",
   };
 }
 
@@ -537,10 +584,21 @@ export default async function sponsorRoutes(app: FastifyInstance): Promise<void>
     if (!requireViewerAuth(request, reply)) return;
     const ctx = contextOf(request.query);
     const [teamId, settings, teamName] = await Promise.all([ownTeamOf(ctx), sponsors.readAll(), teamNameOf(ctx)]);
-    const surfaces: Record<string, ReturnType<typeof publicSponsor>[]> = {};
+    const surfaces: Record<string, (ReturnType<typeof publicSponsor> | NonNullable<Awaited<ReturnType<typeof scoreboardSponsorOf>>>)[]> = {};
     for (const def of SURFACES) {
+      if (def.id === "scoreboard") continue;
       const picks = sponsorsFor(settings, teamId, def.id);
       if (picks.length > 0) surfaces[def.id] = picks.map((p) => publicSponsor(p, def.kind));
+    }
+    if (settings.surfaces.scoreboard) {
+      // A storage failure here only removes the optional graphic. The other surfaces use their existing selection.
+      const profile = await scoreboardContextOf(request.query)
+        .then((authorized) => authorized && scoreboardSponsorOf(authorized, settings))
+        .catch((err) => {
+          request.log.warn(err, "Could not select the result sponsor");
+          return null;
+        });
+      if (profile) surfaces.scoreboard = [profile];
     }
     // #216: the offers that can be fetched here now, for the player's button and QR code.
     const offers = await publicOffersFor(ctx, settings, teamId);
@@ -553,7 +611,9 @@ export default async function sponsorRoutes(app: FastifyInstance): Promise<void>
   app.get<{ Querystring: { surface?: string } }>("/api/sponsors/teams", async (request, reply) => {
     if (!requireViewerAuth(request, reply)) return;
     const def = typeof request.query.surface === "string" ? surfaceDef(request.query.surface) : undefined;
-    if (!def || !def.exclusive || def.kind !== "logo") return reply.code(400).send({ error: "invalid_surface" });
+    if (!def || def.id === "scoreboard" || !def.exclusive || def.kind !== "logo") {
+      return reply.code(400).send({ error: "invalid_surface" });
+    }
     const [settings, all] = await Promise.all([sponsors.readAll(), teams.list()]);
     const pick = (teamId: string | null) => {
       const first = sponsorsFor(settings, teamId, def.id)[0];
@@ -613,6 +673,18 @@ export default async function sponsorRoutes(app: FastifyInstance): Promise<void>
       if (!def) return reply.code(400).send({ error: "invalid_surface" });
       // A clip starts, ends and plays with sound; a logo is seen.
       if ((def.kind === "logo") !== (kind === "seen")) return reply.code(400).send({ error: "invalid_kind" });
+
+      if (def.id === "scoreboard") {
+        const authorized = await scoreboardContextOf(body);
+        if (!authorized) return reply.code(404).send({ error: "unknown_match" });
+        if (mode !== authorized.mode) return reply.code(400).send({ error: "invalid_mode" });
+        const info = await statsMatchOf(authorized.ctx);
+        if (!info) return reply.code(404).send({ error: "unknown_match" });
+        const profile = await scoreboardSponsorOf(authorized);
+        if (profile?.id !== sponsorId) return reply.code(404).send({ error: "unknown_sponsor" });
+        sponsorStats.record(info, { viewerId, sponsorId, surface: def.id, kind: "seen", mode: authorized.mode });
+        return reply.code(204).send();
+      }
 
       const ctx = contextOf(body as { match?: string; stream?: string; vod?: string });
       const info = await statsMatchOf(ctx);

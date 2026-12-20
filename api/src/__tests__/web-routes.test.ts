@@ -9,7 +9,7 @@ import Fastify, { type FastifyInstance } from "fastify";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import webRoutes, { webDistDir } from "../routes/web.js";
+import webRoutes, { runtimeConfig, webDistDir } from "../routes/web.js";
 
 let root: string;
 let app: FastifyInstance;
@@ -66,6 +66,13 @@ describe("website routes", () => {
     const res = await app.inject({ url: "/runtime-config.js" });
     expect(res.body).toContain('apiUrl: ""');
     expect(res.body).not.toContain("elsewhere");
+  });
+
+  it("only enables OGraf for a boolean true", () => {
+    for (const value of [undefined, null, false, "false", "true", 1]) {
+      expect(runtimeConfig(value)).toContain("ograf: false");
+    }
+    expect(runtimeConfig(true)).toContain("ograf: true");
   });
 
   it("leaves the API alone", async () => {

@@ -1,0 +1,58 @@
+# OGraf i Courtside
+
+Införandeplan och provpunkter finns i [epic #338](https://github.com/borisasadanin/courtside/issues/338). Spelaren använder resultattavlans data från #329. Varken grafik eller poäng bränns in i videon. En match utan tidsstämplad data får ingen tavla.
+
+## Aktivera och återställa
+
+1. Bygg webb och API från samma version. Behåll katalogen `web/modules` vid körning av API:t, som delar temakatalogen med webben.
+2. Aktivera per installation med miljövariabeln `OGRAF_ENABLED=true` och starta om API:t. För separat webbhotell används i stället `ograf: true` i `web/runtime-config.js` på webbhotellet. Endast ett uttryckligt ja aktiverar visningen.
+3. Ladda om spelarens sida. Gå till **Hantera → Grafik**. Förhandsvisningen ska fungera även när OGraf är avstängt i spelaren. Kontrollera grafik på en match med data både live och i repris.
+4. Återställ med `OGRAF_ENABLED=false` och omstart, eller med `ograf: false` på separat webbhotell. Ladda om öppna sidor. Inga filmer behöver ändras. Vid paketfel under pågående visning återgår den berörda spelarsessionen automatiskt till ordinarie tavla. Gränsen är tre sekunder per laddningssteg och en halv sekund per grafikåtgärd.
+
+## Klubbens val
+
+Under **Grafik** kan du välja klubb, lag eller sparad match. Prova bredden 320 px, med och utan en fiktiv sponsor. Spara temat separat från datumreglerna. Båda änddatumen räknas i klubbens tidszon. Lägg upp nya datum för påsken varje år. Två regler på samma nivå och för samma ägare får inte överlappa.
+
+Vid start väljs första tillämpliga regel i följande ordning.
+
+1. Matchens eget val
+2. Lagets datumregel
+3. Lagets ordinarie tema
+4. Klubbens datumregel
+5. Klubbens ordinarie tema
+6. Standard
+
+**Ärv** lämnar valet till nästa regel. **Standard** är ett uttryckligt val. Datumregler ändrar inte påbörjade matcher. Filmens första inspelning bestämmer tema och paketversion. En decemberrepris behåller alltså jultemat i april. Vid byte till telefonens inspelning bevaras stilen. Om det saknas tidsdata för de nya segmenten visas ingen tavla förrän sådana data finns.
+
+## Sponsring
+
+Under **Hantera → Sponsring** aktiveras ytan ”Resultatet presenteras av …” och läggs till i önskat paket. Ytan är från början av och ingår inte automatiskt ens i Platinum. Välj en aktiv sponsor med uppladdad logotyp. Prova Klassisk eller Premium, en egen accentfärg och valfritt tema. Profilen kan användas tillsammans med hörnloggan.
+
+En lagsponsor har företräde framför klubbens sponsor. Både live och repris följer det aktuella avtalet i Courtside, det vill säga aktiv sponsor med rätt lag och paket och aktiverad yta. Sponsorn sparas aldrig i den historiska temainställningen. När ett avtal upphör ska klubben inaktivera det. Öppna spelare uppdaterar behörigheten var 30:e sekund. Vid fel tas raden bort. Förhandsvisning ger ingen exponering.
+
+Rapporten skiljer på live och repris. En visning kräver tio sammanhängande synliga sekunder med laddad logotyp. Hörn och resultatrad räknas separat. Tittare dedupliceras i minnet per match och läge. En omstart kan därför ge en extra räknad tittare.
+
+## Paket och tester
+
+Använd ett fristående, granskat paket i `web/graphics/scoreboard/<version>/`. Registrera nya versioner i `web/modules/graphic-catalog.js`. Behåll publicerade versioner vid bygge så att gamla filmer fortsatt fungerar. Administratören får välja data och teman. Endast kod som följer med distributionen kan köras. För att prova enbart grafiken i [OGraf Devtool](https://github.com/SuperFlyTV/ograf-devtool), öppna katalogen från källträdet och använd dess exempel.
+
+Kör från repots rot med Node 22 eller senare.
+
+```sh
+npm run build
+npm test
+(cd web && npx playwright install chromium webkit)
+npm run test:ograf --prefix web
+node web/tests/ograf-hls.mjs
+```
+
+Sista provet kräver Google Chrome och FFmpeg med libx264. Det genererar själv en 30 fps-film och sju tvåsekunderssegment. Ingen klubb eller extern inloggning behövs. [Referensbilden](ograf-reference.png) visar den befintliga tavlan vid 320 px. För att återskapa den, kör HLS-provet med `--refresh-reference`.
+
+| Prov | Förväntat resultat |
+| --- | --- |
+| Fast videotid vid 0, 1, 1,25 och 1,6 sekunder | 0–8 vid start och 2–8 från sekund 1. Klockan går från 1:01 via 1:00 och 59.7 till stopp vid 59.5. |
+| 2, 2,4 och 7,6 sekunder | Period 3, sedan dold osynkad klocka, sedan helt dold tavla. |
+| HLS med växande spellista | 4, 6 och 7 segment. Kontrollera bakåt och framåt medan videon är pausad. |
+| HLS vid 1, 3, 5, 7, 9 och 11 sekunder | 2, 4, 6, 8, 10 och 12 poäng. Högst en bildrutas extra avvikelse jämfört med ordinarie tavla. |
+
+Proven använder syntetiska lag och simulerade API-svar i webbläsaren. Kontrollera även Safari på fysisk iPhone med växande HLS, rotation, VoiceOver, skärmens kanter och återgång från helskärm enligt #354. Hallprov, verklig driftsättning och släppbeslut hör till fas 5.

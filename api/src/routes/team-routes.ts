@@ -8,7 +8,8 @@
  */
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { isValidAdminToken, requireAdminAuth, requireViewerOrBroadcasterAuth } from "../auth.js";
-import { sponsors, teams } from "../state.js";
+import { GraphicError } from "../graphics.js";
+import { graphicsSettings, sponsors, teams } from "../state.js";
 import { TeamError, type TeamInput } from "../teams.js";
 
 /** Answer a refused change with its message; anything else is a server error. */
@@ -16,6 +17,7 @@ function refuse(reply: FastifyReply, err: unknown) {
   if (err instanceof TeamError) {
     return reply.code(err.status).send({ error: err.message, ...(err.teamId && { teamId: err.teamId }) });
   }
+  if (err instanceof GraphicError) return reply.code(err.status).send({ error: err.message, code: err.code });
   throw err;
 }
 
@@ -62,7 +64,7 @@ export default async function teamRoutes(app: FastifyInstance): Promise<void> {
   app.delete<{ Params: { id: string } }>("/api/admin/teams/:id", async (request, reply) => {
     if (!requireAdminAuth(request, reply)) return;
     try {
-      await teams.remove(request.params.id);
+      await graphicsSettings.updateTeam(request.params.id, null, () => teams.remove(request.params.id));
       // Its sponsors no longer apply to it (#127).
       await sponsors.teamRemoved(request.params.id);
       return reply.code(204).send();
@@ -100,7 +102,7 @@ export default async function teamRoutes(app: FastifyInstance): Promise<void> {
     if (!requireAdminAuth(request, reply)) return;
     try {
       const from = String(request.body?.from ?? "");
-      const kept = await teams.merge(request.params.id, from);
+      const kept = await graphicsSettings.updateTeam(from, request.params.id, () => teams.merge(request.params.id, from));
       // The merged team's sponsors follow it to the team that stayed (#127).
       await sponsors.teamMerged(from, kept.id);
       return reply.send(kept);
