@@ -13,6 +13,8 @@ Införandeplan och provpunkter finns i [epic #338](https://github.com/borisasada
 
 Välj Standard eller ett av sju säsongsteman. Jul, Nyår, Påsk, Alla hjärtans dag, Vår, Höst och Halloween fungerar både i hörnet och på den stora resultatskylten. [Se alla teman med fiktiva lag och sponsorer](ograf-teman.png).
 
+Båda tavlorna visas nere till vänster i matchbilden. Den stora skylten använder normalt 62 procent av bildens bredd. Storleken anpassas för långa lagnamn och små skärmar. När spelarreglagen visas flyttas tavlan upp om reglagen annars skulle skymma den.
+
 Under **Grafik** kan du välja klubb, lag eller sparad match. Prova bredden 320 px, med och utan en fiktiv sponsor. Spara temat separat från datumreglerna. Båda änddatumen räknas i klubbens tidszon. Lägg upp nya datum för påsken varje år. Två regler på samma nivå och för samma ägare får inte överlappa.
 
 Vid start väljs första tillämpliga regel i följande ordning.

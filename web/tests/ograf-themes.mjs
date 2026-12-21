@@ -145,6 +145,7 @@ for (const engine of [chromium, webkit]) {
           const failures = await page.evaluate(async ({ width, height, withSponsor, mode, examples }) => {
             const errors = [];
             const large = mode !== "corner";
+            const [minInset, maxInset] = width === 320 ? [7, 9] : [14, 23];
             const longName = "Stockholms Basketklubb Östra Skärgården Flickor U16 Lag Blå";
             const fallbackSponsor = examples.find(data => data.sponsor).sponsor;
             const contains = (outer, inner) =>
@@ -201,7 +202,19 @@ for (const engine of [chromium, webkit]) {
                 }
               };
 
-              const board = visibleBox(".board", stageBox);
+              const frame = visibleBox(".frame", stageBox);
+              if (!frame) continue;
+              const insets = [
+                ["left", frame.left - stageBox.left],
+                ["bottom", stageBox.bottom - frame.bottom],
+              ];
+              for (const [edge, inset] of insets) {
+                if (inset < minInset || inset > maxInset) {
+                  report(`.frame ${edge} inset is ${inset.toFixed(1)}px (expected ${minInset}–${maxInset}px)`);
+                }
+              }
+
+              const board = visibleBox(".board", frame);
               if (!board) continue;
               const selectors = [".period", ".clock"];
               if (theme !== "standard") {
@@ -224,7 +237,7 @@ for (const engine of [chromium, webkit]) {
               checkOverlap(selectors.map(selector => [selector, visibleBox(selector, board)]));
 
               if (withSponsor) {
-                const sponsorBox = visibleBox(".sponsor", stageBox);
+                const sponsorBox = visibleBox(".sponsor", frame);
                 checkOverlap([[".board", board], [".sponsor", sponsorBox]]);
                 if (sponsorBox) {
                   checkOverlap([".sponsor-logo", ".sponsor-copy"].map(selector =>

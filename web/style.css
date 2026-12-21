@@ -1781,7 +1781,7 @@ a.sponsor-corner:focus-visible img { outline: 2px solid var(--accent); outline-o
   .sponsor-corner { top: 8px; right: 8px; }
 }
 
-/* The hall's scoreboard, top left on the picture. Sized after the player, not the
+/* The hall's scoreboard, bottom left on the picture. Sized after the player, not the
    window, and under the controls, banners and overlay. Taps go to the player. */
 .scorebug-layer {
   margin: auto;
@@ -1791,10 +1791,15 @@ a.sponsor-corner:focus-visible img { outline: 2px solid var(--accent); outline-o
   pointer-events: none;
 }
 
+.video-wrapper:hover .scorebug-layer,
+.video-wrapper.show-controls .scorebug-layer {
+  --score-clearance: var(--controls-overlap, 0px);
+}
+
 .scorebug {
   position: absolute;
-  top: 10px;
-  left: 10px;
+  bottom: calc(var(--score-clearance, 0px) + clamp(8px, 1.15cqw, 21px));
+  left: clamp(8px, 1.15cqw, 21px);
   display: flex;
   overflow: hidden;
   border-radius: 0.25em;
@@ -1864,16 +1869,8 @@ a.sponsor-corner:focus-visible img { outline: 2px solid var(--accent); outline-o
 .scorebug-clock { min-width: 2.2em; text-align: right; }
 .scorebug-clock.is-seconds { color: #ffcf4a; }
 
-.video-wrapper:has(.sponsor-corner) .scorebug-layer { --corner-clearance: 13%; }
-
-/* What else comes up on the picture's upper edge keeps clear of it */
-.video-wrapper.scoreboard-visible .gap-sign { top: calc(20px + clamp(58px, 7vw, 120px)); }
 @media (max-width: 900px) {
-  .video-wrapper:has(.pause-banner:not(.hidden)) .scorebug-layer {
-  margin: auto; display: none; }
-}
-@media (max-width: 600px) {
-  .scorebug { top: 8px; left: 8px; }
+  .video-wrapper:has(.pause-banner:not(.hidden)) .scorebug-layer { display: none; }
 }
 
 /* "Tryck för ljud": the browser started the video muted (#105) */

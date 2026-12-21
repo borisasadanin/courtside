@@ -1,6 +1,6 @@
 // === The hall's scoreboard, drawn on the picture ===
 //
-// Teams, score, period and match clock, top left on the video, live and in
+// Teams, score, period and match clock, bottom left on the video, live and in
 // replays. The figures come from the hall's own scoreboard by way of the
 // video itself, and are shown at the picture they belong to
 // (scoreboard-rules.js). Nothing is drawn for a match without them.
@@ -64,7 +64,7 @@ export function hideScoreboard() {
   current.resize?.disconnect();
   if (current.fit) dom.video.removeEventListener("resize", current.fit);
   current.ui?.layer.remove();
-  dom.wrapper.classList.remove("scoreboard-visible", "has-scoreboard");
+  dom.wrapper.classList.remove("has-scoreboard");
   current = null;
 }
 
@@ -114,15 +114,20 @@ async function fetchRecords(s) {
   // Follow the picture inside object-fit:contain, including portrait fullscreen.
   s.fit = () => {
     const { videoWidth, videoHeight, clientWidth, clientHeight } = dom.video;
-    if (!videoWidth || !videoHeight || !clientWidth || !clientHeight) return;
-    const scale = Math.min(clientWidth / videoWidth, clientHeight / videoHeight);
-    layer.style.width = videoWidth * scale + "px";
-    layer.style.height = videoHeight * scale + "px";
+    if (videoWidth && videoHeight && clientWidth && clientHeight) {
+      const scale = Math.min(clientWidth / videoWidth, clientHeight / videoHeight);
+      layer.style.width = videoWidth * scale + "px";
+      layer.style.height = videoHeight * scale + "px";
+    }
+    // In portrait fullscreen the controls may sit entirely below the picture.
+    const overlap = layer.getBoundingClientRect().bottom - dom.controls.getBoundingClientRect().top;
+    layer.style.setProperty("--controls-overlap", Math.max(0, Math.ceil(overlap)) + "px");
   };
   dom.video.addEventListener("resize", s.fit);
   if (typeof ResizeObserver !== "undefined") {
     s.resize = new ResizeObserver(s.fit);
     s.resize.observe(dom.video);
+    s.resize.observe(dom.controls);
   }
   s.fit();
   if (CONFIG.OGRAF_ENABLED) {
@@ -222,7 +227,6 @@ function draw(s) {
   const animate = !!s.key && played;
   s.key = key;
   s.lastSponsor = s.sponsor;
-  dom.wrapper.classList.toggle("scoreboard-visible", !!shown);
   ui.bug.hidden = !!s.rendered || !shown;
   s.graphic?.show(shown ? graphicData(s.pair, shown, s.theme, s.sponsor ?? null, animate, large) : null);
   if (!shown) {

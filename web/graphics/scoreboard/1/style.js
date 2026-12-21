@@ -5,9 +5,8 @@ export default `
 :host {
   display: block;
   position: absolute;
-  inset: 0;
+  inset: 0 0 var(--score-clearance, 0px);
   width: 100%;
-  height: 100%;
   overflow: hidden;
   container: stage / size;
   pointer-events: none;
@@ -30,9 +29,9 @@ export default `
   --trim-gradient: linear-gradient(90deg, #354e6a, #c1ddf5, #354e6a);
   --panel-shadow: 0 .2em .65em #0008;
   position: absolute;
-  top: 8px;
+  bottom: 8px;
   left: 8px;
-  top: var(--inset);
+  bottom: var(--inset);
   left: var(--inset);
   width: calc(100% - 16px);
   width: calc(100% - 2 * var(--inset) - var(--corner-clearance, 0px));
@@ -232,20 +231,19 @@ export default `
 }
 
 .scoreboard[data-large="true"] {
-  inset: 0;
-  width: 100%;
-  display: grid;
-  place-items: center;
-  font-size: clamp(11px, min(4cqw, 7.2cqh), 49px);
+  width: min(62%, 27em);
+  /* Wrapped player controls can leave less than 100px of picture height. */
+  font-size: clamp(min(11px, 7.5cqh), min(2.9cqw, 5.2cqh), 49px);
 }
 
 /* Allow four or more lines without losing the sponsor below the frame. */
 .scoreboard[data-large="true"].long-names {
-  font-size: clamp(10px, min(3.5cqw, 6.2cqh), 44px);
+  width: min(max(62%, 25em), 100% - 2 * var(--inset));
+  font-size: clamp(min(10px, 6cqh), min(2.55cqw, 4.5cqh), 44px);
 }
 
 [data-large="true"] .frame {
-  width: min(86%, 27em);
+  width: 100%;
   filter: drop-shadow(0 .45em 1.1em #0008);
 }
 

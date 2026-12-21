@@ -135,6 +135,19 @@ async function scenario(browser, mode) {
     await page.evaluate(enabled => { window.COURTSIDE_CONFIG = { ograf: enabled }; }, mode !== "off");
     await page.addScriptTag({ content: driver });
     await page.evaluate(() => showScoreboard({ stream: "s1" }));
+    async function checkPlacement(frame) {
+      // The controls can wrap to several rows on a phone.
+      for (const controls of [true, false]) {
+        await page.evaluate(flag => dom.wrapper.classList.toggle("show-controls", flag), controls);
+        const picture = await page.locator(".scorebug-layer").boundingBox();
+        const bar = await page.locator("#controls").boundingBox();
+        const box = await frame.boundingBox();
+        const bottom = controls ? bar.y : picture.y + picture.height;
+        assert.ok(box.y >= picture.y && Math.abs(box.x - picture.x - 8) <= 1 &&
+          Math.abs(bottom - box.y - box.height - 8) <= 1,
+          JSON.stringify({ mode, controls, picture, bar, box }));
+      }
+    }
     const old = page.locator(".scorebug");
     const graphic = page.locator(selectors);
     if (["off", "broken", "slow"].includes(mode)) {
@@ -143,6 +156,7 @@ async function scenario(browser, mode) {
       assert.equal(manifests, mode === "off" ? 0 : 1);
       assert.equal(await graphic.count(), 0);
       assert.equal(await old.locator(".scorebug-score").first().textContent(), "0");
+      await checkPlacement(old);
       return;
     }
     await graphic.locator(".board").waitFor();
@@ -151,6 +165,7 @@ async function scenario(browser, mode) {
       const large = graphic.locator('[data-large="true"]');
       assert.equal(await large.count(), 0);
       await large.waitFor({ timeout: 7000 });
+      await checkPlacement(large.locator(".frame"));
       assert.equal(await large.locator(".own .team-name").textContent(), own.name);
       assert.equal(await large.locator(".opponent .team-name").textContent(), opponent.name);
       assert.equal(await large.locator(".sponsor").isVisible(), true);
@@ -227,7 +242,8 @@ async function scenario(browser, mode) {
       }, time);
       assert.deepEqual(actual, [score, period, clock, true], "Videotid " + time);
     }
-    // Reserve space for a simultaneous corner sponsor, even at 320 px.
+    await checkPlacement(graphic.locator(".frame"));
+    // The upper-right sponsor and bottom-left score may share horizontal space.
     await page.evaluate(() => {
       const corner = document.createElement("span");
       corner.className = "sponsor-corner";
@@ -237,7 +253,7 @@ async function scenario(browser, mode) {
     await graphic.locator(".clock").waitFor();
     const board = await graphic.locator(".board").boundingBox();
     const corner = await page.locator(".sponsor-corner").boundingBox();
-    assert.ok(board.x + board.width <= corner.x);
+    assert.ok(board.y >= corner.y + corner.height || board.x + board.width <= corner.x);
     await page.evaluate(() => {
       document.querySelector(".sponsor-corner").remove();
       dom.video.currentTime = 7.6;

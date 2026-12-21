@@ -124,7 +124,7 @@
       "large": {
         "type": "boolean",
         "title": "Stor resultatskylt",
-        "description": "Visar hela lagnamnen i en centrerad resultatskylt.",
+        "description": "Visar hela lagnamnen i en större resultatskylt nere till vänster.",
         "default": false
       }
     },
