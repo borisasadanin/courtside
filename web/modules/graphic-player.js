@@ -2,7 +2,7 @@
 import { graphicChoice } from "./graphic-catalog.js";
 import { clockText, spokenScoreboard } from "./scoreboard-rules.js";
 
-export function graphicData(teams, shown, theme, sponsor, animate, large = false) {
+export function graphicData(teams, shown, theme, sponsor, animate, large = false, rail = false) {
   const side = (team, score) => ({
     name: team.name, shortName: team.shortName, color: team.color, logoUrl: team.logoUrl || null, score,
   });
@@ -13,7 +13,7 @@ export function graphicData(teams, shown, theme, sponsor, animate, large = false
     clock: shown.clock ? clockText(shown.clock) : null,
     seconds: !!shown.clock?.seconds,
     spoken: spokenScoreboard(shown, { own: teams.own.name, opponent: teams.opponent.name }),
-    theme, sponsor, animate, large,
+    theme, sponsor, animate, large, rail,
   };
 }
 
@@ -95,7 +95,7 @@ export function graphicPlayer(layer, choice, onVisible, onFailure) {
         if (closed) return;
         if (before === revision) {
           element.style.visibility = playing ? "" : "hidden";
-          onVisible(playing);
+          onVisible(playing, data);
           break;
         }
       }

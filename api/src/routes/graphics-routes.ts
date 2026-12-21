@@ -57,7 +57,8 @@ export default async function graphicsRoutes(app: FastifyInstance): Promise<void
       : []);
     return reply.header("Cache-Control", "no-store").send({
       themes: THEMES, version: GRAPHIC_VERSION, timezone: CLUB_TIME_ZONE,
-      settings: { ...settings, periodCard: settings.periodCard === true }, teams: teamOptions, matches: matchOptions,
+      settings: { ...settings, periodCard: settings.periodCard === true, layout: settings.layout === "right" ? "right" : "corner" },
+      teams: teamOptions, matches: matchOptions,
       streams,
     });
   });
@@ -69,6 +70,15 @@ export default async function graphicsRoutes(app: FastifyInstance): Promise<void
     }
     await graphicsSettings.setPeriodCard(enabled);
     return { enabled };
+  });
+
+  app.put("/api/admin/graphics/layout", async (request) => {
+    const { layout } = objectBody(request.body);
+    if (layout !== "corner" && layout !== "right") {
+      throw new GraphicError("invalid_input", "Välj hörngrafik eller stående högerpanel.");
+    }
+    await graphicsSettings.setLayout(layout);
+    return { layout };
   });
 
   app.post<{ Params: { id: string } }>("/api/admin/graphics/streams/:id/card", async (request) => {

@@ -1,5 +1,5 @@
 // From the repository root, run after npm run build --prefix web:
-// node web/tests/ograf-hls.mjs [--refresh-reference]
+// node web/tests/ograf-hls.mjs [--refresh-reference] [--rail]
 // Requires ffmpeg with libx264 and an installed Google Chrome (Playwright channel "chrome").
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
@@ -11,6 +11,7 @@ import { promisify } from "node:util";
 import { build } from "esbuild";
 import { chromium } from "playwright";
 
+const rail = process.argv.includes("--rail");
 const web = fileURLToPath(new URL("../", import.meta.url));
 const reference = fileURLToPath(new URL("../../docs/ograf-reference.png", import.meta.url));
 const html = (await readFile(join(web, "dist/index.html"), "utf8")).replace(/<script[^>]*><\/script>/g, "");
@@ -82,7 +83,7 @@ async function probe(browser, directory, ograf) {
     if (path === "/match/fixture") return route.fulfill({ contentType: "text/html", body: html });
     if (path === "/api/teams") return route.fulfill({ json: [own, opponent] });
     if (path === "/api/streams/fixture/scoreboard") return route.fulfill({
-      json: { teams, graphics: { theme: "standard", version: "1" }, recordings: { fixture: entries } },
+      json: { teams, graphics: { theme: "standard", version: "1", layout: rail ? "right" : "corner" }, recordings: { fixture: entries } },
     });
     if (path === "/match/fixture.m3u8") {
       const playlist = ["#EXTM3U", "#EXT-X-VERSION:3", "#EXT-X-TARGETDURATION:2", "#EXT-X-MEDIA-SEQUENCE:0", "#EXT-X-PLAYLIST-TYPE:EVENT"];
@@ -106,6 +107,7 @@ async function probe(browser, directory, ograf) {
     await page.waitForFunction(count => levels.includes(count) && video.readyState >= 2, initialSegments);
     await page.waitForFunction(enabled => oldScore() === "0" && (!enabled || newScore() === "0"), ograf);
     await page.locator(ograf ? "courtside-scoreboard-1 .board" : ".scorebug").waitFor();
+    if (rail && ograf) await page.locator(".has-score-rail [data-rail=true]").waitFor();
     await page.evaluate(() => video.play());
     await page.waitForFunction(() => video.currentTime >= 2.25);
     const pausedAt = await page.evaluate(() => { video.pause(); return video.currentTime; });

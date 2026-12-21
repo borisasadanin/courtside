@@ -20,7 +20,7 @@ const sponsorFields = {
 const emptyTeam = { name: "", shortName: "", color: "#5c718c", logoUrl: null, score: null };
 const emptyState = {
   own: emptyTeam, opponent: emptyTeam, period: null, clock: null,
-  seconds: false, spoken: "", theme: "standard", sponsor: null, animate: false, large: false,
+  seconds: false, spoken: "", theme: "standard", sponsor: null, animate: false, large: false, rail: false,
 };
 
 const template = `
@@ -31,16 +31,17 @@ const template = `
         <div class="season-art" aria-hidden="true"></div>
         <div class="team own" aria-hidden="true">
           <img class="team-logo" referrerpolicy="no-referrer" alt="" hidden>
-          <span class="team-name"></span>
+          <span class="team-name"><span class="short-label"></span><span class="rail-label"></span></span>
           <span class="score"></span>
         </div>
         <div class="team opponent" aria-hidden="true">
           <img class="team-logo" referrerpolicy="no-referrer" alt="" hidden>
-          <span class="team-name"></span>
+          <span class="team-name"><span class="short-label"></span><span class="rail-label"></span></span>
           <span class="score"></span>
         </div>
         <div class="time" aria-hidden="true">
-          <span class="period"></span><span class="clock"></span>
+          <span class="period"><span class="short-label"></span><span class="rail-label"></span></span>
+          <span class="clock"></span>
         </div>
       </div>
       <div class="sponsor" hidden>
@@ -75,6 +76,7 @@ const dataFields = {
     (fieldsMatch(value, sponsorFields) && Object.keys(sponsorFields).every((key) => key in value)),
   animate: boolean,
   large: boolean,
+  rail: boolean,
 };
 
 function mergeData(current, data) {
@@ -86,8 +88,10 @@ function mergeData(current, data) {
   return next;
 }
 
-function setText(node, value) {
-  if (node.textContent !== value) node.textContent = value;
+function setText(node, value, fit = false) {
+  if (node.textContent === value) return;
+  node.textContent = value;
+  if (fit) node.style.setProperty("--label-length", String(value.length || 1));
 }
 
 function logoSource(value) {
@@ -125,18 +129,24 @@ function teamNodes(root, side) {
   const group = root.querySelector(side);
   const logo = group.querySelector(".team-logo");
   watchLogo(logo);
-  return { group, logo, name: group.querySelector(".team-name"), score: group.querySelector(".score") };
+  return {
+    group, logo, name: group.querySelector(".short-label"),
+    railName: group.querySelector(".rail-label"), score: group.querySelector(".score"),
+  };
 }
 
-function renderTeam(nodes, team, oldTeam, fallback, animate, large) {
-  const names = large ? [team.name, team.shortName] : [team.shortName, team.name];
-  setText(nodes.name, names[0].trim() || names[1].trim() || fallback);
+function renderTeam(nodes, team, oldTeam, fallback, animate, large, rail) {
+  const name = team.name.trim();
+  const shortName = team.shortName.trim();
+  const full = name || shortName || fallback;
+  setText(nodes.name, large ? full : shortName || full, true);
+  setText(nodes.railName, rail ? full : "", true);
   if (team !== oldTeam) {
     nodes.group.style.setProperty("--team-color", team.color);
     setLogo(nodes.logo, logoSource(team.logoUrl));
   }
   if (!oldTeam || team.score !== oldTeam.score) {
-    setText(nodes.score, team.score === null ? "–" : String(team.score));
+    setText(nodes.score, team.score === null ? "–" : String(team.score), true);
     nodes.score.classList.remove("is-new");
     const before = oldTeam?.score;
     if (animate && typeof before === "number" && team.score > before && team.score - before <= 3) {
@@ -171,6 +181,8 @@ export default class CourtsideScoreboard extends HTMLElement {
       opponent: teamNodes(root, ".opponent"),
       time: root.querySelector(".time"),
       period: root.querySelector(".period"),
+      periodLabel: root.querySelector(".period .short-label"),
+      railPeriod: root.querySelector(".period .rail-label"),
       clock: root.querySelector(".clock"),
       sponsor: root.querySelector(".sponsor"),
       sponsorLogo: root.querySelector(".sponsor-logo"),
@@ -219,6 +231,7 @@ export default class CourtsideScoreboard extends HTMLElement {
     this.#data = null;
     this.#step = undefined;
     this.shadowRoot.replaceChildren();
+    this.removeAttribute("data-rail");
     return { statusCode: 200 };
   }
 
@@ -256,13 +269,20 @@ export default class CourtsideScoreboard extends HTMLElement {
       ui.art.innerHTML = seasonArt(data.theme, data.large);
     }
     if (previous?.large !== data.large) ui.scoreboard.dataset.large = String(data.large);
+    const rail = data.rail && !data.large;
+    if (previous?.rail !== data.rail || previous?.large !== data.large) {
+      this.toggleAttribute("data-rail", rail);
+      if (rail) ui.scoreboard.dataset.rail = "true";
+      else delete ui.scoreboard.dataset.rail;
+    }
     ui.scoreboard.classList.toggle("long-names", data.large && Math.max(data.own.name.length, data.opponent.name.length) > 32);
-    renderTeam(ui.own, data.own, previous?.own, "Hem", animate, data.large);
-    renderTeam(ui.opponent, data.opponent, previous?.opponent, "Bor", animate, data.large);
+    renderTeam(ui.own, data.own, previous?.own, "Hem", animate, data.large, rail);
+    renderTeam(ui.opponent, data.opponent, previous?.opponent, "Bor", animate, data.large, rail);
     const period = data.period === null ? "" : data.large ? `Period ${data.period}` : `P${data.period}`;
-    setText(ui.period, period);
+    setText(ui.periodLabel, period, true);
+    setText(ui.railPeriod, rail && period ? `Period ${data.period}` : "", true);
     ui.period.hidden = !period;
-    setText(ui.clock, data.clock ?? "");
+    setText(ui.clock, data.clock ?? "", true);
     ui.clock.hidden = !data.clock;
     ui.clock.classList.toggle("seconds", data.seconds);
     ui.time.hidden = !period && !data.clock;
@@ -273,7 +293,7 @@ export default class CourtsideScoreboard extends HTMLElement {
       const sponsor = data.sponsor;
       ui.sponsor.dataset.variant = sponsor?.variant ?? "classic";
       ui.sponsor.style.setProperty("--sponsor-accent", sponsor?.accent ?? "");
-      setText(ui.sponsorName, sponsor?.name ?? "");
+      setText(ui.sponsorName, sponsor?.name ?? "", true);
       setLogo(ui.sponsorLogo, logoSource(sponsor?.logoUrl));
       this.#showSponsor();
     }

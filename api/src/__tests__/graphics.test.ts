@@ -264,6 +264,57 @@ describe("graphics through the admin, live and replay routes", () => {
     expect(platform.storage.vod(next.body.id).graphics).toEqual({ theme: "standard", version: GRAPHIC_VERSION });
   });
 
+  it("validates and saves the club's layout and keeps the locked layout across cameras and replay", async () => {
+    const change = (layout: unknown) => admin("PUT", "/layout", { layout });
+    const preview = (matchId: string) => admin("POST", "/preview", { matchId });
+    const live = (id: string) => viewer(`/api/streams/${id}/scoreboard`);
+    const match = await schedule("U12");
+    expect((await admin("GET")).json().settings.layout).toBe("corner");
+    expect((await preview(match.id)).json()).not.toHaveProperty("layout");
+    expect((await app.inject({ method: "PUT", url: ROOT + "/layout", payload: { layout: "right" } })).statusCode).toBe(401);
+    for (const invalid of ["left", null, undefined, true]) {
+      expect((await change(invalid)).statusCode).toBe(400);
+    }
+    expect(platform.storage.files.has(GRAPHICS_KEY)).toBe(false);
+
+    const [layoutChange, cardChange, themeChange] = await Promise.all([
+      change("right"),
+      admin("PUT", "/period-card", { enabled: true }),
+      admin("PUT", "/club/default", { theme: "easter" }),
+    ]);
+    expect(layoutChange.json()).toEqual({ layout: "right" });
+    expect(cardChange.statusCode).toBe(200);
+    expect(themeChange.statusCode).toBe(200);
+    const saved = { layout: "right", periodCard: true, club: { theme: "easter" } };
+    expect((await admin("GET")).json().settings).toMatchObject(saved);
+    expect(await new GraphicsSettingsStore(platform.storage).read()).toMatchObject(saved);
+
+    const graphics = { theme: "easter", version: GRAPHIC_VERSION, periodCard: true, layout: "right" };
+    expect((await preview(match.id)).json()).toMatchObject({ ...graphics, locked: false });
+    const camera = { name: "U12", deviceId: "camera-a", matchId: match.id };
+    const first = await platform.open(camera);
+    const id = first.body.id as string;
+    expect(first.status).toBe(201);
+    expect((await live(id)).json().graphics).toEqual(graphics);
+    expect(platform.storage.vod(id).graphics).toEqual(graphics);
+
+    expect((await change("corner")).json()).toEqual({ layout: "corner" });
+    expect((await preview(match.id)).json()).toMatchObject({ ...graphics, locked: true });
+    const other = await platform.open({ ...camera, deviceId: "camera-b" });
+    expect(other.status).toBe(201);
+    expect((await live(other.body.id)).json().graphics).toEqual(graphics);
+    await platform.end(id);
+    const continued = await platform.open({ ...camera, resumeStreamId: id });
+    expect(continued.status).toBe(201);
+    expect(platform.storage.vod(continued.body.id)).toMatchObject({ continues: id, graphics });
+    expect((await viewer(`/api/vod/${continued.body.id}/scoreboard`)).json().graphics).toEqual(graphics);
+
+    const nextMatch = await schedule("U13");
+    const next = await platform.open({ ...camera, name: "U13", matchId: nextMatch.id, deviceId: "camera-c" });
+    expect(next.status).toBe(201);
+    expect((await live(next.body.id)).json().graphics).toEqual({ theme: "easter", version: GRAPHIC_VERSION, periodCard: true });
+  });
+
   it("keeps names out of rule identity and rejects a merge before it moves anything", async () => {
     const dropped = await schedule("U14");
     const remaining = await schedule("U15");

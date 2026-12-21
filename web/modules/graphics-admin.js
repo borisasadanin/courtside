@@ -33,7 +33,7 @@ export function closeGraphics() {
   cleanup = null;
 }
 
-export async function renderGraphics(selection = "club", message = "") {
+export async function renderGraphics(selection = "club", message = "", pendingLayout) {
   closeGraphics();
   const mine = generation;
   const root = document.getElementById("graphicsAdmin");
@@ -53,6 +53,8 @@ export async function renderGraphics(selection = "club", message = "") {
   const owner = team ? settings.teams[team.id] : settings.club;
   const saved = match ? settings.matches[match.id] : owner?.theme;
   const locked = match && match.status !== "planned";
+  const isClub = selection === "club";
+  let savedLayout = settings.layout === "right" ? "right" : "corner";
   const themeName = id => themes.find(t => t.id === id)?.name ?? "Ärv";
   const field = (tag) => root.querySelector(tag);
   const options = themes.map(t => `<option value="${escapeHtml(t.id)}">${escapeHtml(t.name)}</option>`).join("");
@@ -64,6 +66,15 @@ export async function renderGraphics(selection = "club", message = "") {
         <select name="theme"><option value="">Ärv</option>${options}</select>
       </label>
       <p class="graphic-caption" data-saved></p>
+      ${isClub ? `
+        <label>Placering av resultattavlan
+          <select name="layout">
+            <option value="corner">Nere till vänster (standard)</option>
+            <option value="right">Högerpanel</option>
+          </select>
+        </label>
+        <p class="graphic-caption">Gäller för nya matcher i hela klubben. Högerpanelen tar 14 % av spelarens bredd. Hela matchbilden syns bredvid.</p>
+      ` : ""}
       <div class="graphic-toolbar">
         <label><input type="checkbox" name="large"> Stor resultatskylt</label>
         <label><input type="checkbox" name="mobile"> 320 px</label>
@@ -73,8 +84,10 @@ export async function renderGraphics(selection = "club", message = "") {
       <div class="graphic-toolbar">
         ${match ? "" : '<label>Prova datum<input type="date" name="date"></label>'}
         <button type="button" class="admin-pair-btn" data-save>Spara tema</button>
+        ${isClub ? '<button type="button" class="admin-pair-btn" data-save-layout disabled>Spara placering</button>' : ""}
       </div>
       <p class="graphic-caption" data-active aria-live="polite"></p>
+      ${isClub ? '<p class="graphic-caption" data-layout-status role="status" hidden></p>' : ""}
     </div>
     <p role="status"></p>
     <section data-cards></section>
@@ -86,10 +99,10 @@ export async function renderGraphics(selection = "club", message = "") {
   scope.onchange = () => renderGraphics(scope.value);
   const theme = field('[name="theme"]');
   theme.value = saved ?? "";
-  const status = field('[role="status"]');
+  const status = field(':scope > [role="status"]');
   status.textContent = message;
   const save = field("[data-save]");
-  field("[data-saved]").textContent = locked ? "Temat är låst sedan matchstart." :
+  field("[data-saved]").textContent = locked ? "Temat och placeringen är låsta sedan matchstart." :
     `Sparat val · ${themeName(saved)}. Ärv följer övriga regler. Standard är ett eget val.`;
   theme.disabled = !!locked;
   save.hidden = !!locked;
@@ -99,6 +112,8 @@ export async function renderGraphics(selection = "club", message = "") {
   const mobile = field('[name="mobile"]');
   const large = field('[name="large"]');
   const demo = field('[name="demo"]');
+  const layout = field('[name="layout"]');
+  if (layout) layout.value = pendingLayout ?? savedLayout;
   const pair = {
     own: teamFor(match?.ownTeam.name || team?.name || getTeams().find(t => t.own)?.name || "Hemma"),
     opponent: teamFor(match?.opponent.name || getTeams().find(t => !t.own)?.name || "Borta"),
@@ -118,13 +133,15 @@ export async function renderGraphics(selection = "club", message = "") {
         theme.disabled = save.hidden = true;
       }
       const edited = !resolved.locked && theme.value !== (saved ?? "");
-      const value = resolved.theme;
+      const right = (layout?.value ?? resolved.layout) === "right";
+      const placement = right ? "Högerpanel" : "Nere till vänster";
+      const editedLayout = layout && layout.value !== savedLayout;
       active.textContent = `${resolved.date} · ${source[resolved.source]} · ${themeName(resolved.theme)}` +
-        (edited ? " · Ej sparat" : "");
+        (edited ? " (ej sparat)" : "") + ` · ${placement}` + (editedLayout ? " (ej sparad)" : "");
       preview.classList.toggle("graphic-narrow", mobile.checked);
       cleanup?.();
       cleanup = mountGraphicPreview(preview, {
-        theme: value, teams: pair, version: resolved.version, large: large.checked,
+        theme: resolved.theme, teams: pair, version: resolved.version, large: large.checked, rail: right,
         sponsor: demo.checked ? {
           id: "demo", name: "Exempelsponsor", accent: "#ce9335", variant: "classic",
           logoUrl: new URL("/graphics/demo.svg", location.href).href,
@@ -135,6 +152,36 @@ export async function renderGraphics(selection = "club", message = "") {
     }
   }
   for (const el of [theme, mobile, large, demo, date]) if (el) el.onchange = draw;
+  if (layout) {
+    const saveLayout = field("[data-save-layout]");
+    const layoutStatus = field("[data-layout-status]");
+    saveLayout.disabled = layout.value === savedLayout;
+    layout.onchange = () => {
+      saveLayout.disabled = layout.value === savedLayout;
+      layoutStatus.textContent = "";
+      layoutStatus.hidden = true;
+      draw();
+    };
+    saveLayout.onclick = async () => {
+      saveLayout.disabled = layout.disabled = true;
+      layoutStatus.textContent = "";
+      layoutStatus.hidden = false;
+      try {
+        const result = await request("/layout", "PUT", { layout: layout.value });
+        if (mine !== generation) return;
+        savedLayout = layout.value = result.layout;
+        layoutStatus.textContent = "Placeringen har sparats för nya matcher.";
+        draw();
+      } catch (err) {
+        if (mine === generation) layoutStatus.textContent = err.message;
+      } finally {
+        if (mine === generation) {
+          layout.disabled = false;
+          saveLayout.disabled = layout.value === savedLayout;
+        }
+      }
+    };
+  }
   draw();
 
   async function change(button, path, method, body) {
@@ -142,7 +189,9 @@ export async function renderGraphics(selection = "club", message = "") {
     status.textContent = "";
     try {
       await request("/" + selection + path, method, body);
-      if (mine === generation) await renderGraphics(selection, "Grafiken har sparats.");
+      // A theme or date save rebuilds the editor. Keep the separate layout draft.
+      const draft = layout && layout.value !== savedLayout ? layout.value : undefined;
+      if (mine === generation) await renderGraphics(selection, "Grafiken har sparats.", draft);
     } catch (err) {
       button.disabled = false;
       if (mine === generation) {
@@ -152,7 +201,7 @@ export async function renderGraphics(selection = "club", message = "") {
     }
   }
   save.onclick = () => change(save, match ? "" : "/default", "PUT", { theme: theme.value || null });
-  if (selection === "club") {
+  if (isClub) {
     cardControls(field("[data-cards]"), settings.periodCard, data.streams || []);
   }
   if (match) return;

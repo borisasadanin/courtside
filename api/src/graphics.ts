@@ -4,7 +4,8 @@ import { clubDate, isMatchDate } from "./matches.js";
 
 export { GRAPHIC_VERSION, THEMES };
 
-export type GraphicChoice = { theme: string; version: string; periodCard?: true };
+export type GraphicLayout = "corner" | "right";
+export type GraphicChoice = { theme: string; version: string; periodCard?: true; layout?: "right" };
 export type GraphicSource = "match" | "team-interval" | "team-default" | "club-interval" | "club-default" | "standard";
 export type GraphicInterval = { id: string; theme: string; from: string; to: string };
 export type GraphicOwner = { theme: string | null; intervals: GraphicInterval[] };
@@ -13,6 +14,7 @@ export interface GraphicSettings {
   teams: Record<string, GraphicOwner>;
   matches: Record<string, string>;
   periodCard?: boolean;
+  layout?: GraphicLayout;
 }
 
 export const GRAPHICS_KEY = "config/graphics.json";
@@ -36,7 +38,9 @@ export function checkedDate(date: unknown): string {
 /** A missing choice belongs to an older recording. Keep explicit versions even after upgrades. */
 export function savedGraphics(choice?: GraphicChoice): GraphicChoice {
   return choice ? {
-    theme: choice.theme, version: choice.version, ...(choice.periodCard === true && { periodCard: true }),
+    theme: choice.theme, version: choice.version,
+    ...(choice.periodCard === true && { periodCard: true }),
+    ...(choice.layout === "right" && { layout: choice.layout }),
   } : { theme: "standard", version: GRAPHIC_VERSION };
 }
 
@@ -58,6 +62,7 @@ export function resolveGraphics(settings: GraphicSettings, { match, teamId, at, 
   const found = (theme: string, source: GraphicSource, ruleId?: string) => ({
     theme, version: GRAPHIC_VERSION, date, source, ...(ruleId && { ruleId }),
     ...(settings.periodCard === true && { periodCard: true as const }),
+    ...(settings.layout === "right" && { layout: settings.layout }),
   });
   const teamInterval = during(team);
   const clubInterval = during(settings.club);
@@ -141,6 +146,13 @@ export class GraphicsSettingsStore {
     return this.exclusive(async () => {
       const before = await this.read();
       await this.save({ ...before, periodCard: enabled });
+    });
+  }
+
+  async setLayout(layout: GraphicLayout): Promise<void> {
+    return this.exclusive(async () => {
+      const before = await this.read();
+      await this.save({ ...before, layout });
     });
   }
 

@@ -1781,6 +1781,30 @@ a.sponsor-corner:focus-visible img { outline: 2px solid var(--accent); outline-o
   .sponsor-corner { top: 8px; right: 8px; }
 }
 
+/* Keep all of the 16:9 picture in the first 86% of the player. Absolute
+   children with a grid area use that cell as their positioning rectangle. */
+.video-wrapper.has-score-rail,
+.graphic-preview.graphic-preview-right {
+  display: grid;
+  grid-template-columns: 86% 14%;
+  grid-template-rows: 100%;
+  aspect-ratio: 16 / 7.74;
+}
+.has-score-rail video {
+  min-width: 0;
+  min-height: 0;
+  object-position: right center;
+}
+.has-score-rail video,
+.has-score-rail .controls,
+.has-score-rail .sponsor-corner,
+.has-score-rail .pause-banner { grid-area: 1 / 1 / 2 / 2; }
+.video-wrapper.has-score-rail .scorebug-layer,
+.graphic-preview-right > * {
+  grid-area: 1 / 2 / 2 / 3;
+  inset: 0;
+}
+
 /* The hall's scoreboard, bottom left on the picture. Sized after the player, not the
    window, and under the controls, banners and overlay. Taps go to the player. */
 .scorebug-layer {
@@ -1870,7 +1894,7 @@ a.sponsor-corner:focus-visible img { outline: 2px solid var(--accent); outline-o
 .scorebug-clock.is-seconds { color: #ffcf4a; }
 
 @media (max-width: 900px) {
-  .video-wrapper:has(.pause-banner:not(.hidden)) .scorebug-layer { display: none; }
+  .video-wrapper:not(.has-score-rail):has(.pause-banner:not(.hidden)) .scorebug-layer { display: none; }
 }
 
 /* "Tryck för ljud": the browser started the video muted (#105) */

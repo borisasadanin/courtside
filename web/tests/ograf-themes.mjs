@@ -253,6 +253,76 @@ for (const engine of [chromium, webkit]) {
         }
       }
     }
+    for (const playerWidth of [320, 1280]) {
+      const failures = await page.evaluate(async ({ playerWidth, examples }) => {
+        const errors = [];
+        const fallbackSponsor = examples.find(data => data.sponsor).sponsor;
+        const contains = (outer, inner) => inner.width > 0 && inner.height > 0 &&
+          inner.left >= outer.left - 1 && inner.right <= outer.right + 1 &&
+          inner.top >= outer.top - 1 && inner.bottom <= outer.bottom + 1;
+        const sameEdge = (a, b) => Math.abs(a - b) <= 1;
+
+        for (const [i, el] of [...document.querySelectorAll("test-board")].entries()) {
+          const stage = el.parentElement;
+          stage.style.width = playerWidth * 0.14 + "px";
+          stage.style.height = playerWidth * 0.86 * 9 / 16 + "px";
+          const root = el.shadowRoot;
+          const box = selector => root.querySelector(selector).getBoundingClientRect();
+          for (const withSponsor of [false, true]) {
+            const { theme, sponsor, clock } = examples[i];
+            const report = message => errors.push(`${theme} sponsor=${withSponsor}: ${message}`);
+            const { statusCode } = await el.updateAction({ data: {
+              large: false, rail: true, clock,
+              own: { ...examples[i].own, score: 108 }, opponent: { ...examples[i].opponent, score: 123 },
+              sponsor: withSponsor ? sponsor ?? fallbackSponsor : null,
+            } });
+            if (statusCode !== 200) {
+              report(`rail data rejected (${statusCode})`);
+              continue;
+            }
+            const logo = root.querySelector(".sponsor-logo[src]");
+            if (logo) await Promise.all([
+              logo.decode(),
+              logo.hidden && new Promise(resolve => logo.addEventListener("load", resolve, { once: true })),
+            ]);
+
+            const panel = stage.getBoundingClientRect();
+            const frame = box(".frame");
+            const board = box(".board");
+            if (!["left", "top", "right", "bottom"].every(edge => sameEdge(frame[edge], panel[edge]))) {
+              report("frame does not fill the panel");
+            }
+            if (!contains(frame, board) || !sameEdge(board.top, frame.top)) {
+              report("board extends outside the frame or leaves a gap at the top");
+            }
+            const sponsorBox = box(".sponsor");
+            if (withSponsor) {
+              if (!el.sponsorRow || !contains(frame, sponsorBox) || !sameEdge(sponsorBox.bottom, frame.bottom)) {
+                report("sponsor does not fit at the bottom of the frame");
+              }
+              if (!sameEdge(board.bottom, sponsorBox.top)) report("board does not fill the space above the sponsor");
+            } else {
+              if (sponsorBox.height || el.sponsorRow) report("sponsor is visible without sponsor data");
+              if (!sameEdge(board.bottom, frame.bottom)) report("board does not fill the frame");
+            }
+
+            for (const [selector, expectedText] of [[".own .score", "108"], [".opponent .score", "123"], [".clock", clock]]) {
+              const node = root.querySelector(selector);
+              const text = document.createRange();
+              text.selectNodeContents(node);
+              const bounds = node.getBoundingClientRect();
+              if (node.textContent !== expectedText || getComputedStyle(node).visibility !== "visible" ||
+                  !contains(board, bounds) || node.scrollWidth > node.clientWidth + 1 ||
+                  !contains(node.parentElement.getBoundingClientRect(), text.getBoundingClientRect())) {
+                report(`${selector} does not show ${expectedText} within the board`);
+              }
+            }
+          }
+        }
+        return errors;
+      }, { playerWidth, examples });
+      assert.deepEqual(failures, [], `${engine.name()} ${playerWidth}px player with right panel`);
+    }
     console.log(engine.name(), THEMES.length, "themes OK");
   } finally {
     await browser.close();

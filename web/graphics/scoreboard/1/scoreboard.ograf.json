@@ -3,7 +3,7 @@
   "id": "dev.courtside.scoreboard",
   "version": "1.0.0",
   "name": "Courtside resultattavla",
-  "description": "Resultat, period och matchklocka för basket, med stor resultatskylt, valfritt tema och resultatsponsor.",
+  "description": "Resultat, period och matchklocka för basket, med stående panel, stor resultatskylt, valfritt tema och resultatsponsor.",
   "author": {
     "name": "Courtside"
   },
@@ -125,6 +125,12 @@
         "type": "boolean",
         "title": "Stor resultatskylt",
         "description": "Visar hela lagnamnen i en större resultatskylt nere till vänster.",
+        "default": false
+      },
+      "rail": {
+        "type": "boolean",
+        "title": "Stående resultatpanel",
+        "description": "Fyller värdens panel med matchtid, lag och sponsor. Den stora resultatskylten har företräde.",
         "default": false
       }
     },

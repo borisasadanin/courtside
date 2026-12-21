@@ -11,9 +11,14 @@ Införandeplan och provpunkter finns i [epic #338](https://github.com/borisasada
 
 ## Klubbens val
 
-Välj Standard eller ett av sju säsongsteman. Jul, Nyår, Påsk, Alla hjärtans dag, Vår, Höst och Halloween fungerar både i hörnet och på den stora resultatskylten. [Se alla teman med fiktiva lag och sponsorer](ograf-teman.png).
+Välj Standard eller ett av sju säsongsteman. Jul, Nyår, Påsk, Alla hjärtans dag, Vår, Höst och Halloween fungerar i hörnet, i högerpanelen och på den stora resultatskylten. [Se alla teman med fiktiva lag och sponsorer](ograf-teman.png).
 
-Båda tavlorna visas nere till vänster i matchbilden. Den stora skylten använder normalt 62 procent av bildens bredd. Storleken anpassas för långa lagnamn och små skärmar. När spelarreglagen visas flyttas tavlan upp om reglagen annars skulle skymma den.
+Under **Hantera → Grafik** väljer du **Hela klubben** och sedan **Placering av resultattavlan**. Prova gärna med **320 px** och **Visa testsponsor**. Klicka på **Spara placering** för att använda valet i nya matcher. Inställningen gäller alla lag och är oberoende av temat.
+
+- **Nere till vänster** är standard. Tavlan ligger ovanpå videon och flyttas upp när spelarreglagen annars skulle skymma den.
+- **Högerpanel** ger tavlan 14 procent av spelarens bredd. Hela matchbilden visas i de återstående 86 procenten. På små skärmar används lagens kortnamn. Vid avbrott i resultatdata får videon hela bredden. Om grafikpaketet inte laddas visas reservtavlan nere till vänster.
+
+Kamerabyten och repriser behåller matchens ursprungliga placering. Äldre inspelningar utan placeringsval använder hörntavlan. Den stora resultatskylten ersätter tillfälligt den valda tavlan och visas alltid nere till vänster. Normalt använder den 62 procent av bildens bredd. Storleken anpassas för långa lagnamn och små skärmar.
 
 Under **Grafik** kan du välja klubb, lag eller sparad match. Prova bredden 320 px, med och utan en fiktiv sponsor. Spara temat separat från datumreglerna. Båda änddatumen räknas i klubbens tidszon. Lägg upp nya datum för påsken varje år. Två regler på samma nivå och för samma ägare får inte överlappa.
 
@@ -34,7 +39,7 @@ Vid start väljs första tillämpliga regel i följande ordning.
 2. Välj **Hela klubben** i **Gäller för**. Under **Stor resultatskylt** finns två sätt att visa skylten.
    - **Visa vid varje periodstart** sparar en klubbinställning direkt. Den är från början avstängd och gäller nya matcher. Skylten visas vid det första kända periodnumret och när tavlan rapporterar en ny period, även förlängning. Om hallen byter period innan spelet börjar visas skylten då.
    - **Visa i sändningen · 10 s** lägger in skylten direkt på den valda sändningens senaste segment med aktuella poäng. Välj rätt sändning när flera lag spelar. Om en match precis har startat, välj **Uppdatera listan**. Det manuella valet fungerar oavsett om automatiken är på.
-3. Tittarna ser skylten i tio sekunder av videon i stället för hörntavlan. Därefter återgår grafiken till hörnet. Det krävs läsbara poäng för båda lagen. Skylten använder samma resultatsponsor som hörntavlan, om en sådan är tilldelad.
+3. Tittarna ser skylten i tio sekunder av videon i stället för den vanliga tavlan. Därefter återgår grafiken till den valda placeringen. Det krävs läsbara poäng för båda lagen. Skylten använder samma resultatsponsor som den vanliga tavlan, om en sådan är tilldelad.
 
 Den stora skyltens motiv har diskreta animationer. De stannar vid paus, spolning och buffring. Med minskad rörelse aktiverad i enheten visas en stillbild. Hörntavlan behåller sitt fasta motiv.
 
@@ -61,9 +66,10 @@ npm test
 npm run test:ograf --prefix web
 (cd web && node tests/ograf-themes.mjs)
 node web/tests/ograf-hls.mjs
+node web/tests/ograf-hls.mjs --rail
 ```
 
-Temaprovet kontrollerar båda formaten vid 320 och 1 280 pixlar i Chromium och WebKit. Lägg till `--refresh-gallery` i det provet för att spara en ny bildöversikt. Sista provet kräver Google Chrome och FFmpeg med libx264. Det genererar själv en 30 fps-film och sju tvåsekunderssegment. Ingen klubb eller extern inloggning behövs. [Referensbilden](ograf-reference.png) visar den befintliga tavlan vid 320 px. För att återskapa den, kör HLS-provet med `--refresh-reference`.
+Temaprovet kontrollerar alla tre formaten vid 320 och 1 280 pixlar i Chromium och WebKit. Lägg till `--refresh-gallery` i det provet för att spara en ny bildöversikt. HLS-provet körs med hörntavla respektive högerpanel och kräver Google Chrome och FFmpeg med libx264. Det genererar själv en 30 fps-film och sju tvåsekunderssegment. Ingen klubb eller extern inloggning behövs. [Referensbilden](ograf-reference.png) visar den befintliga tavlan vid 320 px. För att återskapa den, kör HLS-provet med `--refresh-reference`.
 
 | Prov | Förväntat resultat |
 | --- | --- |

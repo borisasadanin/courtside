@@ -1,6 +1,6 @@
 // === The hall's scoreboard, drawn on the picture ===
 //
-// Teams, score, period and match clock, bottom left on the video, live and in
+// Teams, score, period and match clock, on or beside the picture, live and in
 // replays. The figures come from the hall's own scoreboard by way of the
 // video itself, and are shown at the picture they belong to
 // (scoreboard-rules.js). Nothing is drawn for a match without them.
@@ -64,7 +64,7 @@ export function hideScoreboard() {
   current.resize?.disconnect();
   if (current.fit) dom.video.removeEventListener("resize", current.fit);
   current.ui?.layer.remove();
-  dom.wrapper.classList.remove("has-scoreboard");
+  dom.wrapper.classList.remove("has-scoreboard", "has-score-rail");
   current = null;
 }
 
@@ -116,7 +116,7 @@ async function fetchRecords(s) {
     const { videoWidth, videoHeight, clientWidth, clientHeight } = dom.video;
     if (videoWidth && videoHeight && clientWidth && clientHeight) {
       const scale = Math.min(clientWidth / videoWidth, clientHeight / videoHeight);
-      layer.style.width = videoWidth * scale + "px";
+      layer.style.width = s.railVisible ? "" : videoWidth * scale + "px";
       layer.style.height = videoHeight * scale + "px";
     }
     // In portrait fullscreen the controls may sit entirely below the picture.
@@ -133,9 +133,18 @@ async function fetchRecords(s) {
   if (CONFIG.OGRAF_ENABLED) {
     const withLogo = (team) => ({ ...team, logoUrl: mediaUrl(team.logoUrl) });
     s.pair = { own: withLogo(s.teams.own), opponent: withLogo(s.teams.opponent) };
+    s.right = answer.graphics?.layout === "right";
     s.theme = graphicChoice({ theme: answer.graphics?.theme }).theme;
     s.watcher = watchScoreboardSponsor(s.context, sponsor => { s.sponsor = sponsor; });
-    s.graphic = graphicPlayer(layer, answer.graphics, visible => {
+    s.graphic = graphicPlayer(layer, answer.graphics, (visible, data) => {
+      // Reserve space only once OGraf has actually drawn the panel. A missing
+      // score, a failed package or a large card gives the picture its width back.
+      const rail = visible && data.rail;
+      if (rail !== s.railVisible) {
+        s.railVisible = rail;
+        dom.wrapper.classList.toggle("has-score-rail", rail);
+        s.fit();
+      }
       s.rendered = visible;
       bug.hidden = visible || !s.shown;
     }, () => {
@@ -228,7 +237,7 @@ function draw(s) {
   s.key = key;
   s.lastSponsor = s.sponsor;
   ui.bug.hidden = !!s.rendered || !shown;
-  s.graphic?.show(shown ? graphicData(s.pair, shown, s.theme, s.sponsor ?? null, animate, large) : null);
+  s.graphic?.show(shown ? graphicData(s.pair, shown, s.theme, s.sponsor ?? null, animate, large, s.right && !large) : null);
   if (!shown) {
     ui.own.value = ui.opponent.value = undefined;
     return;

@@ -50,11 +50,15 @@ afterEach(async () => {
 
 const playlist = (id: string) => storage.files.get(storage.vodPlaylistKey(id))!.toString();
 
-it.each([false, true])("keeps the broadcast theme through phone replacement and restoration (failed work: %s)", async (fail) => {
+it.each([false, true])("keeps the broadcast theme and layout through phone replacement and restoration (failed work: %s)", async (fail) => {
   const saved = await app.inject({
     method: "PUT", url: "/api/admin/graphics/club/default", headers: ADMIN, payload: { theme: "christmas" },
   });
   expect(saved.statusCode).toBe(200);
+  const layout = await app.inject({
+    method: "PUT", url: "/api/admin/graphics/layout", headers: ADMIN, payload: { layout: "right" },
+  });
+  expect(layout.statusCode).toBe(200);
   const matchId = await platform.match();
   const started = await platform.open({ name: "Läktaren", matchId }, cameraHeaders);
   expect(started.status).toBe(201);
@@ -78,10 +82,11 @@ it.each([false, true])("keeps the broadcast theme through phone replacement and 
     const byFile = new Map<string, SegmentRecord>(answer.recordings[id].map((s: SegmentRecord) => [`${id}/${s.file}`, s]));
     return scoreboardAt(frags, byFile, 0);
   };
-  const expectedGraphics = { theme: "christmas", version: GRAPHIC_VERSION };
+  const expectedGraphics = { theme: "christmas", version: GRAPHIC_VERSION, layout: "right" };
   expect((await score()).graphics).toEqual(expectedGraphics);
   expect(await shown()).toMatchObject({ own: 51, opponent: 49 });
   await app.inject({ method: "PUT", url: "/api/admin/graphics/club/default", headers: ADMIN, payload: { theme: "easter" } });
+  await app.inject({ method: "PUT", url: "/api/admin/graphics/layout", headers: ADMIN, payload: { layout: "corner" } });
 
   const phone = phoneRecording(START, [{
     from: 0, seconds: 60, ended: "stop", data: {

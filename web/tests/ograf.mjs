@@ -66,7 +66,7 @@ async function scenario(browser, mode) {
       if (mode === "cards") {
         // Existing viewers get a manual cue even after fetching the segment.
         const replay = path.includes("/vod/");
-        return json({ ...fixtures, graphics: { ...fixtures.graphics, periodCard: replay },
+        return json({ ...fixtures, graphics: { ...fixtures.graphics, layout: "right", periodCard: replay },
           cards: !replay && streamCalls > 1 ? { s1: [file] } : {},
           recordings: streamCalls === 1 || replay ? { s1: [{ file, last: 12, changes: changes.slice(0, 4) }] } : {},
           next: "1.1" });
@@ -101,6 +101,12 @@ async function scenario(browser, mode) {
       if (settings.club.intervals.length) return route.fulfill({ status: 409, json: { message: "Datumen överlappar" } });
       settings.club.intervals.push({ ...req.postDataJSON(), id: "rule" });
       return json(settings.club.intervals[0]);
+    }
+    if (path === "/api/admin/graphics/layout") {
+      assert.equal(req.method(), "PUT");
+      settings.layout = req.postDataJSON().layout;
+      writes.push({ layout: settings.layout });
+      return json({ layout: settings.layout });
     }
     if (path === "/api/admin/graphics/period-card") {
       assert.equal(req.method(), "PUT");
@@ -162,9 +168,12 @@ async function scenario(browser, mode) {
     await graphic.locator(".board").waitFor();
     await graphic.locator(".sponsor").waitFor();
     if (mode === "cards") {
+      const rail = page.locator(".has-score-rail [data-rail=true]");
+      await rail.waitFor();
       const large = graphic.locator('[data-large="true"]');
       assert.equal(await large.count(), 0);
       await large.waitFor({ timeout: 7000 });
+      assert.equal(await page.locator(".has-score-rail").count(), 0);
       await checkPlacement(large.locator(".frame"));
       assert.equal(await large.locator(".own .team-name").textContent(), own.name);
       assert.equal(await large.locator(".opponent .team-name").textContent(), opponent.name);
@@ -190,15 +199,52 @@ async function scenario(browser, mode) {
         }, paused || seeking || readyState < 3 ? "paused" : "running");
       }
       await page.evaluate(() => { dom.video.currentTime = 10; });
-      await graphic.locator('[data-large="false"]').waitFor();
-      assert.equal(await graphic.locator(".own .team-name").textContent(), own.shortName);
+      await rail.waitFor();
+      assert.equal(await graphic.locator(".own .team-name").innerText(), own.shortName);
       await page.evaluate(() => { dom.video.currentTime = 9.99; });
       await large.waitFor();
       await page.evaluate(() => { state.isVodMode = true; showScoreboard({ vod: "s1" }); });
       await large.waitFor();
       assert.equal(await large.locator(".period").textContent(), "Period 2");
-      await page.evaluate(() => { dom.video.currentTime = 10.2; });
-      await graphic.locator('[data-large="false"]').waitFor();
+      await page.evaluate(() => {
+        dom.video.currentTime = 10.2;
+        Object.defineProperties(dom.video, { videoWidth: { value: 1920 }, videoHeight: { value: 1080 } });
+        const corner = document.createElement("span");
+        corner.className = "sponsor-corner";
+        dom.wrapper.append(corner);
+        dom.wrapper.classList.add("show-controls");
+      });
+      await rail.waitFor();
+      // The 14% column is outside the complete video, even in portrait fullscreen.
+      for (const [width, height] of [[320, 0], [375, 812], [812, 375]]) {
+        await page.evaluate(({ width, height }) => {
+          dom.wrapper.classList.toggle("expanded-player", !!height);
+          Object.assign(dom.wrapper.style, { width: width + "px", height: height ? height + "px" : "" });
+          dom.video.dispatchEvent(new Event("resize"));
+        }, { width, height });
+        const panel = await graphic.boundingBox();
+        const video = await page.locator("#video").boundingBox();
+        const expectedHeight = Math.min(video.height, video.width * 9 / 16);
+        assert.ok(Math.abs(panel.width - width * .14) < 1 && Math.abs(panel.height - expectedHeight) < 1 &&
+          Math.abs(panel.x - video.x - video.width) < 1 &&
+          Math.abs(panel.y + panel.height / 2 - video.y - video.height / 2) < 1,
+          JSON.stringify({ panel, video, width, height }));
+        for (const selector of ["#controls", ".sponsor-corner"]) {
+          const el = await page.locator(selector).boundingBox();
+          assert.ok(el.x + el.width <= panel.x + 1, selector + " overlaps score panel");
+        }
+      }
+      await page.evaluate(() => { state.isPlayingHighlights = true; });
+      await rail.waitFor({ state: "hidden" });
+      assert.equal(await page.locator(".has-score-rail").count(), 0);
+      await page.evaluate(() => { state.isPlayingHighlights = false; });
+      await rail.waitFor();
+      await graphic.evaluate(el => {
+        el.updateAction = () => Promise.reject(Error("Test"));
+        dom.video.currentTime = 1;
+      });
+      await old.waitFor();
+      assert.equal(await page.locator(".has-score-rail").count(), 0);
       return;
     }
     if (mode === "reconnect") {
@@ -327,6 +373,9 @@ async function scenario(browser, mode) {
     }
     await graphic.locator('[data-theme="easter"] .sponsor').waitFor();
     assert.deepEqual(writes, []);
+    const layout = page.locator('#graphicsAdmin [name="layout"]');
+    assert.equal(await layout.inputValue(), "corner");
+    await layout.selectOption("right");
     await page.locator("#graphicsAdmin [data-save]").click();
     await page.locator("#graphicsAdmin [data-saved]", { hasText: "Sparat val · Påsk" }).waitFor();
     assert.deepEqual(writes, ["easter"]);
@@ -336,6 +385,19 @@ async function scenario(browser, mode) {
     await page.locator("[data-show-card]").click();
     await page.locator("[data-card-status]", { hasText: "inlagd" }).waitFor();
     assert.deepEqual(writes, ["easter", { periodCard: true }, { card: "/api/admin/graphics/streams/s1/card" }]);
+    assert.equal(await layout.inputValue(), "right");
+    const preview = page.locator(".graphic-preview-right");
+    await preview.locator("[data-rail=true]").waitFor();
+    const stage = await preview.boundingBox();
+    const panel = await preview.locator(selectors).boundingBox();
+    assert.ok(Math.abs(panel.width / stage.width - .14) < .002 && Math.abs(stage.height - panel.height) < 1);
+    assert.equal(writes.length, 3);
+    await page.locator("[data-save-layout]").click();
+    await page.locator("[data-layout-status]", { hasText: "sparats" }).waitFor();
+    assert.deepEqual(writes.at(-1), { layout: "right" });
+    await page.locator('#graphicsAdmin [name="large"]').check();
+    await graphic.locator('[data-large="true"]').waitFor();
+    assert.equal(await preview.count(), 0);
     const add = page.locator("#graphicsAdmin form").last();
     for (let attempt = 0; attempt < 2; attempt++) {
       await add.locator('[name="from"]').fill("2026-12-23");

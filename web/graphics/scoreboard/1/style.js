@@ -1,5 +1,6 @@
 import themes from "./themes.js";
 import motion from "./motion.js";
+import rail from "./rail.js";
 
 export default `
 :host {
@@ -15,6 +16,7 @@ export default `
 
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
+.rail-label { display: none; }
 
 .scoreboard {
   --inset: clamp(8px, 1.15cqw, 21px);
@@ -375,4 +377,5 @@ export default `
 
 ${themes}
 ${motion}
+${rail}
 `;
