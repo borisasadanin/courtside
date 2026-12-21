@@ -131,7 +131,7 @@ interface MatchStorage {
   readClipsIndex?(): Promise<{ id: string; streamId: string }[]>;
 }
 
-type Teams = Pick<TeamRegistry, "get" | "findByName" | "ensure">;
+type Teams = Pick<TeamRegistry, "get" | "findByName" | "ensure" | "resolveId">;
 
 /** A refused change, with the message for the admin and the HTTP status to send. */
 export class MatchError extends Error {
@@ -157,13 +157,13 @@ export function isJersey(value: unknown): value is string {
  * The club's time zone, for what "today" is. Matches are entered as local
  * dates, and a server in UTC would otherwise move a late match to the wrong day.
  */
-const TIME_ZONE = process.env.CLUB_TIMEZONE || "Europe/Stockholm";
+export const CLUB_TIME_ZONE = process.env.CLUB_TIMEZONE || "Europe/Stockholm";
 
 /** The date (YYYY-MM-DD) in the club's time zone. */
 export function clubDate(at: Date = new Date()): string {
   try {
     // sv-SE writes dates as YYYY-MM-DD.
-    return new Intl.DateTimeFormat("sv-SE", { timeZone: TIME_ZONE, year: "numeric", month: "2-digit", day: "2-digit" }).format(at);
+    return new Intl.DateTimeFormat("sv-SE", { timeZone: CLUB_TIME_ZONE, year: "numeric", month: "2-digit", day: "2-digit" }).format(at);
   } catch {
     return at.toISOString().slice(0, 10);
   }
@@ -229,6 +229,14 @@ export class MatchSchedule {
   async summary(id: string): Promise<MatchSummary | null> {
     const record = (await this.load()).find((m) => m.id === id);
     return record ? this.summarize(record) : null;
+  }
+
+  /** A recorded team id survives a merge, while a reused name after removal belongs to a new team. */
+  async graphicsTeamId(matchId: string): Promise<string | null> {
+    const ref = (await this.load()).find((m) => m.id === matchId)?.ownTeam;
+    if (!ref) return null;
+    if (ref.id) return this.teams.resolveId(ref.id);
+    return (await this.teams.findByName(ref.name))?.id ?? null;
   }
 
   /** Add a match from Hantera. Throws MatchError when a field is missing or wrong. */

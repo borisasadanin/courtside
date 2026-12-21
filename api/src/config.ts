@@ -128,6 +128,7 @@ export function validateConfig(): void {
 }
 
 export const config = {
+  OGRAF_ENABLED: process.env.OGRAF_ENABLED === "true",
   PORT,
   API_KEY,
   SETUP_CODE,

@@ -8,6 +8,7 @@
  * Registered only when a built website exists, so the API still runs on its own
  * (tests, or a club that hosts the website elsewhere).
  */
+import { config } from "../config.js";
 import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -28,7 +29,9 @@ export function webDistDir(): string | null {
 
 // Same origin, so the website needs no backend URL.  Overrides the file in the
 // bundle, which may still carry a URL from a separately hosted deployment.
-const SAME_ORIGIN_CONFIG = "window.COURTSIDE_CONFIG = { apiUrl: \"\" };\n";
+export function runtimeConfig(enabled: unknown): string {
+  return `window.COURTSIDE_CONFIG = { apiUrl: "", ograf: ${enabled === true} };\n`;
+}
 
 export default async function webRoutes(
   app: FastifyInstance,
@@ -38,7 +41,7 @@ export default async function webRoutes(
     return reply
       .type("application/javascript; charset=utf-8")
       .header("Cache-Control", "no-cache")
-      .send(SAME_ORIGIN_CONFIG);
+      .send(runtimeConfig(config.OGRAF_ENABLED));
   });
 
   await app.register(fastifyStatic, {

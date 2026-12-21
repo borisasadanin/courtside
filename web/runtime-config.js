@@ -6,4 +6,5 @@
 // It is served as-is and never bundled, so an edit needs no rebuild.
 window.COURTSIDE_CONFIG = {
   apiUrl: "",
+  ograf: false,
 };

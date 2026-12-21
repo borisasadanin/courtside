@@ -419,6 +419,78 @@ describe("sponsorship routes", () => {
       expect(names(await play("p1"))).toEqual(["Klubbens"]);
     });
 
+    it("selects the result sponsor from the actual stream or finished recording", async () => {
+      const { package: pkg } = (await inject("POST", "/api/admin/sponsorship/packages", {
+        name: "Resultat", surfaces: ["scoreboard", "corner"],
+      })).json();
+      const path = "/api/admin/sponsorship/sponsors";
+      const { sponsor: own } = (await inject("POST", path, {
+        name: "ICA", teamIds: [p12], packageId: pkg.id, url: "https://example.com",
+      })).json();
+      const { sponsor: club } = (await inject("POST", path, { name: "Banken", packageId: pkg.id })).json();
+      const { package: extra } = (await inject("POST", "/api/admin/sponsorship/packages", {
+        name: "Resultat extra", surfaces: ["scoreboard"],
+      })).json();
+      const { sponsor: conflict } = (await inject("POST", path, { name: "Coop", teamIds: [p12] })).json();
+      const refused = await inject("PATCH", `${path}/${conflict.id}`, { packageId: extra.id });
+      expect(refused.statusCode).toBe(409);
+      expect(refused.json().error).toContain("resultatsponsor");
+
+      const url = `${path}/${own.id}`;
+      expect((await inject("PATCH", url, { scoreboardAccent: "#127abc" }, viewer())).statusCode).toBe(401);
+      expect((await inject("PATCH", url, { scoreboardAccent: "#127abc", scoreboardVariant: "premium" })).json().sponsor)
+        .toMatchObject({ scoreboardAccent: "#127abc", scoreboardVariant: "premium" });
+      for (const scoreboardAccent of ["blue", "#123", "#127abc\n", "https://example.com", "#123456;display:none", 1]) {
+        expect((await inject("PATCH", url, { scoreboardAccent, name: "Ändrat" })).statusCode).toBe(400);
+      }
+      expect((await inject("PATCH", url, { scoreboardVariant: "background:red" })).statusCode).toBe(400);
+
+      const dataUrl = await picture(32, 24);
+      expect((await inject("PUT", `${url}/logo`, { dataUrl })).statusCode).toBe(200);
+      const one = await matches.create({ date: "2026-12-01", ownTeamId: p12, opponentName: "AIK" });
+      const two = await matches.create({ date: "2026-12-02", ownTeamId: f14, opponentName: "AIK" });
+      const surfaces = async (query: string) => (await app.inject({ url: `/api/sponsors?${query}`, headers: viewer() })).json().surfaces;
+      streamMeta.set("result-1", { matchId: one.id, wasLive: true } as never);
+      streamMeta.set("result-2", { matchId: two.id, wasLive: true } as never);
+      streamMeta.set("result-waiting", { matchId: one.id } as never);
+      storage.vods.push(
+        { id: "recorded", matchId: one.id, stoppedAt: "2026-12-01T13:00:00Z", durationSeconds: 6000 },
+        { id: "unfinished", matchId: one.id },
+      );
+
+      try {
+        expect((await surfaces("stream=result-1")).scoreboard).toBeUndefined();
+        await inject("PATCH", "/api/admin/sponsorship/surfaces", { scoreboard: true, corner: true });
+        const profile = { id: own.id, name: "ICA", logoUrl: expect.stringContaining(`/api/sponsor-logos/${own.id}?`), accent: "#127abc", variant: "premium" };
+        expect((await surfaces("stream=result-1")).scoreboard).toEqual([profile]);
+        expect((await surfaces("stream=result-2")).scoreboard).toBeUndefined(); // Club agreement has no logo yet.
+        expect((await surfaces(`stream=result-1&match=${one.id}`)).scoreboard).toEqual([profile]);
+        expect(await surfaces("vod=recorded")).toMatchObject({ scoreboard: [profile], corner: [{ id: own.id }] });
+        for (const query of [`stream=result-1&match=${two.id}`, `vod=recorded&match=${two.id}`, `match=${one.id}`,
+          "stream=result-1&vod=recorded", "stream=result-waiting", "vod=unfinished", "stream=unknown"]) {
+          expect((await surfaces(query)).scoreboard).toBeUndefined();
+        }
+        expect((await app.inject({ url: "/api/sponsors/teams?surface=scoreboard", headers: viewer() })).statusCode).toBe(400);
+
+        await inject("PUT", `${path}/${club.id}/logo`, { dataUrl });
+        expect((await surfaces("stream=result-2")).scoreboard).toMatchObject([{ id: club.id, variant: "classic" }]);
+        expect((await surfaces("stream=result-1")).scoreboard).toEqual([profile]);
+        expect((await inject("PATCH", url, { scoreboardAccent: null })).json().sponsor.scoreboardAccent).toBeUndefined();
+        expect((await surfaces("vod=recorded")).scoreboard[0].accent).toBeUndefined();
+        await inject("PATCH", url, { active: false });
+        expect((await surfaces("stream=result-1")).scoreboard).toMatchObject([{ id: club.id }]);
+        streamMeta.get("result-1")!.stoppedAt = "2026-12-01T13:00:00Z";
+        expect((await surfaces("stream=result-1")).scoreboard).toBeUndefined();
+        await inject("PATCH", "/api/admin/sponsorship/surfaces", { scoreboard: false });
+        expect((await surfaces("stream=result-2")).scoreboard).toBeUndefined();
+        expect((await surfaces("vod=recorded")).corner).toMatchObject([{ id: club.id }]);
+      } finally {
+        streamMeta.delete("result-1");
+        streamMeta.delete("result-2");
+        streamMeta.delete("result-waiting");
+      }
+    });
+
     it("gives the logo surfaces of phase 1 only once they are switched on (#147, #149)", async () => {
       const club = (await inject("POST", "/api/admin/sponsorship/sponsors", { name: "Banken", packageId: "platinum" })).json().sponsor;
       const own = (await inject("POST", "/api/admin/sponsorship/sponsors", { name: "ICA", packageId: "platinum", teamIds: [p12] })).json().sponsor;

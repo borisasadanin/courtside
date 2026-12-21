@@ -1,6 +1,6 @@
 // === The hall's scoreboard, drawn on the picture ===
 //
-// Teams, score, period and match clock, top left on the video, live and in
+// Teams, score, period and match clock, on or beside the picture, live and in
 // replays. The figures come from the hall's own scoreboard by way of the
 // video itself, and are shown at the picture they belong to
 // (scoreboard-rules.js). Nothing is drawn for a match without them.
@@ -9,13 +9,17 @@
 // highlights in a pause. iPhone Safari's own fullscreen shows only the
 // <video>, so it is not seen there.
 
+import { graphicPlayer, graphicData } from "./graphic-player.js";
+import { graphicChoice } from "./graphic-catalog.js";
+import { mediaUrl } from "./utils.js";
+import { watchScoreboardSponsor } from "./scoreboard-sponsor.js";
 import { CONFIG } from "./config.js";
 import { dom, state } from "./state.js";
 import { authHeaders } from "./auth.js";
 import { isSponsorReelPlaying } from "./sponsors.js";
 import { loadTeams, teamBadge, teamFor } from "./teams.js";
 import { playlistFragments } from "./replay-markers.js";
-import { clockText, scoreboardAt, segmentKey, spokenScoreboard } from "./scoreboard-rules.js";
+import { clockText, resultCards, scoreboardAt, segmentKey, spokenScoreboard } from "./scoreboard-rules.js";
 
 /** How often a live match asks for what is new; viewers are some 12 s behind. */
 const POLL_MS = 4000;
@@ -29,20 +33,24 @@ let current = null;
 export function showScoreboard({ stream, vod }) {
   hideScoreboard();
   const s = {
+    context: stream ? { stream } : { vod },
     live: Boolean(stream),
     url: stream
       ? `${CONFIG.API_URL}/api/streams/${encodeURIComponent(stream)}/scoreboard`
       : `${CONFIG.API_URL}/api/vod/${encodeURIComponent(vod)}/scoreboard`,
     records: new Map(),
+    cards: new Set(),
     next: "",
     teams: null,
     frags: null,
     ui: null,
     timer: null,
     frame: null,
-    drawnAt: 0,
+    drawnAt: null,
+    reset: () => { s.drawnAt = null; s.key = null; },
   };
   current = s;
+  for (const event of ["seeking", "emptied", "waiting"]) dom.video.addEventListener(event, s.reset);
   load(s);
 }
 
@@ -50,7 +58,13 @@ export function hideScoreboard() {
   if (!current) return;
   clearTimeout(current.timer);
   cancelAnimationFrame(current.frame);
+  for (const event of ["seeking", "emptied", "waiting"]) dom.video.removeEventListener(event, current.reset);
+  current.graphic?.dispose();
+  current.watcher?.dispose();
+  current.resize?.disconnect();
+  if (current.fit) dom.video.removeEventListener("resize", current.fit);
   current.ui?.layer.remove();
+  dom.wrapper.classList.remove("has-scoreboard", "has-score-rail");
   current = null;
 }
 
@@ -77,6 +91,13 @@ async function fetchRecords(s) {
   for (const [recording, records] of Object.entries(answer.recordings ?? {})) {
     for (const record of records) s.records.set(`${recording}/${record.file}`, record);
   }
+  if (CONFIG.OGRAF_ENABLED) {
+    for (const [recording, files] of Object.entries(answer.cards ?? {})) {
+      for (const file of files) s.cards.add(recording + "/" + file);
+    }
+    s.periodCard = answer.graphics?.periodCard === true;
+    s.cardPlaylist = null;
+  }
   if (s.records.size === 0) return;
   if (!state.hls) await fetchFragments(s);
   if (s !== current || s.ui) return;
@@ -87,7 +108,51 @@ async function fetchRecords(s) {
     opponent: teamFor(answer.teams?.opponent || "Borta"),
   };
   s.ui = build(s.teams);
-  dom.video.after(s.ui.layer);
+  const { layer, bug } = s.ui;
+  dom.video.after(layer);
+  dom.wrapper.classList.add("has-scoreboard");
+  // Follow the picture inside object-fit:contain, including portrait fullscreen.
+  s.fit = () => {
+    const { videoWidth, videoHeight, clientWidth, clientHeight } = dom.video;
+    if (videoWidth && videoHeight && clientWidth && clientHeight) {
+      const scale = Math.min(clientWidth / videoWidth, clientHeight / videoHeight);
+      layer.style.width = s.railVisible ? "" : videoWidth * scale + "px";
+      layer.style.height = videoHeight * scale + "px";
+    }
+    // In portrait fullscreen the controls may sit entirely below the picture.
+    const overlap = layer.getBoundingClientRect().bottom - dom.controls.getBoundingClientRect().top;
+    layer.style.setProperty("--controls-overlap", Math.max(0, Math.ceil(overlap)) + "px");
+  };
+  dom.video.addEventListener("resize", s.fit);
+  if (typeof ResizeObserver !== "undefined") {
+    s.resize = new ResizeObserver(s.fit);
+    s.resize.observe(dom.video);
+    s.resize.observe(dom.controls);
+  }
+  s.fit();
+  if (CONFIG.OGRAF_ENABLED) {
+    const withLogo = (team) => ({ ...team, logoUrl: mediaUrl(team.logoUrl) });
+    s.pair = { own: withLogo(s.teams.own), opponent: withLogo(s.teams.opponent) };
+    s.right = answer.graphics?.layout === "right";
+    s.theme = graphicChoice({ theme: answer.graphics?.theme }).theme;
+    s.watcher = watchScoreboardSponsor(s.context, sponsor => { s.sponsor = sponsor; });
+    s.graphic = graphicPlayer(layer, answer.graphics, (visible, data) => {
+      // Reserve space only once OGraf has actually drawn the panel. A missing
+      // score, a failed package or a large card gives the picture its width back.
+      const rail = visible && data.rail;
+      if (rail !== s.railVisible) {
+        s.railVisible = rail;
+        dom.wrapper.classList.toggle("has-score-rail", rail);
+        s.fit();
+      }
+      s.rendered = visible;
+      bug.hidden = visible || !s.shown;
+    }, () => {
+      s.watcher.dispose();
+      s.watcher = null;
+      s.graphic = null;
+    });
+  }
   tick(s);
 }
 
@@ -142,21 +207,43 @@ function showsMatch() {
 function draw(s) {
   const { ui } = s;
   const match = showsMatch();
+  // Freeze only the artwork. The score still follows seeks while paused.
+  if (s.graphic) {
+    const frozen = dom.video.paused || dom.video.seeking || dom.video.readyState < 3;
+    if (s.frozen !== frozen) {
+      ui.layer.style.setProperty("--graphic-play-state", frozen ? "paused" : "running");
+      s.frozen = frozen;
+    }
+  }
   // While seeking, the time is the new place's but the picture still the old one's
   if (match && dom.video.seeking) return;
   const time = dom.video.currentTime || 0;
   const frags = match ? fragments(s) : null;
   const shown = frags?.length ? scoreboardAt(frags, s.records, time) : null;
   // Only a point scored while it played lights up, not one that was jumped past
-  const played = time >= s.drawnAt && time - s.drawnAt < 2;
+  const played = s.drawnAt !== null && !dom.video.paused && time > s.drawnAt && time - s.drawnAt < 0.5;
   s.drawnAt = time;
-  ui.bug.hidden = !shown;
+  s.shown = shown;
+  if (s.graphic && s.sponsor) s.watcher.setRow(shown ? s.graphic.sponsorRow : null);
+  const useCards = s.graphic && (s.periodCard || s.cards.size > 0);
+  if (useCards && frags && s.cardPlaylist !== frags) {
+    s.cardAt = resultCards(frags, s.records, s.cards, s.periodCard);
+    s.cardPlaylist = frags;
+  }
+  const large = !!(useCards && shown && s.cardAt(time, shown));
+  const key = shown ? [large, shown.own, shown.opponent, shown.period, shown.clock && clockText(shown.clock)].join("|") : "";
+  if (s.key === key && s.lastSponsor === s.sponsor) return;
+  const animate = !!s.key && played;
+  s.key = key;
+  s.lastSponsor = s.sponsor;
+  ui.bug.hidden = !!s.rendered || !shown;
+  s.graphic?.show(shown ? graphicData(s.pair, shown, s.theme, s.sponsor ?? null, animate, large, s.right && !large) : null);
   if (!shown) {
     ui.own.value = ui.opponent.value = undefined;
     return;
   }
-  drawScore(ui.own, shown.own, played);
-  drawScore(ui.opponent, shown.opponent, played);
+  drawScore(ui.own, shown.own, animate);
+  drawScore(ui.opponent, shown.opponent, animate);
   setText(ui.period, shown.period === null ? "" : `P${shown.period}`);
   setText(ui.clock, shown.clock ? clockText(shown.clock) : "");
   ui.clock.classList.toggle("is-seconds", Boolean(shown.clock?.seconds));

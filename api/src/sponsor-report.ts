@@ -85,6 +85,7 @@ export interface SponsorReport {
 /** A surface's name for the admin: the sponsor page is not a surface of a match. */
 export function surfaceLabel(id: string): string {
   if (id === "sponsor-page") return "Sponsorsidan";
+  if (id === "scoreboard") return "Resultatraden";
   return surfaceDef(id)?.label ?? id;
 }
 

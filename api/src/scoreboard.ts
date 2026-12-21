@@ -1,3 +1,5 @@
+import { SILENT_AFTER_S } from "../../web/modules/scoreboard-rules.js";
+
 /**
  * The hall's scoreboard, carried inside the video.
  *
@@ -52,6 +54,8 @@ export interface SegmentScoreboard {
   /** When in the segment the scoreboard was last heard of (s). */
   last: number;
   changes: ScoreboardChange[];
+  /** An admin asked to show the large result at the start of this segment. */
+  card?: true;
 }
 
 const PACKET = 188;
@@ -279,6 +283,7 @@ export class PartScoreboard {
   private unsaved = false;
   private savedAt = 0;
   private restored: boolean;
+  private writes: Promise<unknown> = Promise.resolve();
 
   constructor(
     private storage: ScoreboardStorage,
@@ -301,18 +306,50 @@ export class PartScoreboard {
     return this.records;
   }
 
+  /** Returns the filename only after the card is durable. */
+  markLatestCard(secondsToLiveEdge: ReadonlyMap<string, number>): Promise<string | undefined> {
+    return this.exclusive(async () => {
+      await this.restore();
+      const record = this.records.slice().reverse().find(({ changes, file, last }) =>
+        (secondsToLiveEdge.get(file) ?? Infinity) - last <= SILENT_AFTER_S &&
+        changes.some(([, field, value]) => field === "own" && typeof value === "number") &&
+        changes.some(([, field, value]) => field === "opponent" && typeof value === "number"),
+      );
+      if (!record || record.card) return record?.file;
+      await this.write(record);
+      record.card = true;
+      return record.file;
+    });
+  }
+
   /** Throws when storage does. What is in memory is kept, and written the next time. */
-  async save({ now = false } = {}): Promise<void> {
-    if (!this.restored) {
-      const before = await readScoreboard(this.storage, this.recording, this.part);
-      const have = new Set(this.records.map((r) => r.file));
-      this.records.unshift(...before.filter((r) => !have.has(r.file)));
-      this.restored = true;
-    }
-    if (!this.unsaved || (!now && Date.now() - this.savedAt < SAVE_EVERY_MS)) return;
+  save({ now = false } = {}): Promise<void> {
+    return this.exclusive(async () => {
+      await this.restore();
+      if (!this.unsaved || (!now && Date.now() - this.savedAt < SAVE_EVERY_MS)) return;
+      await this.write();
+    });
+  }
+
+  private async restore(): Promise<void> {
+    if (this.restored) return;
+    const before = await readScoreboard(this.storage, this.recording, this.part);
+    const have = new Set(this.records.map((r) => r.file));
+    this.records.unshift(...before.filter((r) => !have.has(r.file)));
+    this.restored = true;
+  }
+
+  private exclusive<T>(run: () => Promise<T>): Promise<T> {
+    const next = this.writes.then(run);
+    this.writes = next.catch(() => {});
+    return next;
+  }
+
+  private async write(card?: SegmentScoreboard): Promise<void> {
     this.unsaved = false;
     try {
-      await this.storage.uploadBuffer(scoreboardKey(this.recording, this.part), JSON.stringify(this.records), "application/json");
+      const records = card ? this.records.map((r) => r === card ? { ...r, card: true } : r) : this.records;
+      await this.storage.uploadBuffer(scoreboardKey(this.recording, this.part), JSON.stringify(records), "application/json");
       this.savedAt = Date.now();
     } catch (err) {
       this.unsaved = true;

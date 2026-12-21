@@ -6,11 +6,13 @@
   "scripts": {
     "dev": "vite",
     "build": "node build.mjs",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test:ograf": "node tests/ograf.mjs"
   },
   "devDependencies": {
     "@vitejs/plugin-legacy": "^8.0.1",
     "esbuild": "^0.27.4",
+    "playwright": "^1.61.1",
     "terser": "^5.46.1",
     "vite": "^8.0.3"
   },
@@ -18,5 +20,6 @@
     "hls.js": "^1.5.17",
     "qrcode": "^1.5.4"
   },
-  "description": "Courtside website — live, replays and highlights, themed at runtime per club"
+  "description": "Courtside website — live, replays and highlights, themed at runtime per club",
+  "type": "module"
 }

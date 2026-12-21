@@ -109,6 +109,8 @@ export interface SponsorClip {
   updatedAt: string;
 }
 
+export type ScoreboardSponsorVariant = "classic" | "premium";
+
 /** A company the club has sold sponsorship to (#123). */
 export interface Sponsor {
   id: string;
@@ -129,6 +131,8 @@ export interface Sponsor {
   active: boolean;
   /** Content type of the logo, or absent when there is none (#128). */
   logoType?: string;
+  scoreboardAccent?: string;
+  scoreboardVariant?: ScoreboardSponsorVariant;
   /** Its offer to the viewers (#203). */
   offer?: SponsorOffer;
   /** Offers bought on top of a package without them (#204). */
@@ -170,9 +174,9 @@ export interface SponsorSettings {
 /** The gold package's id: where migrated clips and sponsors made for a bare upload go. */
 export const GOLD = "gold";
 
-/** The packages every installation starts with (#121). Platinum gets every surface. */
+/** The packages every installation starts with (#121). The result sponsor must be added explicitly. */
 export const DEFAULT_PACKAGES: SponsorPackage[] = [
-  { id: "platinum", name: "Platinum", priority: 1, surfaces: SURFACES.map((s) => s.id), offers: true },
+  { id: "platinum", name: "Platinum", priority: 1, surfaces: SURFACES.map((s) => s.id).filter((id) => id !== "scoreboard"), offers: true },
   { id: GOLD, name: "Guld", priority: 2, surfaces: [...CLIP_SURFACES, "waiting", "club-footer"] },
   { id: "silver", name: "Silver", priority: 3, surfaces: ["club-footer"] },
 ];
@@ -249,6 +253,8 @@ export interface SponsorInput {
   teamIds?: unknown;
   off?: unknown;
   active?: unknown;
+  scoreboardAccent?: unknown;
+  scoreboardVariant?: unknown;
 }
 
 /** A refused change, with the message for the admin, the HTTP status to send and anything more to send with it. */
@@ -323,8 +329,10 @@ export function migrate(raw: RawSettings): SponsorSettings {
   packages.sort((a, b) => a.priority - b.priority);
   const fallback = fallbackPackageId(packages);
 
-  const sponsors: Sponsor[] = (raw.sponsors ?? []).map((x) => ({
+  const sponsors: Sponsor[] = (raw.sponsors ?? []).map(({ scoreboardAccent, scoreboardVariant, ...x }) => ({
     ...x,
+    ...(isScoreboardAccent(scoreboardAccent) && { scoreboardAccent }),
+    ...(isScoreboardVariant(scoreboardVariant) && { scoreboardVariant }),
     teamIds: [...(x.teamIds ?? [])],
     off: [...(x.off ?? [])],
     active: x.active !== false,
@@ -602,6 +610,7 @@ export class SponsorRegistry {
       const fields = await this.checkInput(s, { packageId: fallback, ...input, name: input.name ?? "" });
       const sponsor: Sponsor = { ...newSponsor(id, "", fallback, now), ...fields };
       if (!sponsor.url) delete sponsor.url;
+      if (!sponsor.scoreboardAccent) delete sponsor.scoreboardAccent;
       return { settings: { ...s, sponsors: [...s.sponsors, sponsor] }, result: structuredClone(sponsor) };
     }, { subject: id });
   }
@@ -614,6 +623,7 @@ export class SponsorRegistry {
       if (Object.keys(fields).length === 0) throw new SponsorError("Inget att ändra.", 400);
       const next: Sponsor = { ...current, ...fields, updatedAt: new Date().toISOString() };
       if (!next.url) delete next.url;
+      if (!next.scoreboardAccent) delete next.scoreboardAccent;
       if (fields.teamIds) delete next.teamsGone;
       return { settings: { ...s, sponsors: s.sponsors.map((x) => (x.id === id ? next : x)) }, result: structuredClone(next) };
     }, { subject: id });
@@ -1087,6 +1097,15 @@ export class SponsorRegistry {
     const out: Partial<Sponsor> = {};
     if (input.name !== undefined) out.name = checkName(input.name);
     if (input.url !== undefined) out.url = checkUrl(input.url);
+    if (input.scoreboardAccent !== undefined) {
+      if (input.scoreboardAccent === null || input.scoreboardAccent === "") out.scoreboardAccent = undefined;
+      else if (isScoreboardAccent(input.scoreboardAccent)) out.scoreboardAccent = input.scoreboardAccent;
+      else throw new SponsorError("Accentfärgen ska vara # följt av sex hexadecimala tecken.", 400);
+    }
+    if (input.scoreboardVariant !== undefined) {
+      if (!isScoreboardVariant(input.scoreboardVariant)) throw new SponsorError("Okänd design för resultatsponsorn.", 400);
+      out.scoreboardVariant = input.scoreboardVariant;
+    }
     if (input.packageId !== undefined) {
       if (!s.packages.some((p) => p.id === input.packageId)) throw new SponsorError("Okänt paket.", 400);
       out.packageId = input.packageId as string;
@@ -1190,6 +1209,14 @@ function checkName(raw: unknown): string {
   const name = String(typeof raw === "string" ? raw : "").trim().replace(/\s+/g, " ");
   if (!name || name.length > MAX_NAME) throw new SponsorError(`Namnet ska vara 1–${MAX_NAME} tecken.`, 400);
   return name;
+}
+
+function isScoreboardAccent(value: unknown): value is string {
+  return typeof value === "string" && value.length === 7 && /^#[0-9a-f]{6}$/i.test(value);
+}
+
+function isScoreboardVariant(value: unknown): value is ScoreboardSponsorVariant {
+  return value === "classic" || value === "premium";
 }
 
 /** A link to the sponsor's site, http or https only, or "" for none. */

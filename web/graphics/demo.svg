@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="80" height="32" viewBox="0 0 80 32">
+  <rect width="80" height="32" rx="5" fill="#fff"/>
+  <text x="40" y="22" text-anchor="middle" font-family="sans-serif" font-weight="bold" font-size="18" fill="#263942">DEMO</text>
+</svg>

@@ -21,12 +21,21 @@
 import { escapeHtml, mediaUrl } from "./utils.js";
 import { resize } from "./branding.js";
 import { offerAndPagePanels } from "./sponsor-offer-admin.js";
+import { mountGraphicPreview } from "./graphic-preview.js";
+import { THEMES } from "./graphic-catalog.js";
+import { scoreboardAccent } from "./scoreboard-sponsor.js";
 
 /** The sponsor whose form is open, kept open across a redraw. */
 let openId = null;
 /** The sponsor whose removal waits for "Ja, ta bort". */
 let confirmDeleteId = null;
 let dragging = false;
+let disposeScoreboardPreview = null;
+
+export function clearScoreboardPreview() {
+  disposeScoreboardPreview?.();
+  disposeScoreboardPreview = null;
+}
 
 /** Whether a card or a clip row is being dragged: the page must not redraw under the finger. */
 export function isDragging() {
@@ -121,6 +130,17 @@ export function surfaceSection(ctx) {
       ctx.redraw();
     });
     list.append(label);
+    if (surface.id === "scoreboard") {
+      const details = document.createElement("div");
+      details.className = "privacy-admin-intro";
+      const holders = ctx.data.sponsors.filter((s) =>
+        s.active && !s.teamsGone && !s.off.includes("scoreboard") && packageOf(ctx.data, s)?.surfaces.includes("scoreboard"));
+      details.innerHTML = `<p>Ytan ingår i paket som klubben väljer. I live och repris har varje lag högst en resultatsponsor.
+        Klubbens resultatsponsor används när laget saknar en egen. Samma sponsor kan också ha hörnloggan.</p>
+        ${holders.length ? `<ul>${holders.map((s) => `<li>${escapeHtml(teamsText(s, ctx.teams))} · ${escapeHtml(s.name)}${s.logoUrl ? "" : " (logga saknas)"}</li>`).join("")}</ul>`
+          : "<p>Ingen sponsor har platsen.</p>"}`;
+      list.append(details);
+    }
   }
   return box;
 }
@@ -509,6 +529,65 @@ async function step(id, dir, ctx, focusStep) {
 
 // --- The form (#131, #132, #134) ---
 
+function scoreboardProfile(sponsor) {
+  return `<fieldset class="sponsor-fieldset">
+    <legend class="sponsor-legend">Resultatet presenteras av …</legend>
+    <label class="branding-field">Accentfärg
+      <input type="text" name="scoreboardAccent" pattern="#[0-9A-Fa-f]{6}" title="Skriv # följt av sex hexadecimala tecken"
+        maxlength="7" placeholder="#336699" autocomplete="off" value="${escapeHtml(scoreboardAccent(sponsor.scoreboardAccent) || "")}">
+    </label>
+    <div class="branding-save-row">
+      <input type="color" name="scoreboardColor" aria-label="Välj accentfärg" value="${escapeHtml(scoreboardAccent(sponsor.scoreboardAccent) || "#336699")}">
+      <button class="branding-link" type="button" data-action="clear-scoreboard-color">Återställ accent</button>
+    </div>
+    <label class="branding-field">Design för resultatsponsorn
+      <select class="sponsor-select" name="scoreboardVariant">
+        <option value="classic">Klassisk</option>
+        <option value="premium"${sponsor.scoreboardVariant === "premium" ? " selected" : ""}>Premium</option>
+      </select>
+    </label>
+    <label class="branding-field">Tema i förhandsvisningen
+      <select class="sponsor-select" name="scoreboardPreviewTheme">
+        ${THEMES.map(({ id, name }) => `<option value="${escapeHtml(id)}">${escapeHtml(name)}</option>`).join("")}
+      </select>
+    </label>
+    ${sponsor.logoUrl ? "" : '<p class="privacy-admin-intro">Ladda upp en logga för att visa sponsorn på resultatraden.</p>'}
+    <div data-scoreboard-preview></div>
+  </fieldset>`;
+}
+
+function bindScoreboardPreview(form, sponsor) {
+  const { name, scoreboardAccent: accent, scoreboardColor: color, scoreboardVariant, scoreboardPreviewTheme } = form.elements;
+  const preview = form.querySelector("[data-scoreboard-preview]");
+  const render = () => {
+    clearScoreboardPreview();
+    disposeScoreboardPreview = mountGraphicPreview(preview, {
+      theme: scoreboardPreviewTheme.value,
+      sponsor: sponsor.logoUrl ? {
+        id: sponsor.id, name: name.value.trim() || sponsor.name, logoUrl: new URL(mediaUrl(sponsor.logoUrl), window.location.href).href,
+        accent: scoreboardAccent(accent.value), variant: scoreboardVariant.value,
+      } : null,
+    });
+  };
+  name.addEventListener("input", render);
+  scoreboardVariant.addEventListener("change", render);
+  scoreboardPreviewTheme.addEventListener("change", render);
+  accent.addEventListener("input", () => {
+    color.value = scoreboardAccent(accent.value) || "#336699";
+    render();
+  });
+  color.addEventListener("input", () => {
+    accent.value = color.value;
+    render();
+  });
+  form.querySelector('[data-action="clear-scoreboard-color"]').addEventListener("click", () => {
+    accent.value = "";
+    color.value = "#336699";
+    render();
+  });
+  render();
+}
+
 function editForm(sponsor, ctx) {
   const { data } = ctx;
   const form = document.createElement("form");
@@ -536,6 +615,7 @@ function editForm(sponsor, ctx) {
       <div class="sponsor-surface-boxes"></div>
     </fieldset>
     <label class="team-own"><input type="checkbox" name="active"${sponsor.active ? " checked" : ""}> Aktiv: visas för tittarna</label>
+    ${scoreboardProfile(sponsor)}
     <div class="branding-save-row">
       <button class="admin-pair-btn" type="submit">Spara</button>
       <span class="branding-status" data-status="save" role="status"></span>
@@ -543,6 +623,7 @@ function editForm(sponsor, ctx) {
     <div class="sponsor-remove"></div>`;
 
   bindTeamsField(form);
+  bindScoreboardPreview(form, sponsor);
 
   const status = (which, text, isError = false) => {
     const el = form.querySelector(`[data-status="${which}"]`);
@@ -574,6 +655,8 @@ function editForm(sponsor, ctx) {
       packageId: form.elements.packageId.value,
       off,
       active: form.elements.active.checked,
+      scoreboardAccent: form.elements.scoreboardAccent.value || null,
+      scoreboardVariant: form.elements.scoreboardVariant.value,
     };
     const teamIds = chosenTeams(form);
     // A sponsor whose teams are gone keeps showing nowhere until teams are chosen.

@@ -23,6 +23,7 @@ import { deactivateAdmin } from "./admin.js";
 import {
   addSponsorForm,
   bindSortable,
+  clearScoreboardPreview,
   conflictNotice,
   isDragging,
   packageSection,
@@ -173,6 +174,7 @@ export async function renderSponsorsAdmin() {
     data = overview;
     ownTeams = (Array.isArray(teams) ? teams : []).filter((t) => t.own);
   } catch (err) {
+    clearScoreboardPreview();
     root.innerHTML = `<p class="admin-empty">Kunde inte hämta sponsorerna (${escapeHtml(err.message)})</p>`;
     return;
   }
@@ -326,6 +328,7 @@ function cardContext() {
 // --- The page (#98, #99, #101, #131, #134) ---
 
 function draw() {
+  clearScoreboardPreview();
   drawUploads();
   const sub = document.getElementById("adminRowSponsorsSub");
   const ready = data.clips.filter((c) => c.status === "ready").length;

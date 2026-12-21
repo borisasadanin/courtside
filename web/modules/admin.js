@@ -1,6 +1,7 @@
 // === Admin module ===
 // Admin panel: storage display, VOD management, delete with two-click confirm.
 
+import { closeGraphics, renderGraphics } from "./graphics-admin.js";
 import { CONFIG } from "./config.js";
 import { state, dom } from "./state.js";
 import { escapeHtml, formatDuration, formatDate, formatBytes } from "./utils.js";
@@ -44,6 +45,7 @@ export function activateAdmin() {
 }
 
 export function deactivateAdmin() {
+  closeGraphics();
   resetCameraGuide();
   state.adminToken = null;
   localStorage.removeItem("adminToken");
@@ -59,7 +61,9 @@ export function deactivateAdmin() {
 // ============================
 
 /** Show the overview or one section of Hantera ("branding", "pins", …). */
-export function showAdminPage(name) {
+export function showAdminPage(name, selection) {
+  if (name === "graphics") renderGraphics(selection);
+  else closeGraphics();
   dom.adminView.querySelectorAll("[data-admin-page]").forEach((page) => {
     page.classList.toggle("hidden", page.dataset.adminPage !== name);
   });

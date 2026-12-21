@@ -32,6 +32,8 @@ export interface TeamRecord {
   own?: boolean;
   /** Earlier names: from a rename, or of a team merged into this one. */
   aliases?: string[];
+  /** Stable ids of teams merged into this one. */
+  mergedIds?: string[];
   createdAt: string;
   updatedAt: string;
 }
@@ -209,6 +211,11 @@ export class TeamRegistry {
     return r ? present(r) : null;
   }
 
+  /** The team id after a merge, or null if the team was removed. */
+  async resolveId(id: string): Promise<string | null> {
+    return (await this.load()).find((team) => team.id === id || team.mergedIds?.includes(id))?.id ?? null;
+  }
+
   /** The team a name belongs to, by its name or one of its earlier names. */
   async findByName(name: string): Promise<Team | null> {
     const r = this.owner(await this.load(), name);
@@ -328,6 +335,7 @@ export class TeamRegistry {
         color: keep.color || drop.color,
         own: keep.own || drop.own,
         aliases: mergeNames(keep.aliases, [drop.name, ...(drop.aliases ?? [])], keep.name),
+        mergedIds: [...(keep.mergedIds ?? []), drop.id, ...(drop.mergedIds ?? [])],
         updatedAt: new Date().toISOString(),
       };
       if (!next.shortName) delete next.shortName;

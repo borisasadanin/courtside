@@ -31,8 +31,7 @@ export interface SurfaceDef {
 }
 
 /**
- * Every surface, in the order the admin sees them. Timeouts and the
- * scoreboard have none (decided 2026-11-26, see #121).
+ * Every surface, in the order the admin sees them.
  */
 export const SURFACES = [
   { id: "start", kind: "clip", exclusive: false, available: true, label: "Klipp vid start", holder: "sponsor vid start" },
@@ -42,6 +41,7 @@ export const SURFACES = [
   { id: "ot", kind: "clip", exclusive: false, available: true, label: "Klipp vid övertid", holder: "sponsor vid övertid" },
   { id: "end", kind: "clip", exclusive: false, available: true, label: "Klipp vid avslut", holder: "sponsor vid avslut" },
   { id: "corner", kind: "logo", exclusive: true, available: true, label: "Hörnlogga", holder: "huvudsponsor" },
+  { id: "scoreboard", kind: "logo", exclusive: true, available: true, label: "Resultatet presenteras av …", holder: "resultatsponsor" },
   { id: "waiting", kind: "logo", exclusive: false, available: true, label: "Väntskärmen", holder: "sponsor på väntskärmen" },
   { id: "match-card", kind: "logo", exclusive: true, available: true, label: "Matchkortet", holder: "sponsor på matchkortet" },
   { id: "club-footer", kind: "logo", exclusive: false, available: true, label: "Klubbsidans sidfot", holder: "sponsor i sidfoten" },
@@ -107,6 +107,7 @@ export function sponsorsFor(s: SponsorSettings, teamId: string | null, surface: 
   const picks: (SponsorPick & { scope: "team" | "club"; order: number })[] = [];
   s.sponsors.forEach((sponsor, order) => {
     if (!sponsor.active || !claims(s, sponsor, def.id)) return;
+    if (def.id === "scoreboard" && !sponsor.logoType) return;
     const scope = appliesTo(sponsor, teamId);
     if (!scope) return;
     const clips = def.kind === "clip"

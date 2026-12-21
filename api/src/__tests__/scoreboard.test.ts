@@ -8,8 +8,10 @@ import { gunzipSync } from "node:zlib";
 import { SCOREBOARD_UUID, readScoreboard, scoreboardOf } from "../scoreboard.js";
 import { SegmentCollector } from "../segment-collector.js";
 import { collectors, initServices, streamMeta } from "../state.js";
+import graphicsRoutes from "../routes/graphics-routes.js";
 import scoreboardRoutes from "../routes/scoreboard-routes.js";
 import { config } from "../config.js";
+import { GRAPHIC_VERSION } from "../graphics.js";
 import { segment, sei } from "./scoreboard-fakes.js";
 
 /** Everything the phone says, nothing of it new. */
@@ -165,6 +167,7 @@ describe("the API", () => {
     initServices({} as never, storage as never, {} as never);
     app = Fastify();
     await app.register(scoreboardRoutes);
+    await app.register(graphicsRoutes);
   });
   afterEach(() => app.close());
 
@@ -175,7 +178,7 @@ describe("the API", () => {
   it("gives a live match what is new since last time", async () => {
     streamMeta.set("s1", { name: "", createdAt: "", partNumber: 1, periodNumber: 1, completedParts: [], homeTeam: "Hemmalaget", awayTeam: "Gästerna" });
     const ask = async (after = "") => (await app.inject({ url: `/api/streams/s1/scoreboard?after=${after}`, headers: VIEWER })).json();
-    expect(await ask()).toEqual({ teams: { own: "Hemmalaget", opponent: "Gästerna" }, recordings: { s1: [] }, next: "0.0" });
+    expect(await ask()).toEqual({ teams: { own: "Hemmalaget", opponent: "Gästerna" }, graphics: { theme: "standard", version: GRAPHIC_VERSION }, recordings: { s1: [] }, next: "0.0" });
 
     const c = collector();
     collectors.set("s1", c);
@@ -197,6 +200,58 @@ describe("the API", () => {
     expect((await app.inject({ url: "/api/streams/other/scoreboard", headers: VIEWER })).statusCode).toBe(404);
   });
 
+  it("publishes manual cards to a caught-up viewer and preserves them on restart and replay", async () => {
+    const root = "/api/admin/graphics";
+    const url = `${root}/streams/s1/card`;
+    const post = () => app.inject({ method: "POST", url, headers: VIEWER });
+    const ask = async (after = "") => (await app.inject({ url: `/api/streams/s1/scoreboard?after=${after}`, headers: VIEWER })).json();
+    const meta = { name: "", createdAt: "", partNumber: 1, periodNumber: 1, completedParts: [],
+      homeTeam: "Hemmalaget", awayTeam: "Gästerna", deviceId: "private-device" };
+    streamMeta.set("s1", meta);
+    const c = collector();
+    collectors.set("s1", c);
+    c.start();
+    try {
+      expect((await app.inject({ method: "POST", url })).statusCode).toBe(401);
+      expect((await post()).json()).toMatchObject({ error: "stream_not_live", message: expect.any(String) });
+      feed["a0.ts"] = segment([says({ h: null, b: null })]);
+      await c.pollOnce();
+      expect((await app.inject({ url: root, headers: VIEWER })).json().streams).toEqual([
+        { id: "s1", own: "Hemmalaget", opponent: "Gästerna" },
+      ]);
+      expect((await post()).json()).toMatchObject({ error: "score_unavailable", message: expect.any(String) });
+      feed["a1.ts"] = segment([says()]);
+      feed["a2.ts"] = segment([says({ h: null, b: null })]);
+      await c.pollOnce();
+      const { next } = await ask();
+      failing = true;
+      expect((await post()).statusCode).toBe(503);
+      expect((await ask(next)).cards).toBeUndefined();
+      failing = false;
+      expect((await post()).json()).toEqual({ file: "p1_a1.ts" });
+      expect(await ask(next)).toMatchObject({ recordings: { s1: [] }, cards: { s1: ["p1_a1.ts"] }, next });
+      expect((await ask()).recordings.s1[1]).not.toHaveProperty("card");
+      expect((await post()).json()).toEqual({ file: "p1_a1.ts" });
+      expect((await stored()).filter(({ card }) => card).map(({ file }) => file)).toEqual(["p1_a1.ts"]);
+      feed["a3.ts"] = segment([says({ h: null, b: null })]);
+      await c.pollOnce();
+      expect((await post()).json().error).toBe("score_unavailable");
+    } finally {
+      await c.stop();
+    }
+
+    const recovered = collector(1, await SegmentCollector.readCheckpoint(storage as never, "s1", 1));
+    collectors.set("s1", recovered);
+    await recovered.pollOnce();
+    expect((await ask()).cards).toEqual({ s1: ["p1_a1.ts"] });
+    streamMeta.set("s1", { ...meta, pausedAt: "now" });
+    expect((await post()).json().error).toBe("stream_not_live");
+    expect((await app.inject({ url: root, headers: VIEWER })).json().streams).toEqual([]);
+    vods = [{ id: "s1", createdAt: "2026-12-12T12:00:00Z", pauses: [{ n: 1, type: "period" }] }];
+    const replay = await app.inject({ url: "/api/vod/s1/scoreboard", headers: VIEWER });
+    expect(replay.json().cards).toEqual({ s1: ["p1_a1.ts"] });
+  });
+
   it("gives a replay every part of every recording in the film, packed", async () => {
     const entry = { matchTitle: "", location: "", homeTeam: "Hemmalaget", awayTeam: "Gästerna", matchDate: "", cameraName: "", hlsUrl: "" };
     vods = [
@@ -211,6 +266,7 @@ describe("the API", () => {
     const res = await app.inject({ url: "/api/vod/s1/scoreboard", headers: { ...VIEWER, "accept-encoding": "gzip, br" } });
     expect(res.headers["content-encoding"]).toBe("gzip");
     const answer = JSON.parse(gunzipSync(res.rawPayload).toString());
+    expect(answer.graphics).toEqual({ theme: "standard", version: GRAPHIC_VERSION });
     expect(answer.recordings.s1).toHaveLength(61);
     expect(answer.recordings.s2).toEqual([]);
     expect((await app.inject({ url: "/api/vod/s1/scoreboard", headers: VIEWER })).json()).toEqual(answer);

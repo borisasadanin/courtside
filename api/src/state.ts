@@ -6,6 +6,7 @@ import { RestreamerClient } from "./restreamer.js";
 import { OscInstanceManager } from "./osc-manager.js";
 import { MinioClient } from "./minio.js";
 import { DeviceRegistry } from "./devices.js";
+import { GraphicsSettingsStore, type GraphicChoice } from "./graphics.js";
 import { TeamRegistry } from "./teams.js";
 import { MatchSchedule } from "./matches.js";
 import { GuestSpaces } from "./guest-spaces.js";
@@ -56,6 +57,8 @@ export interface StreamMeta {
   pauses?: RecordedPause[];
   /** The match in the schedule this stream records (ABL-048) */
   matchId?: string;
+  /** The theme and package version locked at the first start. */
+  graphics?: GraphicChoice;
   /** The teams as recorded, for a live card when the schedule cannot be read (ABL-049) */
   homeTeam?: string;
   awayTeam?: string;
@@ -97,6 +100,8 @@ export let oscManager: OscInstanceManager;
 export let devices: DeviceRegistry;
 /** The club's teams and their opponents — see teams.ts. */
 export let teams: TeamRegistry;
+/** The club’s choices for future matches — see graphics.ts. */
+export let graphicsSettings: GraphicsSettingsStore;
 /** The club's matches — see matches.ts. */
 export let matches: MatchSchedule;
 /** The opponents' highlights, one space per match — see guest-spaces.ts. */
@@ -124,6 +129,7 @@ export function initServices(r: RestreamerClient, m: MinioClient, o: OscInstance
   oscManager = o;
   devices = new DeviceRegistry(m);
   teams = new TeamRegistry(m);
+  graphicsSettings = new GraphicsSettingsStore(m);
   matches = new MatchSchedule(m, teams, () => streamMeta);
   guestSpaces = new GuestSpaces(m);
   sponsors = new SponsorRegistry(m, { teams, scaleLogo });

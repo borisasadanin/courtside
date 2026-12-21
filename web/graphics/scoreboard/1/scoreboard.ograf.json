@@ -1,0 +1,198 @@
+{
+  "$schema": "https://ograf.ebu.io/v1/specification/json-schemas/graphics/schema.json",
+  "id": "dev.courtside.scoreboard",
+  "version": "1.0.0",
+  "name": "Courtside resultattavla",
+  "description": "Resultat, period och matchklocka för basket, med stående panel, stor resultatskylt, valfritt tema och resultatsponsor.",
+  "author": {
+    "name": "Courtside"
+  },
+  "main": "scoreboard.js",
+  "supportsRealTime": true,
+  "supportsNonRealTime": false,
+  "stepCount": 1,
+  "schema": {
+    "type": "object",
+    "$comment": "EBU v1 GDD requires one basic type for each direct property. Nullable fields use JSON Schema patternProperties.",
+    "properties": {
+      "own": {
+        "type": "object",
+        "title": "Hemmalag",
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Lagnamn"
+          },
+          "shortName": {
+            "type": "string",
+            "title": "Kortnamn"
+          },
+          "color": {
+            "type": "string",
+            "title": "Lagfärg",
+            "pattern": "^#[0-9A-Fa-f]{6}$",
+            "default": "#5c718c"
+          }
+        },
+        "patternProperties": {
+          "^logoUrl$": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Logotypens adress"
+          },
+          "^score$": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "additionalProperties": false
+      },
+      "opponent": {
+        "type": "object",
+        "title": "Bortalag",
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Lagnamn"
+          },
+          "shortName": {
+            "type": "string",
+            "title": "Kortnamn"
+          },
+          "color": {
+            "type": "string",
+            "title": "Lagfärg",
+            "pattern": "^#[0-9A-Fa-f]{6}$",
+            "default": "#5c718c"
+          }
+        },
+        "patternProperties": {
+          "^logoUrl$": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Logotypens adress"
+          },
+          "^score$": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "additionalProperties": false
+      },
+      "seconds": {
+        "type": "boolean",
+        "title": "Klockan i sekunder",
+        "default": false
+      },
+      "spoken": {
+        "type": "string",
+        "title": "Tillgängligt namn",
+        "default": ""
+      },
+      "theme": {
+        "type": "string",
+        "title": "Tema",
+        "enum": [
+          "standard",
+          "christmas",
+          "newyear",
+          "easter",
+          "valentine",
+          "spring",
+          "autumn",
+          "halloween"
+        ],
+        "default": "standard"
+      },
+      "animate": {
+        "type": "boolean",
+        "title": "Animera nya poäng",
+        "default": false
+      },
+      "large": {
+        "type": "boolean",
+        "title": "Stor resultatskylt",
+        "description": "Visar hela lagnamnen i en större resultatskylt nere till vänster.",
+        "default": false
+      },
+      "rail": {
+        "type": "boolean",
+        "title": "Stående resultatpanel",
+        "description": "Fyller värdens panel med matchtid, lag och sponsor. Den stora resultatskylten har företräde.",
+        "default": false
+      }
+    },
+    "patternProperties": {
+      "^period$": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "minimum": 0,
+        "maximum": 9007199254740991
+      },
+      "^clock$": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "description": "Färdigformaterad matchklocka"
+      },
+      "^sponsor$": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "logoUrl": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "accent": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^#[0-9A-Fa-f]{6}$"
+          },
+          "variant": {
+            "type": "string",
+            "enum": [
+              "classic",
+              "premium"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "logoUrl",
+          "accent",
+          "variant"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "additionalProperties": false
+  }
+}

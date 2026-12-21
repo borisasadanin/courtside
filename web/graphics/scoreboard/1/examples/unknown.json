@@ -1,0 +1,23 @@
+{
+  "own": {
+    "name": "Havsvik Basket",
+    "shortName": "HAV",
+    "color": "#f4bf56",
+    "logoUrl": null,
+    "score": 0
+  },
+  "opponent": {
+    "name": "",
+    "shortName": "",
+    "color": "#ffffff",
+    "logoUrl": null,
+    "score": null
+  },
+  "period": null,
+  "clock": null,
+  "seconds": false,
+  "spoken": "Ställning: Havsvik Basket 0, bortalagets poäng okända",
+  "theme": "standard",
+  "sponsor": null,
+  "animate": false
+}

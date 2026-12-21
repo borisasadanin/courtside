@@ -13,6 +13,7 @@
 // never a name. The choice shows once the club has switched on the sponsor
 // surface "mvp", or when the match already has an MVP.
 
+import { showAdminPage } from "./admin.js";
 import { CONFIG } from "./config.js";
 import { state } from "./state.js";
 import { escapeHtml, mediaUrl } from "./utils.js";
@@ -165,6 +166,12 @@ function matchRow(match) {
   edit.className = "device-revoke";
   edit.textContent = "Ändra";
   row.append(badges, info, edit);
+  const graphics = document.createElement("button");
+  graphics.type = "button";
+  graphics.className = "branding-link match-guest-link";
+  graphics.textContent = "Grafik";
+  graphics.onclick = () => showAdminPage("graphics", "matches/" + match.id);
+  info.append(graphics);
 
   // The match's guest space (#55), only when it has one.
   guestSpaceForMatch(match).then((space) => {

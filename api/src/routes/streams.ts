@@ -5,13 +5,13 @@
 import type { FastifyBaseLogger, FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { config } from "../config.js";
 import { broadcasterOf, requireBroadcasterAuth, requireViewerAuth, requireViewerOrBroadcasterAuth } from "../auth.js";
-import { streamMeta, restreamer, minio, oscManager, collectors, clipsByStream, guestSpaces, sponsorStats, PAUSE_TYPES } from "../state.js";
+import { streamMeta, restreamer, minio, oscManager, collectors, clipsByStream, guestSpaces, sponsorStats, graphicsSettings, teams, PAUSE_TYPES } from "../state.js";
 import type { PauseType, StreamMeta } from "../state.js";
 import { SegmentCollector } from "../segment-collector.js";
 import { getViewerCount, isValidViewerId, registerViewer, removeViewer, viewers } from "../viewer-tracking.js";
 import { determineStreamStatus } from "../stream-status.js";
 import { uploadPauseSegments } from "../pause-segments.js";
-import { CHAIN_WINDOW_MS, filmKey, finishRecording } from "../films.js";
+import { CHAIN_WINDOW_MS, filmKey, finishRecording, recordingsOfFilm } from "../films.js";
 import { resolvePendingOf } from "../late-clips.js";
 import type { CreateStreamBody, StreamInfo, StreamPublicInfo, VodEntry } from "../types.js";
 import { periodBreakNumber, slotForPeriodBreak } from "../sponsors.js";
@@ -21,6 +21,7 @@ import { saveStreamMetaSoon } from "../stream-meta-store.js";
 import { forgetLivePicture, recordingStopped, withLivePictures } from "../match-images.js";
 import { matches } from "../state.js";
 import { clubDate, type MatchSummary } from "../matches.js";
+import { firstGraphics, resolveGraphics, savedGraphics } from "../graphics.js";
 
 /** DVR playlist URL for a stream (relative path — frontend prepends API base). */
 function dvrUrl(id: string): string {
@@ -548,7 +549,7 @@ export default async function streamRoutes(app: FastifyInstance): Promise<void> 
       if (!match) {
         try {
           match = await matches.forRecording(
-            clubDate(),
+            clubDate(new Date(info.createdAt)),
             typedTeam || defaultHomeTeam,
             typedOpponent || defaultAwayTeam,
             { own: !!typedTeam, opponent: !!typedOpponent },
@@ -575,21 +576,38 @@ export default async function streamRoutes(app: FastifyInstance): Promise<void> 
         ...(filmedBefore && { continues: filmKey(filmedBefore) }),
       };
 
-      streamMeta.set(streamId, {
-        name: displayName,
-        createdAt: info.createdAt,
-        deviceId,
-        ...chain,
-        partNumber: 1,
-        periodNumber: 1,
-        completedParts: [],
-        ...(match && { matchId: match.id }),
-        homeTeam,
-        awayTeam,
-        cameraSeenAt: Date.now(),
-        joinedAt: info.createdAt,
-        joinId: info.joinId,
-      });
+      const teamId = await (match ? matches.graphicsTeamId(match.id) : teams.findByName(homeTeam).then((t) => t?.id))
+        .catch((err) => {
+          request.log.warn(err, "Could not look up the team for match graphics");
+          return null;
+        });
+      const graphics = await graphicsSettings.atStart((settings) => {
+        const previous = match
+          ? [...earlier, ...streamMeta.values()].filter((entry) => entry.matchId === match.id)
+          : [];
+        const chosen = filmedBefore
+          ? savedGraphics(recordingsOfFilm(earlier, filmedBefore.id)[0]?.graphics)
+          : firstGraphics(previous) ?? savedGraphics(resolveGraphics(settings, {
+            match, teamId, at: new Date(info.createdAt),
+          }));
+        streamMeta.set(streamId, {
+          name: displayName,
+          createdAt: info.createdAt,
+          deviceId,
+          ...chain,
+          partNumber: 1,
+          periodNumber: 1,
+          completedParts: [],
+          ...(match && { matchId: match.id }),
+          homeTeam,
+          awayTeam,
+          cameraSeenAt: Date.now(),
+          joinedAt: info.createdAt,
+          joinId: info.joinId,
+          graphics: chosen,
+        });
+        return chosen;
+      }, (err) => request.log.warn(err, "Could not read the match graphics settings"));
       saveStreamMetaSoon(minio, request.log);
 
       // The camera's announced match has started. Every status after this
@@ -603,12 +621,13 @@ export default async function streamRoutes(app: FastifyInstance): Promise<void> 
         location: match ? match.venue ?? "" : clubManifest.venue,
         homeTeam,
         awayTeam,
-        matchDate: match?.date ?? clubDate(),
+        matchDate: match?.date ?? clubDate(new Date(info.createdAt)),
         cameraName: name.trim(),
         hlsUrl: `/api/vod/${streamId}/playlist.m3u8`,
         createdAt: info.createdAt,
         ...(match && { matchId: match.id }),
         ...chain,
+        graphics,
       };
 
       minio.addVodEntry(vodEntry).catch((err) => {

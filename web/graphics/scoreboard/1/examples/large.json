@@ -1,0 +1,30 @@
+{
+  "own": {
+    "name": "Havsvik Basket",
+    "shortName": "HAV",
+    "color": "#f4bf56",
+    "logoUrl": "./examples/havsvik.svg",
+    "score": 102
+  },
+  "opponent": {
+    "name": "Åsby Basket",
+    "shortName": "ÅSB",
+    "color": "#88daf9",
+    "logoUrl": "./examples/asby.svg",
+    "score": 98
+  },
+  "period": 4,
+  "clock": "9,8",
+  "seconds": true,
+  "spoken": "Ställning: Havsvik Basket 102, Åsby Basket 98, period 4, 9,8 sekunder",
+  "theme": "standard",
+  "sponsor": {
+    "id": "test-norrsken",
+    "name": "Norrsken Sportverkstad",
+    "logoUrl": "./examples/norrsken.svg",
+    "accent": "#f2b954",
+    "variant": "premium"
+  },
+  "animate": false,
+  "large": true
+}
