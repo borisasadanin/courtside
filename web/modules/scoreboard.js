@@ -193,6 +193,14 @@ function showsMatch() {
 function draw(s) {
   const { ui } = s;
   const match = showsMatch();
+  // Freeze only the artwork. The score still follows seeks while paused.
+  if (s.graphic) {
+    const frozen = dom.video.paused || dom.video.seeking || dom.video.readyState < 3;
+    if (s.frozen !== frozen) {
+      ui.layer.style.setProperty("--graphic-play-state", frozen ? "paused" : "running");
+      s.frozen = frozen;
+    }
+  }
   // While seeking, the time is the new place's but the picture still the old one's
   if (match && dom.video.seeking) return;
   const time = dom.video.currentTime || 0;

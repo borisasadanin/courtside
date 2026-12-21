@@ -8,6 +8,8 @@ En uppdatering behåller utelämnade fält, även inne i lagobjekten. Skicka `nu
 
 Sätt `large: true` i `load()` eller `updateAction()` för att visa en centrerad resultatskylt med hela lagnamnen. `large: false` växlar till hörnläget, som är standard vid inläsning.
 
+Den stora skyltens dekor rör sig när tittaren tillåter rörelse. Använd `skipAnimation: true` vid uppspelning eller byte av format eller tema för att visa en stillbild. Värden kan pausa och återuppta dekoren med CSS-variabeln `--graphic-play-state` (`paused` eller `running`). Poäng och matchklocka uppdateras oberoende av dekoren.
+
 Värden kan sätta `--corner-clearance` till en längd eller procent av videobredden när en hörnlogotyp ska få plats. Matchtiden behåller sin bredd och laglogotyperna döljs när utrymmet blir mindre.
 
 Värden levererar färdig visningsdata, inklusive klocktexten och synkad matchställning. Adresser som börjar med `./` läses relativt grafikpaketet. Spelaren kan lämna absoluta adresser till logotyper. `sponsorRow` returnerar den synliga raden när layouten rymmer den och en angiven logotyp har laddats.

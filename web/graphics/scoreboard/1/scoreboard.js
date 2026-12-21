@@ -186,7 +186,7 @@ export default class CourtsideScoreboard extends HTMLElement {
     if (!this.#ui) return { statusCode: 409, currentStep: undefined };
     const target = goto ?? ((this.#step ?? -1) + delta);
     if (!Number.isInteger(target)) return { statusCode: 400, currentStep: this.#step };
-    this.#setPlaying(target === 0);
+    this.#setPlaying(target === 0, skipAnimation);
     if (skipAnimation) this.#stopEffects();
     return { statusCode: 200, currentStep: this.#step };
   }
@@ -204,6 +204,9 @@ export default class CourtsideScoreboard extends HTMLElement {
     const animate = this.#step === 0 && this.#data.animate && !skipAnimation;
     if (!animate) this.#stopEffects();
     this.#render(previous, animate);
+    if (previous.large !== this.#data.large || previous.theme !== this.#data.theme) {
+      this.#ui.scoreboard.classList.toggle("in-motion", this.#step === 0 && this.#data.large && !skipAnimation);
+    }
     return { statusCode: 200 };
   }
 
@@ -225,10 +228,11 @@ export default class CourtsideScoreboard extends HTMLElement {
       row.getClientRects().length && getComputedStyle(row).visibility === "visible" ? row : null;
   }
 
-  #setPlaying(playing) {
+  #setPlaying(playing, skipAnimation = false) {
     this.#step = playing ? 0 : undefined;
     if (!this.#ui) return;
     this.#ui.scoreboard.hidden = !playing;
+    this.#ui.scoreboard.classList.toggle("in-motion", playing && this.#data.large && !skipAnimation);
     if (!playing) this.#stopEffects();
   }
 

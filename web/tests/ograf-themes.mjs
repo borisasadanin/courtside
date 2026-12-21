@@ -11,7 +11,10 @@ assert.deepEqual(manifest.schema.properties.theme.enum, THEMES.map(t => t.id));
 for (const engine of [chromium, webkit]) {
   const browser = await engine.launch();
   try {
-    const page = await browser.newPage({ viewport: { width: 1008, height: 600 } });
+    const page = await browser.newPage({
+      viewport: { width: 1008, height: 600 },
+      reducedMotion: "reduce",
+    });
     await page.route("**/*", route => {
       const path = new URL(route.request().url()).pathname;
       if (path === "/") return route.fulfill({ contentType: "text/html", body: `<!doctype html>
@@ -49,9 +52,93 @@ for (const engine of [chromium, webkit]) {
       }
       return examples;
     }, THEMES);
+    const reducedMotionFailures = await page.evaluate(() =>
+      [...document.querySelectorAll("test-board")].flatMap(el =>
+        el.shadowRoot.getAnimations().length
+          ? [el.shadowRoot.querySelector(".scoreboard").dataset.theme]
+          : []));
+    assert.deepEqual(reducedMotionFailures, [], engine.name() + " themes with reduced motion still animated");
     if (engine === chromium && process.argv.includes("--refresh-gallery")) {
       await page.screenshot({ path: "../docs/ograf-teman.png", fullPage: true });
     }
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    const motionFailures = await page.evaluate(async examples => {
+      const errors = [];
+      const liveContent = ".team-name, .score, .period, .clock, .sponsor-copy";
+
+      for (const [i, el] of [...document.querySelectorAll("test-board")].entries()) {
+        const { theme, clock } = examples[i];
+        const root = el.shadowRoot;
+        const report = message => errors.push(theme + ": " + message);
+        // ShadowRoot includes CSS animations on pseudo-elements inside the board.
+        const animations = () => root.getAnimations().filter(animation => animation instanceof CSSAnimation);
+        const isDecoration = ({ effect }) => {
+          const target = effect.target;
+          return target?.closest(".season-art") ||
+            (effect.pseudoElement && target?.matches(".scoreboard, .frame, .board"));
+        };
+        const contentBoxes = () => [...root.querySelectorAll(liveContent)].map(node => {
+          const text = document.createRange();
+          text.selectNodeContents(node);
+          return [node.getBoundingClientRect(), text.getBoundingClientRect()]
+            .flatMap(({ x, y, width, height }) => [x, y, width, height]);
+        });
+        const expectStill = context => {
+          if (root.getAnimations().length) report(context + " animated");
+        };
+
+        await el.stopAction();
+        await el.updateAction({ data: { large: false } });
+        await el.playAction({ goto: 0 });
+        expectStill("corner board");
+        await el.stopAction();
+        await el.updateAction({ data: { large: true } });
+        await el.playAction({ goto: 0, skipAnimation: true });
+        expectStill("playAction with skipAnimation");
+        const stillBoxes = contentBoxes();
+
+        await el.stopAction();
+        await el.playAction({ goto: 0 });
+        const active = animations();
+        if (!active.some(animation => isDecoration(animation) && animation.playState === "running")) {
+          report("large board has no running decorative CSS animation");
+        }
+        if (active.some(animation => !isDecoration(animation))) report("large board animated outside the decoration");
+        // Seek through the declared animation durations to compare the live
+        // text and its containers at repeatable points in both browsers.
+        for (const animation of active) animation.pause();
+        for (const progress of [0, 0.25, 0.5, 0.75]) {
+          for (const animation of active) {
+            const { delay, duration } = animation.effect.getComputedTiming();
+            animation.currentTime = delay + duration * progress;
+          }
+          const moved = contentBoxes().some((box, index) =>
+            box.some((value, axis) => Math.abs(value - stillBoxes[index][axis]) > 0.25));
+          if (moved) {
+            report("live content changed position or size during the animation");
+            break;
+          }
+        }
+
+        const newClock = clock === "8,7" ? "9,8" : "8,7";
+        const times = active.map(animation => animation.currentTime);
+        await el.updateAction({ data: { clock: newClock } });
+        if (root.querySelector(".clock").textContent !== newClock) report("clock update was not displayed");
+        const afterUpdate = animations();
+        if (afterUpdate.length !== active.length || active.some((animation, index) =>
+          !afterUpdate.includes(animation) || animation.currentTime !== times[index])) {
+          report("clock update interrupted or restarted the animation");
+        }
+
+        await el.stopAction();
+        expectStill("stopped board");
+        if (root.querySelector(".board").getClientRects().length) report("stopped board is still visible");
+        await el.updateAction({ data: { clock } });
+        await el.playAction({ goto: 0, skipAnimation: true });
+      }
+      return errors;
+    }, examples);
+    assert.deepEqual(motionFailures, [], engine.name() + " theme animation");
     for (const [width, height] of [[320, 180], [1280, 720]]) {
       for (const withSponsor of [true, false]) {
         for (const mode of ["corner", "large", "large with long names"]) {

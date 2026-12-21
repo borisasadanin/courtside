@@ -2,11 +2,14 @@
 // stays clear for live data. No team or sponsor strings enter this markup.
 const place = (shape, x, y, scale = 1, angle = 0) =>
   `<g transform="translate(${x} ${y}) rotate(${angle}) scale(${scale})">${shape}</g>`;
+// Keep placement on its own group so CSS transforms never replace it.
+const moving = (effect, art, offset = 0) =>
+  `<g class="motion ${effect}" style="animation-delay:-${offset}s">${art}</g>`;
 const repeat = (n, draw) => Array.from({ length: n }, (_, i) => draw(i)).join("");
 const dot = (x, y, r, fill) => `<circle cx="${x}" cy="${y}" r="${r}" fill="${fill}"/>`;
 const path = (d, fill) => `<path d="${d}" fill="${fill}"/>`;
 const sparkle = path("M0-12Q1-1 10 0Q1 1 0 12Q-1 1-10 0Q-1-1 0-12", "#fff5c7");
-const glints = (points) => points.map(([x,y,s]) => place(sparkle,x,y,s)).join("");
+const glints = (points) => points.map(([x,y,s],i) => place(moving("glint", sparkle, i*.73),x,y,s)).join("");
 const star = path("M0-17L5-6 17-5 8 4 10 16 0 10-10 16-8 4-17-5-5-6Z", "#ffe087");
 const tree = `
   <path fill="#082f32" d="M-6-10h12v34H-6z"/>
@@ -65,9 +68,15 @@ const icons = {
   autumn: place(leaf("#ff9c27","#9a3718"),0,0,.59,21), halloween: place(pumpkin,0,1,.75),
 };
 
+// Tile each snowfall layer vertically for a seamless loop.
+const snow = (layer) => {
+  const flakes = repeat(17, i => dot((i*149+layer*53)%800, (i*71+layer*137)%320, 1.6+layer*.8, "#ffffffac"));
+  return moving("snow snow-" + layer, flakes + place(flakes, 0, -320), layer*3);
+};
+
 const scenes = {
   christmas: () => `
-    ${repeat(49,i=>dot((i*143)%800,(i*71)%258,1+i%3,"#ffffff96"))}
+    ${repeat(3, snow)}
     ${ornament(44,63,29,"#d22343")}${ornament(101,30,16,"#efae20")}
     ${ornament(755,77,33,"#d22343")}${ornament(696,32,19,"#ffc449")}
     ${path("M0 238Q146 253 225 303Q488 326 800 232V320H0Z","#9cd8d8")}
@@ -76,11 +85,11 @@ const scenes = {
     ${path("M0 265Q92 271 205 306Q442 337 640 297L800 264V320H0Z","#f4ffff")}
     ${glints([[135,78,.9],[655,87,.8],[400,52,1.4],[385,32,.6],[417,34,.6]])}`,
   newyear: () => `
-    ${place(firework("#ffcb65","#fff2b1"),44,73,.93)}
-    ${place(firework("#ff8faa","#ffc76a"),100,15,.48)}
-    ${place(firework("#ffcd69","#fff5cf"),758,72,.93)}
-    ${place(firework("#88bbff","#eddcff"),701,17,.48)}
-    ${place(firework("#ffd07e","#fff4aa"),400,25,.5)}
+    ${place(moving("burst", firework("#ffcb65","#fff2b1"), 0.0),44,73,.93)}
+    ${place(moving("burst", firework("#ff8faa","#ffc76a"), 0.67),100,15,.48)}
+    ${place(moving("burst", firework("#ffcd69","#fff5cf"), 1.34),758,72,.93)}
+    ${place(moving("burst", firework("#88bbff","#eddcff"), 2.01),701,17,.48)}
+    ${place(moving("burst", firework("#ffd07e","#fff4aa"), 2.68),400,25,.5)}
     ${repeat(37,i=>{
       const x = i*22, h = 25 + (i*37)%48 + (i<4 || i>32 ? 44 : 0);
       return `<g transform="translate(${x} ${320-h})"><rect width="21" height="${h}" fill="#090d20"/>
@@ -90,39 +99,40 @@ const scenes = {
   easter: () => `
     ${path("M0 170Q140 289 400 279Q635 292 800 151V320H0Z","#b8cf85")}
     ${path("M0 255Q146 212 306 312L800 221V320H0Z","#86be81")}
-    ${place(bunny,57,182,1.01,-9)}
-    ${place(egg("#ffdc69","#e14e89","#95409a"),53,259,.96,-17)}
-    ${place(egg("#fbb0d1","#904cc1","#fff8bf"),117,282,.69,15)}
-    ${place(egg("#ffc65e","#ce4586","#8a3f8c"),757,204,1.12,16)}
-    ${place(egg("#b794ff","#ffef97","#fff"),696,265,.88,-18)}
-    ${place(egg("#ff9dc1","#e74982","#fff485"),774,283,.69,20)}
+    ${place(moving("peek", bunny, 0),57,182,1.01,-9)}
+    ${place(moving("wobble", egg("#ffdc69","#e14e89","#95409a"), 0.0),53,259,.96,-17)}
+    ${place(moving("wobble", egg("#fbb0d1","#904cc1","#fff8bf"), 0.83),117,282,.69,15)}
+    ${place(moving("wobble", egg("#ffc65e","#ce4586","#8a3f8c"), 1.66),757,204,1.12,16)}
+    ${place(moving("wobble", egg("#b794ff","#ffef97","#fff"), 2.49),696,265,.88,-18)}
+    ${place(moving("wobble", egg("#ff9dc1","#e74982","#fff485"), 3.32),774,283,.69,20)}
     ${place(blossom("#fff","#fbad38"),33,34,.57)}${place(blossom("#fff","#f39e4d"),751,55,.75)}
     ${place(blossom("#fff","#fdba52"),398,45,.54)}`,
   valentine: () => `
     <path d="M0 211Q86 284 273 308T800 184V320H0Z" fill="#ec4170"/>
     <path d="M0 244Q110 295 249 317M551 317Q687 289 800 221" stroke="#ffc0bc" fill="none" stroke-width="4"/>
-    ${place(heart("#ff92b4"),45,67,.88,-18)}${place(heart("#ff4476"),105,24,.37,15)}
-    ${place(heart("#ff3967"),45,218,1.12,-14)}${place(heart("#ffc3ca"),108,263,.62,13)}
-    ${place(heart("#ff457e"),750,61,.82,18)}${place(heart("#ffc8d3"),695,27,.33,-4)}
-    ${place(heart("#ffacc5"),755,208,1.2,17)}${place(heart("#f33060"),699,253,.66,-12)}
-    ${place(heart("#ffebd9"),400,61,.56)}${glints([[88,136,1],[712,133,1],[368,38,.63],[436,61,.62]])}`,
+    ${place(moving("pulse", heart("#ff92b4"), 0.0),45,67,.88,-18)}${place(moving("pulse", heart("#ff4476"), 0.31),105,24,.37,15)}
+    ${place(moving("pulse", heart("#ff3967"), 0.62),45,218,1.12,-14)}${place(moving("pulse", heart("#ffc3ca"), 0.93),108,263,.62,13)}
+    ${place(moving("pulse", heart("#ff457e"), 1.24),750,61,.82,18)}${place(moving("pulse", heart("#ffc8d3"), 1.55),695,27,.33,-4)}
+    ${place(moving("pulse", heart("#ffacc5"), 1.86),755,208,1.2,17)}${place(moving("pulse", heart("#f33060"), 2.17),699,253,.66,-12)}
+    ${place(moving("pulse", heart("#ffebd9"), 2.48),400,61,.56)}${glints([[88,136,1],[712,133,1],[368,38,.63],[436,61,.62]])}`,
   spring: () => `
     ${dot(61,49,64,"#fff6ae")}${dot(61,49,46,"#ffc83f")}
-    ${path("M650 64Q656 41 687 45C702 6 762 8 768 41Q793 38 804 64Z","#ffffffde")}
+    ${moving("cloud", path("M650 64Q656 41 687 45C702 6 762 8 768 41Q793 38 804 64Z","#ffffffde"), 0)}
     ${path("M0 194Q176 209 294 304Q545 276 800 148V320H0Z","#8aca61")}
     ${path("M0 246Q307 322 467 288T800 222V320H0Z","#298e68")}
     ${[[-1,235,1.03],[76,184,.76],[111,272,.81],[38,294,.73],[675,279,.62],[731,235,1.07],[786,163,.74],[796,282,.93]].map(([x,y,s],i)=>
-      place(blossom(["#fffdf0","#ff93bf","#ffe67e"][i%3],"#f4a126"),x,y,s,i*17)).join("")}
+      place(moving("bloom", blossom(["#fffdf0","#ff93bf","#ffe67e"][i%3],"#f4a126"), i*.44),x,y,s,i*17)).join("")}
     ${place(blossom("#fff","#ffa41c"),400,55,.65)}`,
   autumn: () => `
     ${path("M0 125C110 301 285 255 393 309Q639 280 800 162V320H0Z","#b8421f")}
     ${path("M0 229Q132 320 375 320H0ZM800 251Q665 306 468 320H800Z","#6e251a")}
     ${[[29,41,1.04,44],[119,19,.48,70],[53,164,.69,-28],[73,268,1.05,22],[160,299,.51,64],
         [760,49,1.05,-15],[659,11,.49,-54],[756,165,.62,26],[690,265,.75,-30],[786,288,.9,9],[400,49,.43,19]]
-      .map(([x,y,s,r],i)=>place(leaf(["#d44519","#ffae16","#e36c0c"][i%3],"#7d311f"),x,y,s,r)).join("")}`,
+      .map(([x,y,s,r],i)=>place(moving("rustle", leaf(["#d44519","#ffae16","#e36c0c"][i%3],"#7d311f"),i*.41),x,y,s,r)).join("")}
+    ${[55,730,86,767].map((x,i)=>moving("fall", place(leaf(i%2 ? "#eb7413" : "#c73812","#80261d"),x,0,.31),i*1.25)).join("")}`,
   halloween: () => `
-    ${dot(66,68,60,"#ffd46335")}${dot(66,68,46,"#ffe7a2")}${place(bat,71,72,.85,-14)}
-    ${place(bat,124,36,.43,14)}${place(bat,678,41,.5,-9)}${place(bat,400,48,.78,7)}
+    ${dot(66,68,60,"#ffd46335")}${dot(66,68,46,"#ffe7a2")}${place(moving("flight", moving("flap", bat), 0.0),71,72,.85,-14)}
+    ${place(moving("flight", moving("flap", bat), 0.75),124,36,.43,14)}${place(moving("flight", moving("flap", bat), 1.5),678,41,.5,-9)}${place(moving("flight", moving("flap", bat), 2.25),400,48,.78,7)}
     ${path("M0 216Q138 279 423 300Q583 268 800 201V320H0Z","#160e29")}
     ${path("M682 255L702 151 689 151 732 75 739 150 731 150 731 164 758 152 755 118 742 118 766 40 792 112 781 113 793 235Z","#160e29")}
     <path d="M714 158l-2 16m12-17-2 16m44-60 1 16m8-16 1 16m-20 54 2 15m9-17 2 15" stroke="#ffb636" stroke-width="6"/>

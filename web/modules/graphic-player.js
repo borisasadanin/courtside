@@ -85,10 +85,10 @@ export function graphicPlayer(layer, choice, onVisible, onFailure) {
           if (playing) await checked(element.stopAction({ skipAnimation: true }), 500);
           playing = false;
         } else {
-          await checked(element.updateAction({ data, skipAnimation: !data.animate }), 500);
+          await checked(element.updateAction({ data, skipAnimation: !data.large && !data.animate }), 500);
           if (closed) return;
           if (!playing && latest) {
-            await checked(element.playAction({ goto: 0, skipAnimation: true }), 500);
+            await checked(element.playAction({ goto: 0, skipAnimation: !data.large }), 500);
             playing = true;
           }
         }

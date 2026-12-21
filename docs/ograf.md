@@ -34,6 +34,8 @@ Vid start väljs första tillämpliga regel i följande ordning.
    - **Visa i sändningen · 10 s** lägger in skylten direkt på den valda sändningens senaste segment med aktuella poäng. Välj rätt sändning när flera lag spelar. Om en match precis har startat, välj **Uppdatera listan**. Det manuella valet fungerar oavsett om automatiken är på.
 3. Tittarna ser skylten i tio sekunder av videon i stället för hörntavlan. Därefter återgår grafiken till hörnet. Det krävs läsbara poäng för båda lagen. Skylten använder samma resultatsponsor som hörntavlan, om en sådan är tilldelad.
 
+Den stora skyltens motiv har diskreta animationer. De stannar vid paus, spolning och buffring. Med minskad rörelse aktiverad i enheten visas en stillbild. Hörntavlan behåller sitt fasta motiv.
+
 Tidpunkten följer filmen vid paus, spolning och ordinarie HLS-repris. En markering hör till sitt videosegment och flyttas inte till nya segment om filmen ersätts med en telefoninspelning utan motsvarande poängdata.
 
 ## Sponsring

@@ -1,4 +1,5 @@
 import themes from "./themes.js";
+import motion from "./motion.js";
 
 export default `
 :host {
@@ -375,4 +376,5 @@ export default `
 }
 
 ${themes}
+${motion}
 `;

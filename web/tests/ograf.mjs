@@ -155,6 +155,25 @@ async function scenario(browser, mode) {
       assert.equal(await large.locator(".opponent .team-name").textContent(), opponent.name);
       assert.equal(await large.locator(".sponsor").isVisible(), true);
       assert.equal(await large.locator(".opponent .score").textContent(), "8");
+      // The clock can be stationary while video is playing. Only the video
+      // controls the scenery, independently of new score messages.
+      await page.emulateMedia({ reducedMotion: "no-preference" });
+      await page.evaluate(() => {
+        Object.defineProperties(dom.video, {
+          paused: { writable: true, value: true },
+          readyState: { writable: true, value: 4 },
+          seeking: { writable: true, value: false },
+        });
+      });
+      for (const [paused, seeking, readyState] of [
+        [true, false, 4], [false, false, 4], [false, true, 4], [false, false, 2], [false, false, 4],
+      ]) {
+        await page.evaluate(values => { Object.assign(dom.video, values); }, { paused, seeking, readyState });
+        await page.waitForFunction(expected => {
+          const art = document.querySelector("courtside-scoreboard-1").shadowRoot.querySelector(".snow");
+          return art && getComputedStyle(art).animationPlayState === expected;
+        }, paused || seeking || readyState < 3 ? "paused" : "running");
+      }
       await page.evaluate(() => { dom.video.currentTime = 10; });
       await graphic.locator('[data-large="false"]').waitFor();
       assert.equal(await graphic.locator(".own .team-name").textContent(), own.shortName);
