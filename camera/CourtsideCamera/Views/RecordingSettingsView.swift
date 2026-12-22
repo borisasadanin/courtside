@@ -17,6 +17,9 @@ struct RecordingSettingsView: View {
     @State private var panelEnabled = GraphicsPreferences().isEnabled(.panel)
     @State private var scoreboardSeconds = GraphicsPreferences().duration(.scoreboard)
     @State private var panelSeconds = GraphicsPreferences().duration(.panel)
+    @State private var theme = CameraGraphicThemes().selection
+    @State private var themes: [CameraGraphicTheme] = []
+    @State private var themesUnavailable = false
     @State private var free = RecordingSpace.free()
     private let supports1080p = StreamQuality.deviceSupports1080p
 
@@ -88,6 +91,18 @@ struct RecordingSettingsView: View {
                         }
                     }
                     VStack(alignment: .leading, spacing: 12) {
+                        header("Grafiktema")
+                        Picker("Tema", selection: $theme) {
+                            Text("Följ klubbens inställning").tag("")
+                            if !theme.isEmpty && !themes.contains(where: { $0.id == theme }) {
+                                Text("Sparat val (inte tillgängligt)").tag(theme)
+                            }
+                            ForEach(themes) { item in Text(item.name).tag(item.id) }
+                        }
+                        if themesUnavailable {
+                            Text("Teman kunde inte hämtas. Ditt sparade val finns kvar.")
+                                .font(.caption).foregroundColor(.white.opacity(0.6))
+                        }
                         header("Manuell grafik")
                         Toggle("Stor resultattavla", isOn: $scoreboardEnabled)
                         Stepper("Visas i \(scoreboardSeconds) sekunder", value: $scoreboardSeconds, in: 1...300)
@@ -112,6 +127,13 @@ struct RecordingSettingsView: View {
             }
         }
         .tint(club.accent)
+        .task {
+            do {
+                themes = try await CameraGraphicThemes.load().themes
+                themesUnavailable = false
+            } catch { themesUnavailable = true }
+        }
+        .onChange(of: theme) { CameraGraphicThemes().selection = $0 }
         .onChange(of: scoreboardEnabled) { GraphicsPreferences().setEnabled($0, for: .scoreboard) }
         .onChange(of: panelEnabled) { GraphicsPreferences().setEnabled($0, for: .panel) }
         .onChange(of: scoreboardSeconds) { GraphicsPreferences().setDuration($0, for: .scoreboard) }
