@@ -6,6 +6,7 @@ export const THEMES = [
   { id: "easter", name: "Påsk" },
   { id: "valentine", name: "Alla hjärtans dag" },
   { id: "spring", name: "Vår" },
+  { id: "summer", name: "Sommar" },
   { id: "autumn", name: "Höst" },
   { id: "halloween", name: "Halloween" },
 ];

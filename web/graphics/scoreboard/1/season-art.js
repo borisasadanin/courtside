@@ -65,6 +65,7 @@ const icons = {
   christmas: place(tree,0,29,.52), newyear: place(firework("#ffcc53","#fff5af"),0,0,.55),
   easter: place(egg("#ffdb54","#e94c90","#8642c5"),0,0,.73,-15),
   valentine: place(heart("#ff487a"),0,0,.76,-9), spring: place(blossom("#fff","#f8b624"),0,0,.87),
+  summer: place(blossom("#ffcf3c","#f58222"),0,0,.87),
   autumn: place(leaf("#ff9c27","#9a3718"),0,0,.59,21), halloween: place(pumpkin,0,1,.75),
 };
 
@@ -123,6 +124,11 @@ const scenes = {
     ${[[-1,235,1.03],[76,184,.76],[111,272,.81],[38,294,.73],[675,279,.62],[731,235,1.07],[786,163,.74],[796,282,.93]].map(([x,y,s],i)=>
       place(moving("bloom", blossom(["#fffdf0","#ff93bf","#ffe67e"][i%3],"#f4a126"), i*.44),x,y,s,i*17)).join("")}
     ${place(blossom("#fff","#ffa41c"),400,55,.65)}`,
+  summer: () => `
+    ${dot(72,65,53,"#ffd054")}${dot(72,65,42,"#ffb923")}
+    ${path("M0 210Q160 178 330 216T800 200V320H0Z","#39b9c5")}
+    ${path("M0 264Q170 240 340 275T800 252V320H0Z","#f3d489")}
+    ${place(moving("glint", sparkle),690,72,1.5)}${glints([[132,88,1],[730,140,1],[400,45,.8]])}`,
   autumn: () => `
     ${path("M0 125C110 301 285 255 393 309Q639 280 800 162V320H0Z","#b8421f")}
     ${path("M0 229Q132 320 375 320H0ZM800 251Q665 306 468 320H800Z","#6e251a")}

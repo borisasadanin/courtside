@@ -1,7 +1,7 @@
 import style from "./style.js";
 import { seasonArt } from "./season-art.js";
 
-const themes = ["standard", "christmas", "newyear", "easter", "valentine", "spring", "autumn", "halloween"];
+const themes = ["standard", "christmas", "newyear", "easter", "valentine", "spring", "summer", "autumn", "halloween"];
 const variants = ["classic", "premium"];
 const colorPattern = /^#[0-9a-f]{6}$/i;
 const string = (value) => typeof value === "string";

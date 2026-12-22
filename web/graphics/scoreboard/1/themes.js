@@ -65,6 +65,19 @@ export default `
   --score-corners: .65em .15em;
 }
 
+.scoreboard[data-theme="summer"] {
+  --face: linear-gradient(110deg,#075976,#087c8b);
+  --scene: linear-gradient(#67ccea,#dcf7f3 65%,#f8dd91);
+  --name-ink: #073e4c;
+  --score-face: #075c72;
+  --time-face: #06485d;
+  --period-face: #08657a;
+  --rule: #f6cf67;
+  --accent: #fff0aa;
+  --edge: linear-gradient(90deg,#ffcc4d,#fff0a7,#49c8d1);
+  --corners: .8em;
+}
+
 .scoreboard[data-theme="autumn"] {
   --face: linear-gradient(115deg,#763420,#512119);
   --scene: linear-gradient(#ffe9b3,#ffbf69 76%,#f78034);
