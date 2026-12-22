@@ -2,6 +2,13 @@ import XCTest
 @testable import CourtsideCamera
 
 final class CameraGraphicThemesTests: XCTestCase {
+    func testStartOptionIsClosedWithoutAnExplicitTrialAndAPairedBoard() {
+        XCTAssertNil(CameraGraphicsTrial.startOption(matchId: "match", enabled: false, hasPi: { true }, theme: { "summer" }))
+        XCTAssertNil(CameraGraphicsTrial.startOption(matchId: "match", enabled: true, hasPi: { false }, theme: { "summer" }))
+        XCTAssertNil(CameraGraphicsTrial.startOption(matchId: nil, enabled: true, hasPi: { true }, theme: { "summer" }))
+        XCTAssertEqual(CameraGraphicsTrial.startOption(matchId: "match", enabled: true, hasPi: { true }, theme: { "summer" }),
+                       CameraGraphicsStart(theme: "summer"))
+    }
     func testCatalogAndSavedChoice() throws {
         let json = #"{"version":"1","themes":[{"id":"summer","name":"Sommar"},{"id":"halloween","name":"Halloween"}]}"#
         let catalog = try JSONDecoder().decode(CameraGraphicThemeCatalog.self, from: Data(json.utf8))

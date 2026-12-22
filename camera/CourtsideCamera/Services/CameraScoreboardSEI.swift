@@ -1,6 +1,6 @@
 import Foundation
 
-/// Offline probe only. Insert before the associated picture; no live stream is modified.
+/// H.264 metadata for the associated picture in the opt-in graphics capture.
 /// HaishinKit 2.2.5 (dc880cb), RTMPStream.append(CMSampleBuffer), accepts
 /// compressed video and constructs an RTMPVideoMessage directly. This is a
 /// candidate injection point, not evidence that an SEI survives the chain.

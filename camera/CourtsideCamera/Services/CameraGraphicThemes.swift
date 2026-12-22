@@ -1,5 +1,23 @@
 import Foundation
 
+/// A separate build-time opt-in for the unverified camera-to-HLS path.
+enum CameraGraphicsTrial {
+    static var enabled: Bool {
+        (Bundle.main.object(forInfoDictionaryKey: "CourtsideCameraGraphicsTrial") as? String) == "YES"
+    }
+
+    static func startOption(matchId: String?, enabled: Bool = enabled,
+                            hasPi: () -> Bool = { (try? CameraPiPairing())?.selected != nil },
+                            theme: () -> String? = { CameraGraphicThemes().selection }) -> CameraGraphicsStart? {
+        guard enabled, let matchId, !matchId.isEmpty, hasPi() else { return nil }
+        return CameraGraphicsStart(theme: theme())
+    }
+}
+
+struct CameraGraphicsStart: Equatable {
+    let theme: String?
+}
+
 struct CameraGraphicTheme: Codable, Identifiable, Equatable {
     let id: String
     let name: String

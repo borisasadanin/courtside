@@ -27,6 +27,7 @@ final class EventOutbox: ObservableObject {
         let at: Date
         let action: Action
         var joinId: String?
+        var graphic: CameraGraphicEvent? = nil
     }
 
     /// How an item went. `queued`: no network now, it is sent later by itself.
@@ -89,21 +90,23 @@ final class EventOutbox: ObservableObject {
 
     /// Keep an item and try to send it now, after everything before it.
     func send(
-        _ action: Item.Action, streamId: String, joinId: String? = nil, id: String = UUID().uuidString.lowercased(), at: Date = Date()
+        _ action: Item.Action, streamId: String, joinId: String? = nil, id: String = UUID().uuidString.lowercased(), at: Date = Date(),
+        graphic: CameraGraphicEvent? = nil
     ) async -> Outcome {
-        await enqueue(action, streamId: streamId, joinId: joinId, id: id, at: at).value
+        await enqueue(action, streamId: streamId, joinId: joinId, id: id, at: at, graphic: graphic).value
     }
 
     /// Persist the press synchronously so pausing RTMP never waits for an HTTP response.
     func enqueue(
-        _ action: Item.Action, streamId: String, joinId: String? = nil, id: String = UUID().uuidString.lowercased(), at: Date = Date()
+        _ action: Item.Action, streamId: String, joinId: String? = nil, id: String = UUID().uuidString.lowercased(), at: Date = Date(),
+        graphic: CameraGraphicEvent? = nil
     ) -> Task<Outcome, Never> {
         guard let apiUrl = api.apiUrl else {
             return Task { .refused(message: APIError.notPaired.localizedDescription) }
         }
         noteMatch(action, streamId: streamId, joinId: joinId)
         load()
-        let item = Item(id: id, streamId: streamId, apiUrl: apiUrl, at: at, action: action, joinId: joinId)
+        let item = Item(id: id, streamId: streamId, apiUrl: apiUrl, at: at, action: action, joinId: joinId, graphic: graphic)
         guard keepsItems() else { return Task { await sendOnce(item) } }
 
         if !items.contains(where: { $0.id == id }) {
@@ -261,6 +264,7 @@ final class EventOutbox: ObservableObject {
             var team: String?, label: String?, type: String?
             var home: Int?, away: Int?
             var joinId: String?
+            var graphic: CameraGraphicEvent?
         }
         let at = RecordingManifest.timestamp(item.at)
         let method: String, path: String
@@ -285,7 +289,7 @@ final class EventOutbox: ObservableObject {
             // The platform leaves a broadcast that has been started or gone back to
             // since this was pressed. One from before this ignores `at`.
             (method, path) = ("DELETE", "/api/streams/\(item.streamId)")
-            body = Body(at: at, joinId: item.joinId)
+            body = Body(at: at, joinId: item.joinId, graphic: item.graphic)
         }
         return try await api.call(
             method, path, body: body.map { try JSONEncoder().encode($0) }, to: item.apiUrl, timeout: timeout

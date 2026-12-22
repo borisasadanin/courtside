@@ -1,19 +1,29 @@
 import Foundation
 import Combine
 
+struct CameraGraphicAuthority: Decodable, Equatable {
+    let matchId: String
+    let cameraId: String
+    let piId: String
+    let timebaseId: String?
+    let originSampleTimeMs: Int64?
+    let controlling: Bool
+    let timeMappingAvailable: Bool?
+}
+
 /// Reads only the explicitly selected pairing, independently of the video connection.
 @MainActor
 final class CameraPiConnection: ObservableObject {
     enum Setup { case loading, noPi, storageError, selected }
     @Published private(set) var setup: Setup = .loading
     @Published private(set) var receiver = CameraPiReceiver()
-    @Published private(set) var controlling: Bool?
+    @Published private(set) var authority: CameraGraphicAuthority?
     private var runID = UUID()
 
     func run(stream: StreamInfo? = nil, api: APIService = .shared) async {
         let id = UUID()
         runID = id
-        controlling = nil
+        authority = nil
         let pairing: CameraPiPairing
         do { pairing = try CameraPiPairing() }
         catch { setup = .storageError; return }
@@ -44,12 +54,13 @@ final class CameraPiConnection: ObservableObject {
                 try Task.checkCancellation()
                 guard runID == id else { break }
                 if !receiver.receive(reading, via: path) { throw CameraPiPairingError.invalidResponse }
-                if let stream, stream.cameraControlled == true, controlling == nil, let club = api.apiUrl {
+                if let authority, authority.timebaseId != reading.sample.timebaseId { self.authority = nil }
+                if let stream, stream.cameraControlled == true, let club = api.apiUrl {
                     if let challenge, let payload = reading.payload, let signature = reading.signature {
                         authorityTask = Task {
                             let role = try? await submitProof(stream: stream, piID: device.deviceID, api: api, club: club,
                                                               nonce: challenge, payload: payload, signature: signature)
-                            if !Task.isCancelled, runID == id { controlling = role }
+                            if !Task.isCancelled, runID == id { authority = role }
                         }
                     } else if ProcessInfo.processInfo.systemUptime >= nextClaim {
                         nextClaim = ProcessInfo.processInfo.systemUptime + 15
@@ -90,13 +101,14 @@ final class CameraPiConnection: ObservableObject {
     }
 
     private func submitProof(stream: StreamInfo, piID: String, api: APIService, club: String,
-                             nonce: String, payload: Data, signature: Data) async throws -> Bool {
-        struct Authority: Decodable { let controlling: Bool }
+                             nonce: String, payload: Data, signature: Data) async throws -> CameraGraphicAuthority {
         let body = try JSONEncoder().encode(["piId": piID, "nonce": nonce, "payload": payload.base64EncodedString(),
                                             "signature": signature.base64EncodedString()])
         let result = try await api.call("POST", "/api/streams/\(stream.id)/ograf/authority", body: body, to: club, timeout: 5)
         guard result.status == 200 else { throw APIService.refusal(result.data, result.status) }
-        return try JSONDecoder().decode(Authority.self, from: result.data).controlling
+        let grant = try JSONDecoder().decode(CameraGraphicAuthority.self, from: result.data)
+        guard grant.matchId == stream.matchId else { throw APIError.invalidResponse }
+        return grant
     }
 
     var label: String {
@@ -110,7 +122,11 @@ final class CameraPiConnection: ObservableObject {
             case .unsynced: return "Pi: osäker synk"
             case .readingError: return "Pi: avläsningsfel"
             case .connected:
-                if let controlling { return controlling ? "Pi: huvudfotograf" : "Pi: endast avläsning" }
+                if let sample = receiver.latest {
+                    if sample.home == nil || sample.away == nil { return "Pi: osäker ställning" }
+                    if sample.clock == nil { return "Pi: klockan kan inte läsas" }
+                }
+                if let authority { return authority.controlling ? "Pi: huvudfotograf" : "Pi: endast avläsning" }
                 return "Pi: ansluten"
             }
         }

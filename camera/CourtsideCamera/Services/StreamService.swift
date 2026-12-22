@@ -28,6 +28,8 @@ final class StreamService: ObservableObject {
     /// What the connection does, for the local recording's log (#273).
     enum Link { case live, lost, reduced }
     var onLink: ((Link) -> Void)?
+    var graphicCapture: CameraGraphicCapture?
+    var onFirstGraphicFrame: ((CameraGraphicCapture.Frame) -> Void)?
     /// Run before every connection: what the photographer did without a network
     /// has to reach the platform before the picture does (#268).
     /// Returns the address to send to, if it has changed.
@@ -288,7 +290,13 @@ final class StreamService: ObservableObject {
         await str.setBitRateStrategy(abr)
 
         guard shouldReconnect, generation == attempt else { return false }
-        let output = SyncedStreamOutput(stream: str)
+        graphicCapture?.resetFrames()
+        let output = SyncedStreamOutput(stream: str, graphicCapture: graphicCapture, bitrate: maxVideoBitRate) { [weak self] frame in
+            Task { @MainActor in
+                guard let self, self.generation == attempt, self.isConnected else { return }
+                self.onFirstGraphicFrame?(frame)
+            }
+        }
         syncedOutput = output
         await mixer.addOutput(output)
 

@@ -1,8 +1,8 @@
 import Foundation
 import Combine
 
-struct CameraGraphicEvent: Encodable {
-    let version = 1
+struct CameraGraphicEvent: Codable, Equatable {
+    var version = 1
     let id: String
     let matchId: String
     let cameraId: String
@@ -10,6 +10,8 @@ struct CameraGraphicEvent: Encodable {
     let matchTimeMs: Int
     var durationMs: Int? = nil
     var targetId: String? = nil
+    var timebaseId: String? = nil
+    var reason: String? = nil
 }
 
 struct CameraGraphicAcknowledgement: Decodable {
@@ -26,14 +28,16 @@ struct CameraGraphicAcknowledgement: Decodable {
     private let transport: Transport
     private let now: () -> TimeInterval
     private let matchTime: () -> Int?
+    private let timebaseId: String?
     private var generation = 0
     private var deadline: TimeInterval = 0
     private var timer: Task<Void, Never>?
     var matchId: String
     let cameraId: String
 
-    init(matchId: String, cameraId: String, now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }, matchTime: @escaping () -> Int?, transport: @escaping Transport) {
-        self.matchId = matchId; self.cameraId = cameraId; self.now = now
+    init(matchId: String, cameraId: String, timebaseId: String? = nil,
+         now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }, matchTime: @escaping () -> Int?, transport: @escaping Transport) {
+        self.matchId = matchId; self.cameraId = cameraId; self.now = now; self.timebaseId = timebaseId
         self.matchTime = matchTime; self.transport = transport
     }
 
@@ -43,12 +47,12 @@ struct CameraGraphicAcknowledgement: Decodable {
         if let matchId = matchId { self.matchId = matchId }
     }
     func show(_ graphic: GraphicsPreferences.Graphic, seconds: Int) async {
-        guard !pending, activeID == nil, seconds > 0, let time = matchTime(), time >= 0 else { return }
+        guard !pending, activeID == nil, (1...300).contains(seconds), let time = matchTime(), time >= 0 else { return }
         generation += 1
         let token = generation, id = UUID().uuidString
         let sent = now()
         pending = true
-        let event = CameraGraphicEvent(id: id, matchId: matchId, cameraId: cameraId, type: graphic == .panel ? "show-panel" : "show-scoreboard", matchTimeMs: time, durationMs: seconds * 1000)
+        let event = CameraGraphicEvent(id: id, matchId: matchId, cameraId: cameraId, type: graphic == .panel ? "show-panel" : "show-scoreboard", matchTimeMs: time, durationMs: seconds * 1000, timebaseId: timebaseId)
         let reply: CameraGraphicAcknowledgement
         do { reply = try await transport(event) } catch {
             if generation == token { reset() }; return
@@ -74,11 +78,13 @@ struct CameraGraphicAcknowledgement: Decodable {
         if remainingSeconds == 0 { reset() }
     }
     func close() async {
-        guard let id = activeID else { return }
-        let time = matchTime(), match = matchId
-        reset()
-        guard let time = time, time >= 0 else { return }
-        let event = CameraGraphicEvent(id: UUID().uuidString, matchId: match, cameraId: cameraId, type: "close", matchTimeMs: time, targetId: id)
-        _ = try? await transport(event)
+        guard !pending, let id = activeID, let time = matchTime(), time >= 0 else { return }
+        let token = generation
+        pending = true
+        let event = CameraGraphicEvent(id: UUID().uuidString, matchId: matchId, cameraId: cameraId, type: "close", matchTimeMs: time, targetId: id, timebaseId: timebaseId)
+        let acknowledgement = try? await transport(event)
+        guard generation == token else { return }
+        pending = false
+        if acknowledgement?.id == event.id { reset() }
     }
 }

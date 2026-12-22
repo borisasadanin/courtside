@@ -229,14 +229,16 @@ final class MatchRecording: ObservableObject {
     func wasReduced() { log(.reduced) }
 
     /// Store observations as history, separate from the live command outbox.
-    func recordPiReading(_ sample: CameraPiSample, cameraTime: Double, uncertainty: Double?, at time: Date = Date()) {
+    func recordPiReading(_ sample: CameraPiSample, cameraTime: Double, uncertainty: Double?,
+                         anchor: CameraScoreboardSEI.State? = nil, at time: Date = Date()) {
         guard cameraTime.isFinite, cameraTime >= 0 else { return }
         let id = "pi:\(sample.timebaseId):\(sample.sampleId)"
         let reading = RecordingManifest.Event.PiReading(
             sampleId: sample.sampleId, timebaseId: sample.timebaseId, sampleTimeMs: sample.sampleTimeMs,
             home: sample.home?.value, away: sample.away?.value, period: sample.period?.value,
             clockHundredths: sample.clock?.hundredths, clockDirection: sample.clock?.direction,
-            clockStep: sample.clock?.step, uncertainty: uncertainty
+            clockStep: sample.clock?.step, uncertainty: uncertainty,
+            matchTimeMs: anchor?.anchor ?? nil, clockAgeMs: anchor?.clock?.ageMilliseconds
         )
         logHistory(.piReading, id: id, cameraTime: cameraTime, at: time) { $0.piReading = reading }
     }
@@ -249,7 +251,8 @@ final class MatchRecording: ObservableObject {
         logHistory(.graphic, id: graphic.id, cameraTime: cameraTime, at: time) {
             $0.graphic = .init(version: graphic.version, matchId: graphic.matchId, cameraId: graphic.cameraId,
                                type: graphic.type, matchTimeMs: graphic.matchTimeMs,
-                               durationMs: graphic.durationMs, targetId: graphic.targetId)
+                               durationMs: graphic.durationMs, targetId: graphic.targetId,
+                               timebaseId: graphic.timebaseId, reason: graphic.reason)
         }
     }
 

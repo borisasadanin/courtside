@@ -44,6 +44,8 @@ struct RecordingManifest: Codable, Equatable {
             var clockDirection: Int?
             var clockStep: Int?
             var uncertainty: Double?
+            var matchTimeMs: Int? = nil
+            var clockAgeMs: Int? = nil
         }
 
         struct Graphic: Codable, Equatable {
@@ -54,6 +56,8 @@ struct RecordingManifest: Codable, Equatable {
             var matchTimeMs: Int
             var durationMs: Int?
             var targetId: String?
+            var timebaseId: String? = nil
+            var reason: String? = nil
         }
 
         let id: String

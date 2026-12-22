@@ -49,4 +49,24 @@ import XCTest
         XCTAssertNil(late.activeID)
         XCTAssertFalse(late.pending)
     }
+
+    func testLostCloseLeavesOnlyTheOriginalDeadlineAndDoesNotQueue() async {
+        var clock: TimeInterval = 1
+        var calls: [CameraGraphicEvent] = []
+        let commands = CameraGraphicCommands(matchId: "m", cameraId: "c", timebaseId: "epoch",
+            now: { clock }, matchTime: { 1000 }) { event in
+                calls.append(event)
+                if event.type == "close" { throw URLError(.notConnectedToInternet) }
+                return .init(id: event.id, endsAtMs: 6000)
+            }
+        await commands.show(.panel, seconds: 5)
+        let id = commands.activeID
+        await commands.close()
+        XCTAssertEqual(commands.activeID, id)
+        XCTAssertEqual(calls.map(\.timebaseId), ["epoch", "epoch"])
+        clock = 6
+        commands.refresh()
+        XCTAssertNil(commands.activeID)
+        XCTAssertEqual(calls.map(\.type), ["show-panel", "close"])
+    }
 }

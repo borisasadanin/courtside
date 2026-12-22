@@ -62,7 +62,8 @@ final class LiveStart {
             let result: Result<StreamInfo, Error>
             do {
                 result = .success(try await api.createStream(
-                    name: name, opponent: opponent, team: team, matchId: matchId, resumeStreamId: resumeStreamId
+                    name: name, opponent: opponent, team: team, matchId: matchId, resumeStreamId: resumeStreamId,
+                    graphics: CameraGraphicsTrial.startOption(matchId: matchId)
                 ))
             } catch {
                 result = .failure(error)

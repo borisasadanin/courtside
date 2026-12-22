@@ -93,6 +93,7 @@ final class SyncedStreamOutput: MediaMixerOutput, @unchecked Sendable {
     var audioTrackId: UInt8? { UInt8.max }
 
     private let stream: RTMPStream
+    private let graphicCapture: CameraGraphicCapture?
     private let queue: AsyncStream<Sample>.Continuation
     private let sender: Task<Void, Never>
 
@@ -106,16 +107,46 @@ final class SyncedStreamOutput: MediaMixerOutput, @unchecked Sendable {
     private var waitingForMicrophone = false
     private var silence: LeadingSilence?
 
-    init(stream: RTMPStream) {
+    init(stream: RTMPStream, graphicCapture: CameraGraphicCapture? = nil, bitrate: Int = 0,
+         firstGraphicFrame: (@Sendable (CameraGraphicCapture.Frame) -> Void)? = nil) {
         self.stream = stream
-        let (samples, queue) = AsyncStream.makeStream(of: Sample.self)
+        self.graphicCapture = graphicCapture
+        let policy: AsyncStream<Sample>.Continuation.BufferingPolicy = graphicCapture == nil ? .unbounded : .bufferingNewest(90)
+        let (samples, queue) = AsyncStream.makeStream(of: Sample.self, bufferingPolicy: policy)
         self.queue = queue
         // One at a time, so nothing overtakes the start.
         sender = Task {
+            var encoder = graphicCapture.map { _ in CameraGraphicEncoder(bitRate: bitrate) }
+            var hasSentAVC = false
+            var lastMetadataTime: TimeInterval = -.infinity
             for await sample in samples {
                 guard !Task.isCancelled else { return }
                 switch sample {
-                case .video(let buffer): await stream.append(buffer)
+                case .video(let buffer):
+                    guard let trial = encoder, let graphicCapture else { await stream.append(buffer); continue }
+                    guard let compressed = await trial.encode(buffer) else {
+                        graphicCapture.forwarded(nil)
+                        // Choose a codec path per connection. A failed first
+                        // sample may use the normal encoder; switching later
+                        // would mix two codec configurations mid-broadcast.
+                        if !hasSentAVC && !Task.isCancelled {
+                            encoder = nil
+                            await stream.append(buffer)
+                        }
+                        continue
+                    }
+                    guard !Task.isCancelled else { return }
+                    hasSentAVC = true
+                    let pts = compressed.presentationTimeStamp.seconds
+                    if pts - lastMetadataTime >= 0.19 || pts < lastMetadataTime {
+                        let (state, frame) = graphicCapture.metadata(for: pts, now: ProcessInfo.processInfo.systemUptime)
+                        let tagged = CameraScoreboardSample.inserting(state, into: compressed)
+                        await stream.append(tagged)
+                        lastMetadataTime = pts
+                        if tagged !== compressed, graphicCapture.forwarded(frame), let frame { firstGraphicFrame?(frame) }
+                    } else {
+                        await stream.append(compressed)
+                    }
                 case .audio(let buffer, let when): await stream.append(buffer, when: when)
                 }
             }
@@ -134,7 +165,7 @@ final class SyncedStreamOutput: MediaMixerOutput, @unchecked Sendable {
             defer { (isPrimed, newestVideo, newestAudio) = (true, nil, nil) }
             return (newestVideo, newestAudio)
         }
-        if let video { await stream.append(video) }
+        if let video, graphicCapture == nil { await stream.append(video) }
         if let audio { await stream.append(audio.0, when: audio.1) }
     }
 
