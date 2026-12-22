@@ -73,7 +73,7 @@ export async function renderGraphics(selection = "club", message = "", pendingLa
             <option value="right">Högerpanel</option>
           </select>
         </label>
-        <p class="graphic-caption">Gäller för nya matcher i hela klubben. Högerpanelen tar 14 % av spelarens bredd. Hela matchbilden syns bredvid.</p>
+        <p class="graphic-caption">Gäller äldre grafikläge för nya matcher. Kamerastyrda matcher styrs av fotografen. Högerpanelen tar 14 % av spelarens bredd. Hela matchbilden syns bredvid.</p>
       ` : ""}
       <div class="graphic-toolbar">
         <label><input type="checkbox" name="large"> Stor resultatskylt</label>
@@ -247,7 +247,7 @@ function cardControls(panel, enabled, streams) {
       <div class="graphic-toolbar">
         <label><input type="checkbox" name="periodCard"> Visa vid varje periodstart</label>
       </div>
-      <p class="graphic-caption" data-period-status aria-live="polite">Gäller för nya matcher i hela klubben när tavlan skickar periodnummer.</p>
+      <p class="graphic-caption" data-period-status aria-live="polite">Gäller äldre grafikläge när tavlan skickar periodnummer. Kamerastyrda matcher styrs av fotografen.</p>
       <label>Pågående sändning<select name="cardStream"></select></label>
       <div class="graphic-toolbar">
         <button type="button" class="admin-pair-btn" data-show-card>Visa i sändningen · 10 s</button>
@@ -279,18 +279,22 @@ function cardControls(panel, enabled, streams) {
     }
   };
 
+  let currentStreams = [];
   function setStreams(list) {
+    currentStreams = list;
     const previous = stream.value;
     stream.replaceChildren(new Option(list.length ? "Välj sändning" : "Ingen pågående sändning", ""));
-    for (const item of list) stream.add(new Option(item.own + " – " + item.opponent, item.id));
+    for (const item of list) stream.add(new Option(item.own + " – " + item.opponent + (item.cameraControlled ? " · Fotografen styr" : ""), item.id));
     if (list.some(item => item.id === previous)) stream.value = previous;
     else if (list.length === 1) stream.selectedIndex = 1;
     stream.disabled = !list.length;
     stream.onchange();
   }
   stream.onchange = () => {
-    show.disabled = !stream.value || !CONFIG.OGRAF_ENABLED;
+    const cameraControlled = currentStreams.find(item => item.id === stream.value)?.cameraControlled;
+    show.disabled = !stream.value || !CONFIG.OGRAF_ENABLED || cameraControlled;
     status.textContent = !CONFIG.OGRAF_ENABLED ? "OGraf är avstängt i spelaren." :
+      cameraControlled ? "Fotografen styr grafiken i den här matchen. Webbens resultatskylt är avstängd." :
       stream.value ? "Använder sändningens sparade tema och aktuella matchdata." : "";
   };
   setStreams(streams);

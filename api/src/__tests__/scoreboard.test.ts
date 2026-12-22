@@ -50,6 +50,14 @@ describe("reading a segment", () => {
     expect(found.changes.slice(5)).toEqual([[0.2, "synced", false], [0.2, "own", null], [0.2, "clock", null]]);
   });
 
+  it("carries frame-aligned match time through recomposed segments and stops it when sync is lost", () => {
+    const first = of([says({ m: 12_000 }), says({ m: 12_200 }), says({ m: 12_400, s: 0 })]);
+    expect(first?.matchAnchors).toEqual([[0, 12_000], [0.2, 12_200], [0.4, null]]);
+    const replacement = of([null, says({ m: 12_000 }), says({ m: 12_200 })]);
+    expect(replacement?.matchAnchors).toEqual([[0.2, 12_000], [0.4, 12_200]]);
+    expect(of([says()])?.matchAnchors).toBeUndefined();
+  });
+
   it("turns the teams around in an away match", () => {
     expect(of([says({ f: 1 })])!.changes.slice(1, 3)).toEqual([[-10, "own", 41], [-10, "opponent", 46]]);
   });
@@ -217,12 +225,17 @@ describe("the API", () => {
       feed["a0.ts"] = segment([says({ h: null, b: null })]);
       await c.pollOnce();
       expect((await app.inject({ url: root, headers: VIEWER })).json().streams).toEqual([
-        { id: "s1", own: "Hemmalaget", opponent: "Gästerna" },
+        { id: "s1", own: "Hemmalaget", opponent: "Gästerna", cameraControlled: false },
       ]);
       expect((await post()).json()).toMatchObject({ error: "score_unavailable", message: expect.any(String) });
       feed["a1.ts"] = segment([says()]);
       feed["a2.ts"] = segment([says({ h: null, b: null })]);
       await c.pollOnce();
+      streamMeta.set("s1", { ...meta, graphics: { theme: "standard", version: GRAPHIC_VERSION, cameraControlled: true } });
+      expect((await app.inject({ url: root, headers: VIEWER })).json().streams[0].cameraControlled).toBe(true);
+      expect((await post()).json().error).toBe("camera_controlled");
+      expect((await stored()).filter(({ card }) => card)).toHaveLength(0);
+      streamMeta.set("s1", meta);
       const { next } = await ask();
       failing = true;
       expect((await post()).statusCode).toBe(503);
