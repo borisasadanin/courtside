@@ -1,7 +1,12 @@
-# Kamera: lokalt kontrakt för bildmetadata
+# Bildmetadata från kameran
 
-Den ordinarie strömmen ändras inte och metadata är av som förval. Den lokala kandidaten tar en H.264 access unit i AVCC-format och en `CameraScoreboardSEI.State`, och returnerar en ny access unit med SEI före bildens NAL-enheter. Den ändrar inte bildens tidsstämpel. Anroparen måste beräkna `anchor` från just bildens PTS via en verifierad mappning till matchtid; saknas en säker mappning får inget synkat ankare påstås. Skicka inte kandidaten till en fysisk ström före separat godkänt isolerat prov.
+`COURTSIDE_CAMERA_GRAPHICS_TRIAL` är av som förval. Ett provbygge med värdet `YES`, en uttryckligen vald Pi och en schemalagd match kan begära kamerastyrd grafik vid start. Den sparade matchversionen styr spelarens läge. Fotografens knappar kräver dessutom serverbekräftad roll, rätt Pi-tidsbas och ett färskt bildankare.
 
-HaishinKit 2.2.5 (dc880cb) har `RTMPStream.append(CMSampleBuffer)` för komprimerad video; den använder DTS (eller PTS) för RTMP-tid och skapar `RTMPVideoMessage` direkt. En adapter som bevarar formatbeskrivning, timing och sample-attachments samt en faktisk encoderkoppling återstår. AVCC-kandidaten bevisar inte att metadata passerar HaishinKit eller HLS.
+Kamerans PTS mappas från värdklockan via den verifierade Pi-tidsbasen och matchens ursprung. Saknas en säker mappning skickas osynkad metadata utan matchankare. En separat VideoToolbox-session kodar H.264 i provvägen. Sessionen återanvänds för samma bildmått. SEI läggs före bildens NAL-enheter och provvägen skickar de komprimerade buffertarna till HaishinKit. Formatbeskrivning, timing och attachments följer med bufferten.
 
-`CameraScoreboardSample.inserting` är en fristående adapter för en enda färdig H.264-sample. Den läser NAL-längdfältets storlek från formatbeskrivningen, använder AVCC-kandidaten och bevarar samplets timing, format och attachments. Vid ogiltig indata eller fel returneras originalbufferten. Ingen encoder eller ström är kopplad till adaptern; anroparen ansvarar fortfarande för PTS-mappningen.
+## Lokala resultat
+
+- `bash camera/test-ograf-sei.sh` efter API-bygget läste 30 av 30 ankare i lokalt remuxad HLS med AAC.
+- Kör `xcodegen generate` i `camera` och sedan `bash test-ograf-rtmp.sh -destination 'platform=iOS Simulator,name=iPhone 17 Pro'` därifrån med en installerad simulator som matchar destinationen. Det lokala provet gav 57 ankare genom VideoToolbox, HaishinKit, loopback-RTMP, FFmpeg/HLS och API-parsern. Det jämförde bildens PTS med matchankaret och kontrollerade de syntetiska poängen.
+
+Den separata kodaren i provvägen använder sändningens ursprungliga bitrate. Kodfel kan ge tappade bilder. Belastning, adaptiv bitrate, ljudsynk och återhämtning över längre körning kräver fysisk verifiering i en avskild miljö före införande.

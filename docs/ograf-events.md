@@ -20,10 +20,12 @@ Matchens ankare är `piId`, `timebaseId` och `originSampleTimeMs` från det för
 
 Valideringen avvisar okända versioner och typer, fel match, saknade identiteter, tider som saknar giltig heltalsrepresentation och varaktigheter utanför intervallet 1–300 000 ms. Äldre tiosekundersmarkeringar behåller sitt befintliga format och sin läsning.
 
-Den verifierade huvudfotografen skickar händelsen som JSON till `POST /api/streams/:id/ograf/events`. Kvittot innehåller `id` samt `endsAtMs` för en bekräftad visning. Kommandot skickas en gång under pågående filmning, och en utebliven stängning ändrar inte sluttiden. Vid visning kräver servern ett synkat bildankare med läsbara poäng. Gränsen 10 s mellan bildankare och kommando ska mätas i verkliga sändningar.
+Den verifierade huvudfotografen skickar händelsen som JSON till `POST /api/streams/:id/ograf/events` med sitt verifierade `timebaseId` utöver händelsen. Det fältet kontrolleras mot kamerans aktuella bevis och finns bara i det inkommande kommandot. Efter serveromstart krävs en ny signerad utmaning. Kvittot innehåller `id` och `endsAtMs` för en bekräftad visning. Appen räknar ned från den bekräftade sluttiden. En utebliven stängning förlänger inte visningen. Vid visning kräver servern ett synkat bildankare med läsbara poäng. Gränsen 10 s mellan bildankare och kommando ska mätas i verkliga sändningar.
 
 ## Matchövergångar (#415)
 
 `pause` anger periodpaus, `timeout` timeout, `resume` återstart och `first-frame` första återupptagna matchbild. Dessa använder `matchTimeMs` utan varaktighet eller mål. `final` kräver `reason: "confirmed"`; 0:00, förlängning, nätbortfall, kamerabyte eller sändningsstopp är inte bevis för matchslut.
 
-Servern stämmer av övergångar mot sändningens del och bevarade bildankare. Kopplingen från kamerans verkliga övergångar behöver provas. Äldre inspelningar utan bekräftelse får inget automatiskt matchslut. Vid ersättningsfilm används metadata som följer med bilden eller en explicit loggad position i telefonens inspelningsdel.
+Appen använder senaste verifierade bild före paus och första verifierade bild efter återupptagning. För övergångar vars HLS-segment är fördröjt gör appen korta omförsök med samma id och matchtid. Servern stämmer av övergången mot sändningens del och bevarade bildankare.
+
+Vid uttrycklig bekräftelse skickar appen `final` i det valfria fältet `graphic` med `DELETE /api/streams/:id`. Grafikverifieringen får högst två sekunder innan videostoppet fortsätter. Äldre inspelningar utan bekräftelse får inget automatiskt matchslut. Vid ersättningsfilm används metadata som följer med bilden eller synkroniserade Pi-prov och händelsepositioner i telefonens inspelningsdel. Telefonloggen ger bildpositioner och poäng för den ersatta videon. Matchens publika händelsehistorik kommer fortfarande från de verifierade serveranropen.

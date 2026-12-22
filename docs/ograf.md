@@ -6,6 +6,8 @@ Införandeplan och provpunkter finns i [epic #338](https://github.com/borisasada
 
 Nya matcher får kamerastyrning genom en uttrycklig, sparad grafikversion per match. Första inspelningen låser versionen för alla kameror och filmdelar. Äldre filmer och matcher utan version använder de befintliga reglerna för placering och tiasekundersmarkeringar. En ersättningsfilm ärver versionen och grafikhändelserna från matchen.
 
+I kamerans provbygge väljer fotografen Pi, tema och visningstider i inställningarna. Huvudfotografen får knapparna för stor tavla och högerpanel längs sändningsvyns vänsterkant när en verifierad bildtid finns. Under visning ersätts de av stängknappen. Välj **Bekräfta matchslut och stoppa** när matchen faktiskt är slut. Provbygget och den fysiska kontrollen beskrivs i [bildkontraktet](ograf-capture-contract.md).
+
 Tidpunkten i matchen är den då bilden togs. En telefon kan till exempel filma vid sin monotona tid 40 s när matchens referenstid är 12 s. En fördröjd tittare kan nå den bilden vid sin lokala tid 200 s. Spelaren översätter matchens 12 s till rätt segment och position, även om en annan kamera eller en ersättningsfilm lägger samma bild vid en annan videotid. Serverns mottagningstid kan användas för felsökning. Vid frusen livebild används tittarens monotona tid för att avsluta en tidsbegränsad visning. Repris följer videons tid även när tittaren pausar eller spolar.
 
 Vid varje tidpunkt väljer spelaren en tavla. Reklam döljer alla tavlor. Slutresultat och pauspanel har företräde framför manuell grafik. Manuell grafik ersätter den lilla tavlan. Paus, timeout och matchslut avslutar en manuell aktivering permanent. En transition får ta bort den gamla tavlan innan nästa visas.
