@@ -58,11 +58,9 @@ describe("migration from v0.8 (#123)", () => {
     expect(s.clips.map((c) => c.sponsorId)).toEqual(s.sponsors.map((x) => x.id));
     expect(s.breakSeconds.p2).toBe(600);
     expect(s.packages.map((p) => p.name)).toEqual(["Platinum", "Guld", "Silver"]);
-    // Clips on, as in v0.8; every new surface off.
-    expect(Object.entries(s.surfaces).filter(([, on]) => on).map(([id]) => id)).toEqual(["start", "p1", "p2", "p3", "ot", "end"]);
+    expect(Object.entries(s.surfaces).filter(([, on]) => on).map(([id]) => id)).toEqual(["start", "p1", "p2", "p3", "ot", "end", "scoreboard"]);
     expect(s.seasonStart).toBeUndefined();
-    expect(s.surfaces.scoreboard).toBe(false);
-    expect(s.packages.every((p) => !p.surfaces.includes("scoreboard"))).toBe(true);
+    expect(s.packages.filter((p) => p.surfaces.includes("scoreboard")).map((p) => p.id)).toEqual(["platinum"]);
     // Nothing is written by reading.
     expect(storage.uploadBuffer).not.toHaveBeenCalled();
     expect(storage.files.get(SPONSORS_KEY)?.body).toBe(V081_FILE);
@@ -120,14 +118,41 @@ describe("migration from v0.8 (#123)", () => {
   it("starts empty with the default packages", async () => {
     const registry = new SponsorRegistry(memoryStorage());
     expect(registry.snapshot().packages).toEqual(DEFAULT_PACKAGES);
-    expect(registry.snapshot().surfaces.scoreboard).toBe(false);
-    expect(registry.snapshot().packages.every((p) => !p.surfaces.includes("scoreboard"))).toBe(true);
+    expect(registry.snapshot().surfaces.scoreboard).toBe(true);
+    expect(registry.snapshot().packages.filter((p) => p.surfaces.includes("scoreboard")).map((p) => p.id)).toEqual(["platinum"]);
     await registry.ready();
     const s = registry.snapshot();
     expect(s).toMatchObject({ version: 2, clips: [], sponsors: [] });
     // A copy: changing it changes nothing.
     s.sponsors.push({} as never);
     expect(registry.snapshot().sponsors).toEqual([]);
+  });
+
+  it("normalizes previous scoreboard assignments and preserves an explicit rollback across saves", async () => {
+    const old = migrate({});
+    old.surfaces.scoreboard = false;
+    const platinum = old.packages.find((p) => p.id === "platinum")!;
+    platinum.surfaces = ["waiting"];
+    const gold = old.packages.find((p) => p.id === "gold")!;
+    gold.surfaces = ["scoreboard", "club-footer"];
+    old.sponsors = [
+      { id: "club", name: "Klubb", packageId: "platinum", teamIds: [], off: ["scoreboard"], logoType: "image/png", active: true, createdAt: "", updatedAt: "" },
+      { id: "team", name: "Lag", packageId: "platinum", teamIds: ["one"], off: [], logoType: "image/png", active: true, createdAt: "", updatedAt: "" },
+      { id: "other", name: "Andra laget", packageId: "platinum", teamIds: ["one"], off: [], logoType: "image/png", active: true, createdAt: "", updatedAt: "" },
+      { id: "gold", name: "Guld", packageId: "gold", teamIds: ["two"], off: [], logoType: "image/png", active: true, createdAt: "", updatedAt: "" },
+    ];
+    const storage = storageWith(JSON.stringify(old));
+    const registry = new SponsorRegistry(storage);
+    const normal = await registry.readAll();
+    expect(normal.packages.find((p) => p.id === "platinum")?.surfaces).toEqual(["waiting", "scoreboard"]);
+    expect(normal.packages.find((p) => p.id === "gold")?.surfaces).toEqual(["club-footer"]);
+    expect(sponsorsFor(normal, "one", "scoreboard").map(({ sponsor }) => sponsor.id)).toEqual(["team"]);
+    expect(sponsorsFor(normal, "two", "scoreboard").map(({ sponsor }) => sponsor.id)).toEqual(["club"]);
+    expect(storage.uploadBuffer).not.toHaveBeenCalled();
+    await registry.setSurfaces({ scoreboard: false });
+    const reloaded = await new SponsorRegistry(storage).readAll();
+    expect(reloaded.surfaces.scoreboard).toBe(false);
+    expect(sponsorsFor(reloaded, "one", "scoreboard")).toEqual([]);
   });
 
   it("gives snapshot() the file once ready() has read it", async () => {

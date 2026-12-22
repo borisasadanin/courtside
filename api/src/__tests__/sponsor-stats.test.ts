@@ -211,7 +211,7 @@ describe("POST /api/sponsors/events (#138)", () => {
     const ica = seed.sponsors.find((s) => s.id === ICA)!;
     ica.packageId = "platinum";
     ica.logoType = "image/png";
-    seed.packages.find((p) => p.id === "platinum")!.surfaces.push("scoreboard");
+    seed.scoreboardEnabled = false;
     seed.surfaces.corner = true;
     storage.files.set(SPONSORS_KEY, { body: JSON.stringify(seed), type: "application/json" });
     initServices({} as never, storage as never, {} as never);
