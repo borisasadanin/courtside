@@ -14,19 +14,23 @@ describe('OGraf history', () => {
     expect(await readOgrafHistory(s, 'film', 'match')).toEqual([show, close]);
     await expect(appendOgrafEvent(s, 'film', 'match', { ...show, matchTimeMs: 30 })).rejects.toThrow();
   });
-  it('handles old films and stores history under the film deletion prefix', async () => {
+  it('shares history across cameras and isolates matches while reading legacy data', async () => {
     const s = storage();
-    expect(await readOgrafHistory(s, 'old', 'match')).toEqual([]);
-    await appendOgrafEvent(s, 'film', 'match', show);
-    await appendOgrafEvent(s, 'other', 'match', show);
-    for (const key of s.files.keys()) if (key.startsWith('film/')) s.files.delete(key);
-    expect(await readOgrafHistory(s, 'film', 'match')).toEqual([]);
-    expect(await readOgrafHistory(s, 'other', 'match')).toEqual([show]);
+    s.files.set('old/ograf-history.json', JSON.stringify([show]));
+    expect(await readOgrafHistory(s, 'old', 'match')).toEqual([show]);
+    await appendOgrafEvent(s, 'old', 'match', close);
+    expect(await readOgrafHistory(s, 'another-camera', 'match')).toEqual([show, close]);
+    const other = { ...show, matchId: 'other' };
+    await appendOgrafEvent(s, 'another-camera', 'other', other);
+    expect(await readOgrafHistory(s, 'old', 'other')).toEqual([other]);
+    s.files.delete('ograf-history/match/history.json');
+    expect(await readOgrafHistory(s, 'another-camera', 'match')).toEqual([]);
+    expect(await readOgrafHistory(s, 'another-camera', 'other')).toEqual([other]);
   });
   it('does not overwrite corrupt history or accept an event for another match', async () => {
-    const s = storage(); s.files.set('film/ograf-history.json', '{');
+    const s = storage(); s.files.set('ograf-history/match/history.json', '{');
     await expect(appendOgrafEvent(s, 'film', 'match', show)).rejects.toThrow();
-    expect(s.files.get('film/ograf-history.json')).toBe('{');
+    expect(s.files.get('ograf-history/match/history.json')).toBe('{');
     await expect(appendOgrafEvent(s, 'film', 'wrong', show)).rejects.toThrow();
   });
 });

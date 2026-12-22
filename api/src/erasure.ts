@@ -1,3 +1,4 @@
+import { ografHistoryKey } from "./ograf-history.js";
 /**
  * Removing recordings for good: a whole match, or one highlight clip.
  *
@@ -24,7 +25,7 @@
  * asked, and for a clip not even its label: a label like "Ella's three" is
  * exactly what the request was about.
  */
-import { clipsByStream, deletedMarks, matches, pendingClips, recordings, streamMeta } from "./state.js";
+import { clipsByStream, deletedMarks, matches, minio, pendingClips, recordings, streamMeta } from "./state.js";
 import { forgetLivePicture } from "./match-images.js";
 import type { MinioClient } from "./minio.js";
 import type { HighlightClip } from "./types.js";
@@ -87,6 +88,7 @@ export async function deleteFilm(minio: MinioClient, recordingIds: string[]): Pr
  */
 export async function removeScheduledMatch(matchId: string): Promise<void> {
   await matches.remove(matchId, () => deletedMarks.mark("match", [matchId]));
+  await minio.deletePrefix(ografHistoryKey(matchId));
   // What is missed here is found when the recording is asked about, worked on or cleaned.
   await recordings.matchRemoved(matchId).catch((err) => console.warn("Could not delete what cameras have uploaded of a removed match:", err));
 }
