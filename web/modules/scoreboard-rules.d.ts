@@ -8,3 +8,5 @@ export function scoreboardAt(frags: Fragment[], records: Map<string, SegmentReco
 export function clockText(clock: ShownClock): string;
 export function spokenScoreboard(shown: ShownScoreboard, teams: { own: string; opponent: string }): string;
 export function resultCards(frags: Fragment[], records: Map<string, SegmentRecord>, manual: Set<string>, automatic: boolean): (time: number, shown: ShownScoreboard | null) => boolean;
+export interface ManualCardEvent { version: 1; id: string; matchId: string; cameraId: string; type: 'show-panel' | 'show-scoreboard' | 'close'; matchTimeMs: number; durationMs?: number; targetId?: string }
+export function manualCardAt(events: ManualCardEvent[], matchId: string, timeMs: number, interruptions?: number[]): ManualCardEvent | null;

@@ -76,3 +76,21 @@ describe("what is said", () => {
     expect(spokenScoreboard({ own: null, opponent: 41, period: null, clock: null }, teams)).toBe("Ställning: Älta okänt, Hornets 41");
   });
 });
+
+describe("manual camera cards", () => {
+  it("expires, closes by identity and never revives interrupted cards on seeking", async () => {
+    const { manualCardAt } = await import("../../../web/modules/scoreboard-rules.js");
+    const show = { version: 1 as const, id: "a", matchId: "m", cameraId: "c", type: "show-panel" as const, matchTimeMs: 12000 };
+    const next = { ...show, id: "b", type: "show-scoreboard" as const, matchTimeMs: 18000 };
+    const close = { ...show, id: "stop", type: "close" as const, targetId: "a", matchTimeMs: 19000 };
+    const events = [next, show, close, show];
+    expect(manualCardAt(events, "m", 12000)).toEqual(show);
+    expect(manualCardAt(events, "m", 16990)).toEqual(show);
+    expect(manualCardAt(events, "m", 17000)).toBeNull();
+    expect(manualCardAt(events, "m", 19000)).toEqual(next);
+    expect(manualCardAt(events, "m", 20000, [19500])).toBeNull();
+    expect(manualCardAt(events, "m", 18500, [19500])).toEqual(next);
+    expect(manualCardAt([{ ...close, matchTimeMs: 14000 }, show], "m", 14000)).toBeNull();
+    expect(manualCardAt(events, "other", 12000)).toBeNull();
+  });
+});

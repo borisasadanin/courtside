@@ -139,3 +139,34 @@ export function resultCards(frags, records, manual, automatic) {
     });
   };
 }
+
+/** Select a camera command on the shared match timeline, in milliseconds. */
+export function manualCardAt(events, matchId, timeMs, interruptions = []) {
+  if (!matchId || !Number.isFinite(timeMs) || timeMs < 0) return null;
+  const seen = new Set();
+  const valid = events.filter(event => {
+    if (!event || event.version !== 1 || event.matchId !== matchId ||
+        typeof event.id !== "string" || !event.id || typeof event.cameraId !== "string" || !event.cameraId ||
+        !Number.isFinite(event.matchTimeMs) || event.matchTimeMs < 0 ||
+        !["show-panel", "show-scoreboard", "close"].includes(event.type) ||
+        (event.type === "close" && (typeof event.targetId !== "string" || !event.targetId)) ||
+        (event.type !== "close" && event.durationMs !== undefined && (!Number.isFinite(event.durationMs) || event.durationMs <= 0))) return false;
+    if (seen.has(event.id)) return false;
+    seen.add(event.id);
+    return true;
+  }).sort((a, b) => a.matchTimeMs - b.matchTimeMs);
+  let active = null;
+  const timeline = valid.map(event => ({ time: event.matchTimeMs, event }));
+  for (const time of interruptions) if (Number.isFinite(time) && time >= 0) timeline.push({ time, event: null });
+  timeline.sort((a, b) => a.time - b.time || (a.event === null ? 1 : 0) - (b.event === null ? 1 : 0));
+  for (const item of timeline) {
+    if (item.time > timeMs) break;
+    const event = item.event;
+    if (!event) active = null;
+    else if (event.type === "close") {
+      if (active?.id === event.targetId) active = null;
+    } else active = event;
+  }
+  if (!active || timeMs >= active.matchTimeMs + (active.durationMs ?? 5000)) return null;
+  return active;
+}
