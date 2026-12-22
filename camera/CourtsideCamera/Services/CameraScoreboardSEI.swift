@@ -66,4 +66,31 @@ enum CameraScoreboardSEI {
         }
         return Data([0, 0, 0, 1, 6] + escaped)
     }
+    enum AccessUnitError: Error { case invalidLengthSize, malformedAccessUnit, nalTooLarge }
+
+    /// Inserts the SEI into a validated AVCC access unit. The caller owns timing:
+    /// construct the state using this access unit's presentation timestamp.
+    static func avcc(_ accessUnit: Data, lengthSize: Int, state: State) throws -> Data {
+        guard (1...4).contains(lengthSize) else { throw AccessUnitError.invalidLengthSize }
+        let bytes = [UInt8](accessUnit)
+        var offset = 0
+        while offset < bytes.count {
+            guard bytes.count - offset >= lengthSize else { throw AccessUnitError.malformedAccessUnit }
+            var length = 0
+            for byte in bytes[offset..<(offset + lengthSize)] { length = (length << 8) | Int(byte) }
+            offset += lengthSize
+            guard length > 0, length <= bytes.count - offset else { throw AccessUnitError.malformedAccessUnit }
+            offset += length
+        }
+        guard !bytes.isEmpty else { throw AccessUnitError.malformedAccessUnit }
+        let nal = [UInt8](try annexB(state).dropFirst(4))
+        let maxLength = (UInt64(1) << (lengthSize * 8)) - 1
+        guard UInt64(nal.count) <= maxLength else { throw AccessUnitError.nalTooLarge }
+        var result = Data()
+        for shift in (0..<lengthSize).reversed() { result.append(UInt8((nal.count >> (shift * 8)) & 255)) }
+        result.append(contentsOf: nal)
+        result.append(accessUnit)
+        return result
+    }
+
 }
