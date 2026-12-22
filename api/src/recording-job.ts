@@ -53,7 +53,7 @@ import { uploadPauseSegments } from "./pause-segments.js";
 import type { PendingClips } from "./pending-clips.js";
 import { filesOf, initName, pieceName, placeOf, type ClipEvent, type Manifest, type ManifestPart, type ManifestPiece } from "./recording-manifest.js";
 import { BadPiece, repackPiece, type RepackedSegment } from "./recording-repack.js";
-import { graphicAnchors } from "./recording-ograf.js";
+import { graphicAnchors, recordedScoreboards } from "./recording-ograf.js";
 import { readScoreboard, scoreboardKey, scoreboardOf, type SegmentScoreboard } from "./scoreboard.js";
 import { measure } from "./recording-ts.js";
 import { isServerTrouble } from "./server-trouble.js";
@@ -990,6 +990,7 @@ class Run {
         ...segment, part: part.n, offset: segment.start,
       }))));
     const anchors = graphicAnchors(this.manifest, phone);
+    const scoreboards = recordedScoreboards(this.manifest, phone);
     for (const r of plan.recordings) {
       this.stillWanted();
       for (const n of r.newPauses) await uploadPauseSegments(storage as unknown as MinioClient, r.id, n);
@@ -997,7 +998,7 @@ class Run {
       for (const s of this.stored.placed.get(r.id) ?? []) filmed[s.file] ??= Math.round(s.start);
       for (const i of plan.film.items) if (i.recording === r.id && i.from !== "pause") filmed[i.file] = Math.round(i.start);
       await writeJson(storage, filmedKey(r.id), filmed);
-      await this.savePhoneScoreboard(r.id, plan.film.items, phone, anchors).catch(err => {
+      await this.savePhoneScoreboard(r.id, plan.film.items, phone, anchors, scoreboards).catch(err => {
         this.services.log.warn(err, `Could not save graphics for the replacement video of ${r.id}`);
       });
       // The first one is the replay as it was before this recording, also when it is swapped again.
@@ -1022,18 +1023,26 @@ class Run {
   }
 
   private async savePhoneScoreboard(recording: string, items: FilmItem[], phone: DoneSegment[],
-    anchors: ReturnType<typeof graphicAnchors>): Promise<void> {
+    anchors: ReturnType<typeof graphicAnchors>, scoreboards: ReturnType<typeof recordedScoreboards>): Promise<void> {
     const included = new Set(items.filter(item => item.recording === recording && item.from === "phone").map(item => item.file));
     const additions: SegmentScoreboard[] = [];
     for (const segment of phone) {
       if (segment.recording !== recording || !included.has(segment.file)) continue;
       const stored = segment.scoreboard;
-      const fromLog = anchors.get(`${recording}/${segment.file}`);
-      if (stored?.matchAnchors || (stored && !fromLog)) additions.push(stored);
-      else if (fromLog) additions.push({
-        file: segment.file, last: stored?.last ?? fromLog.at(-1)![0],
-        changes: stored?.changes ?? [], matchAnchors: fromLog,
-      });
+      const key = `${recording}/${segment.file}`;
+      const fromLog = scoreboards.get(key);
+      const eventAnchors = anchors.get(key);
+      if (stored?.matchAnchors) {
+        additions.push(stored);
+      } else if (fromLog || eventAnchors) {
+        const pictures = new Map<number, number | null>(eventAnchors);
+        for (const [at, matchTime] of fromLog?.matchAnchors ?? []) pictures.set(at, matchTime);
+        const matchAnchors = [...pictures].sort((a, b) => a[0] - b[0]);
+        additions.push({
+          file: segment.file, last: fromLog?.last ?? stored?.last ?? matchAnchors.at(-1)![0],
+          changes: fromLog?.changes ?? stored?.changes ?? [], matchAnchors,
+        });
+      } else if (stored) additions.push(stored);
     }
     if (additions.length === 0) return;
     const previous = await readScoreboard(this.storage, recording, PHONE_PART);

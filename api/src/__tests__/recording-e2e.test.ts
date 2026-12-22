@@ -21,6 +21,11 @@ import { gapSpans, clipStart, filmFragments } from "../../../web/modules/replay-
 import { pauseSpans, type Fragment } from "../../../web/modules/replay-sponsor-rules.js";
 import type { Film } from "../films.js";
 import type { HighlightClip } from "../types.js";
+import Fastify from "fastify";
+import scoreboardRoutes from "../routes/scoreboard-routes.js";
+import { scoreboardAt, matchTimeAt, segmentKey } from "../../../web/modules/scoreboard-rules.js";
+import type { SegmentScoreboard } from "../scoreboard.js";
+import { isPhoneSegment } from "../recording-timeline.js";
 
 const T0 = Date.parse("2026-12-12T12:00:00.000Z");
 /** From filmed to saved on the platform. */
@@ -67,6 +72,7 @@ let phone: ReturnType<typeof phoneRecording>;
 let asPhone: { "x-device-token": string };
 let one: string;
 let two: string;
+let matchId: string;
 let before: { one: string; two: string; own: HighlightClip; guestMp4: Buffer };
 const seen = {} as { film: Seen; content: Seen };
 let film: Film;
@@ -136,7 +142,7 @@ afterAll(() => p.stop());
 
 describe("a match with an interrupted broadcast and a local recording", () => {
   it("is broadcast in two recordings, with what is missing noted", async () => {
-    const matchId = await p.match();
+    matchId = await p.match();
     p.at(2);
     one = (await p.open({ name: "Läktaren", deviceId: "phone-1", matchId }, asPhone)).body.id;
     await p.send(one, 4, 26);
@@ -191,12 +197,18 @@ describe("a match with an interrupted broadcast and a local recording", () => {
       ({ id, type: "clip", at: iso(s), team, label: null, ...(place && { part: place[0], offset: place[1] }) });
     p.at(205);
     phone = phoneRecording(T0, parts, {
+      matchId,
       streamIds: [one, two],
       events: [
         { id: "l1", type: "live", at: iso(4), streamId: one },
         clip("press-own", 20, "own", [1, 20]),
         { id: "d1", type: "drop", at: iso(30) },
         clip("press-pending", 42, "own", [1, 42]),
+        { id: "pi:boot:1", type: "piReading", at: iso(42), part: 1, offset: 42, piReading: {
+          matchTimeMs: 42_000, home: 0, away: 8, period: 2, clockHundredths: 6100,
+          clockDirection: 0, clockStep: 100, clockAgeMs: 0,
+        } },
+        { id: "pi-loss:1", type: "piLost", at: iso(43) },
         { id: "l2", type: "live", at: iso(50), streamId: one },
         clip("press-guest", 60, "opponent", [1, 60]),
         { id: "p1", type: "pause", at: iso(70), pauseType: "period" },
@@ -255,6 +267,28 @@ describe("a match with an interrupted broadcast and a local recording", () => {
     seen.film = await watchFilm(playlist, false);
     seen.content = await watchFilm(playlist, true);
   }, 120_000);
+
+  it("shows the phone's timestamped score over the substituted picture", async () => {
+    const app = Fastify();
+    await app.register(scoreboardRoutes);
+    try {
+      const response = await app.inject({ url: `/api/vod/${two}/scoreboard`, headers: ADMIN });
+      expect(response.statusCode).toBe(200);
+      const records = new Map<string, SegmentScoreboard>(Object.entries(response.json().recordings as Record<string, SegmentScoreboard[]>)
+        .flatMap(([id, segments]) => segments.map(segment => [`${id}/${segment.file}`, segment] as const)));
+      const pictures = frags.flatMap(fragment => fragment.uri ? [{ ...fragment, uri: fragment.uri }] : []);
+      const anchored = pictures.find(fragment => records.get(segmentKey(fragment.uri))
+        ?.matchAnchors?.some(([, matchTime]) => matchTime === 42_000));
+      expect(isPhoneSegment(anchored?.uri.split("/").at(-1) ?? "")).toBe(true);
+      const record = records.get(segmentKey(anchored!.uri))!;
+      const [offset] = record.matchAnchors!.find(([, time]) => time === 42_000)!;
+      const time = anchored!.start + offset;
+      expect(matchTimeAt(pictures, records, time + 0.001)).toBe(42_001);
+      expect(scoreboardAt(pictures, records, time + 0.001)).toMatchObject({ own: 0, opponent: 8, period: 2 });
+    } finally {
+      await app.close();
+    }
+  });
 
   it("is one film without gaps, as long as it says", async () => {
     expect(film.recordingIds).toEqual([one, two]);

@@ -24,6 +24,8 @@ const MAX_PIECE_SECONDS = 60;
 /** Longer than any match, and than what MAX_PIECES pieces hold. */
 const MAX_PART_SECONDS = 24 * 60 * 60;
 const MAX_TEXT = 80;
+/** A multi-hour local recording also has periodic scoreboard samples. */
+const MAX_EVENTS_WITH_SCOREBOARD = 12_000;
 
 export interface ManifestPiece {
   n: number;
@@ -48,6 +50,13 @@ interface EventBase {
   id: string;
   at: string;
 }
+export interface ManifestPiReading {
+  matchTimeMs: number;
+  own: number | null;
+  opponent: number | null;
+  period: number | null;
+  clock: [number, -1 | 0 | 1, 1 | 10 | 100, number] | null;
+}
 export type ManifestEvent = EventBase & (
   | { type: "clip"; team: "own" | "opponent"; label?: string; part?: number; offset?: number }
   | { type: "pause"; pauseType: "period" | "timeout" }
@@ -57,6 +66,7 @@ export type ManifestEvent = EventBase & (
   | { type: "drop" }
   | { type: "reduced" }
   | { type: "graphic"; part?: number; offset?: number; graphic: { matchId: string; matchTimeMs: number } }
+  | { type: "piReading"; part: number; offset: number; reading: ManifestPiReading }
 );
 export type ClipEvent = Extract<ManifestEvent, { type: "clip" }>;
 
@@ -158,6 +168,30 @@ function parsePart(raw: unknown, i: number): ManifestPart {
 function parseEvent(raw: unknown, i: number): ManifestEvent | null {
   const at = `events[${i}]`;
   const e = object(raw, at);
+  // Pi diagnostics use a local composite id. Only samples with verified match
+  // time and a position in the uploaded video can contribute to a sidecar.
+  if (e.type === "piLost") return null;
+  if (e.type === "piReading") {
+    const r = (e.piReading ?? {}) as Record<string, unknown>;
+    if (typeof e.id !== "string" || !/^[-\w:.]{1,200}$/.test(e.id) ||
+        e.part == null || e.offset == null || !Number.isSafeInteger(r.matchTimeMs) || Number(r.matchTimeMs) < 0) return null;
+    const number = (v: unknown, min: number, max: number) =>
+      typeof v === "number" && Number.isInteger(v) && v >= min && v <= max ? v : null;
+    const clock = number(r.clockHundredths, 0, 600_000);
+    const age = number(r.clockAgeMs, 0, 1_000_000_000);
+    const dir = r.clockDirection, step = r.clockStep;
+    return {
+      type: "piReading", id: e.id, at: moment(e.at, `${at}.at`),
+      part: whole(e.part, 1, MAX_PARTS, `${at}.part`),
+      offset: seconds(e.offset, MAX_PART_SECONDS, `${at}.offset`),
+      reading: {
+        matchTimeMs: r.matchTimeMs as number, own: number(r.home, 0, 999), opponent: number(r.away, 0, 999),
+        period: number(r.period, 1, 99),
+        clock: clock !== null && age !== null && (dir === -1 || dir === 0 || dir === 1) &&
+          (step === 1 || step === 10 || step === 100) ? [clock, dir, step, age] : null,
+      },
+    };
+  }
   if (typeof e.id !== "string" || !ID.test(e.id)) bad(`${at}.id`);
   const base = { id: e.id, at: moment(e.at, `${at}.at`) };
   switch (e.type) {
@@ -220,7 +254,8 @@ export function parseManifest(raw: unknown): Manifest {
   parts.sort((a, b) => a.n - b.n);
   if (parts.reduce((sum, p) => sum + p.pieces.length, 0) > MAX_PIECES) bad("för många bitar");
 
-  const events = list(m.events, MAX_EVENTS, "events").map(parseEvent).filter((e) => e !== null);
+  const events = list(m.events, MAX_EVENTS_WITH_SCOREBOARD, "events").map(parseEvent).filter((e) => e !== null);
+  if (events.filter(e => e.type !== "piReading").length > MAX_EVENTS) bad("för många händelser");
   const seen = new Set<string>();
 
   const manifest: Manifest = {
