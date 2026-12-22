@@ -170,3 +170,28 @@ export function manualCardAt(events, matchId, timeMs, interruptions = []) {
   if (!active || timeMs >= active.matchTimeMs + (active.durationMs ?? 5000)) return null;
   return active;
 }
+
+/** Qualify complete snapshots on the match timeline, in milliseconds. */
+export function cameraScoreboardAt(readings, matchId, timeMs) {
+  if (!matchId || !Number.isFinite(timeMs) || timeMs < 0) return { shown: null, safeScore: null };
+  const ordered = readings.filter(r => r && r.matchId === matchId && Number.isFinite(r.timeMs) && r.timeMs >= 0 && r.timeMs <= timeMs).slice().sort((a, b) => a.timeMs - b.timeMs);
+  let shown = null, safeScore = null, lastGood = null, recovering = false, stableSince = null;
+  const scoreValid = n => Number.isInteger(n) && n >= 0;
+  for (const r of ordered) {
+    if (lastGood !== null && r.timeMs - lastGood > 2000) {
+      shown = null; recovering = true; stableSince = null;
+    }
+    const scores = scoreValid(r.own) && scoreValid(r.opponent);
+    if (scores) safeScore = { own: r.own, opponent: r.opponent };
+    const complete = scores && r.synced === true && r.clock && Number.isFinite(r.clock.hundredths) && r.clock.hundredths >= 0 && typeof r.clock.seconds === 'boolean';
+    if (!complete) { stableSince = null; continue; }
+    if (recovering) {
+      if (stableSince === null) stableSince = r.timeMs;
+      if (r.timeMs - stableSince >= 1000) recovering = false;
+    }
+    lastGood = r.timeMs;
+    if (!recovering) shown = { own: r.own, opponent: r.opponent, period: r.period ?? null, clock: { ...r.clock } };
+  }
+  if (lastGood === null || timeMs - lastGood > 2000) shown = null;
+  return { shown, safeScore };
+}

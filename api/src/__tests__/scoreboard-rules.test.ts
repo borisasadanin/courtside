@@ -94,3 +94,19 @@ describe("manual camera cards", () => {
     expect(manualCardAt(events, "other", 12000)).toBeNull();
   });
 });
+
+describe("cameraScoreboardAt", () => {
+  it("qualifies snapshots and requires stable recovery after a gap", async () => {
+    const { cameraScoreboardAt } = await import("../../../web/modules/scoreboard-rules.js");
+    const reading = (timeMs: number, extra = {}) => ({ matchId: "a", timeMs, own: 0, opponent: 0, synced: true, clock: { hundredths: 6000, seconds: false }, ...extra });
+    expect(cameraScoreboardAt([reading(0, { opponent: null })], "a", 0).shown).toBeNull();
+    expect(cameraScoreboardAt([reading(0, { synced: false })], "a", 0).shown).toBeNull();
+    const history = [reading(0), reading(500, { own: null }), reading(2100, { synced: false }), reading(2200), reading(2700, { clock: null }), reading(3000), reading(4000)];
+    expect(cameraScoreboardAt(history, "a", 2000).shown?.clock?.hundredths).toBe(6000);
+    expect(cameraScoreboardAt(history, "a", 2100).shown).toBeNull();
+    expect(cameraScoreboardAt(history, "a", 3999).shown).toBeNull();
+    expect(cameraScoreboardAt(history, "a", 4000).shown).toMatchObject({ own: 0, opponent: 0 });
+    expect(cameraScoreboardAt(history, "b", 4000)).toEqual({ shown: null, safeScore: null });
+    expect(cameraScoreboardAt([reading(0), reading(100, { own: null })], "a", 3000).safeScore).toEqual({ own: 0, opponent: 0 });
+  });
+});
