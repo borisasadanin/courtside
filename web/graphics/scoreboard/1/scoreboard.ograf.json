@@ -101,6 +101,12 @@
         "title": "Tillgängligt namn",
         "default": ""
       },
+      "statusLabel": {
+        "type": "string",
+        "title": "Matchstatus",
+        "enum": ["", "PAUS", "TIMEOUT", "SLUTRESULTAT"],
+        "default": ""
+      },
       "theme": {
         "type": "string",
         "title": "Tema",
@@ -111,6 +117,7 @@
           "easter",
           "valentine",
           "spring",
+          "summer",
           "autumn",
           "halloween"
         ],

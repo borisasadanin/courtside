@@ -53,7 +53,7 @@ export default async function graphicsRoutes(app: FastifyInstance): Promise<void
       opponent: { id: opponent.id, name: opponent.name },
     }));
     const streams = [...streamMeta].flatMap(([id, meta]) => liveCollector(id)
-      ? [{ id, own: meta.homeTeam || defaultHomeTeam, opponent: meta.awayTeam || defaultAwayTeam }]
+      ? [{ id, own: meta.homeTeam || defaultHomeTeam, opponent: meta.awayTeam || defaultAwayTeam, cameraControlled: meta.graphics?.cameraControlled === true }]
       : []);
     return reply.header("Cache-Control", "no-store").send({
       themes: THEMES, version: GRAPHIC_VERSION, timezone: CLUB_TIME_ZONE,
@@ -84,6 +84,9 @@ export default async function graphicsRoutes(app: FastifyInstance): Promise<void
   app.post<{ Params: { id: string } }>("/api/admin/graphics/streams/:id/card", async (request) => {
     const { id } = request.params;
     const collector = liveCollector(id);
+    if (streamMeta.get(id)?.graphics?.cameraControlled === true) {
+      throw new GraphicError("camera_controlled", "Fotografen styr grafiken för den här matchen.", 409);
+    }
     if (!collector) throw new GraphicError("stream_not_live", "Välj en pågående livesändning.", 409);
     const file = await collector.markLatestCard().catch((err) => {
       request.log.error(err, "Could not save the result card");

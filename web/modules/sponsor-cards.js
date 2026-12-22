@@ -73,7 +73,7 @@ function packageOf(data, sponsor) {
 /** The package's surfaces that are released, in the order of the surface list. */
 function packageSurfaces(data, packageId) {
   const pkg = data.packages.find((p) => p.id === packageId);
-  return data.surfaces.filter((s) => s.available && pkg?.surfaces.includes(s.id));
+  return data.surfaces.filter((s) => s.available && s.id !== "scoreboard" && pkg?.surfaces.includes(s.id));
 }
 
 // --- Exclusive surfaces held twice (#121, phase 1) ---
@@ -133,12 +133,16 @@ export function surfaceSection(ctx) {
     if (surface.id === "scoreboard") {
       const details = document.createElement("div");
       details.className = "privacy-admin-intro";
-      const holders = ctx.data.sponsors.filter((s) =>
-        s.active && !s.teamsGone && !s.off.includes("scoreboard") && packageOf(ctx.data, s)?.surfaces.includes("scoreboard"));
-      details.innerHTML = `<p>Ytan ingår i paket som klubben väljer. I live och repris har varje lag högst en resultatsponsor.
-        Klubbens resultatsponsor används när laget saknar en egen. Samma sponsor kan också ha hörnloggan.</p>
-        ${holders.length ? `<ul>${holders.map((s) => `<li>${escapeHtml(teamsText(s, ctx.teams))} · ${escapeHtml(s.name)}${s.logoUrl ? "" : " (logga saknas)"}</li>`).join("")}</ul>`
-          : "<p>Ingen sponsor har platsen.</p>"}`;
+      const eligible = ctx.data.sponsors.filter((s) =>
+        s.active && !s.teamsGone && s.packageId === "platinum" && s.logoUrl);
+      const club = eligible.find((s) => !s.teamIds.length);
+      const rows = ctx.teams.map((team) => {
+        const chosen = eligible.find((s) => s.teamIds.includes(team.id)) || club;
+        return `<li>${escapeHtml(team.name)}: ${chosen ? escapeHtml(chosen.name) : "Ingen behörig sponsor"}</li>`;
+      });
+      details.innerHTML = `<p>Resultattavlan ingår automatiskt i Platinum. Sponsorn måste vara aktiv och ha en logotyp. Lagets sponsor väljs först, annars klubbens; vid flera avtal gäller sponsorernas ordning.</p>
+        ${surface.on ? "" : "<p>Ytan är avstängd under Ytor och ingen sponsor visas.</p>"}
+        <ul><li>Klubben: ${club ? escapeHtml(club.name) : "Ingen behörig sponsor"}</li>${rows.join("")}</ul>`;
       list.append(details);
     }
   }
@@ -255,13 +259,14 @@ function packageForm(pkg, ctx) {
   const { data } = ctx;
   const form = document.createElement("form");
   form.className = "admin-branding package-form";
-  const surfaces = releasedSurfaces(data);
+  const surfaces = releasedSurfaces(data).filter((s) => s.id !== "scoreboard");
   form.innerHTML = `
     <label class="branding-field">Namn
       <input type="text" name="name" maxlength="40" autocomplete="off" value="${escapeHtml(pkg?.name ?? "")}" required>
     </label>
     <fieldset class="sponsor-fieldset">
       <legend class="sponsor-legend">Ytor i paketet</legend>
+      <p class="privacy-admin-intro">Resultattavlan ingår automatiskt i Platinum.</p>
       <div class="package-surface-boxes">
         ${surfaces.map((s) => `<label class="team-own"><input type="checkbox" name="surface" value="${escapeHtml(s.id)}"${pkg?.surfaces.includes(s.id) ? " checked" : ""}>
           <span>${escapeHtml(s.label)}${s.exclusive ? ' <span class="package-exclusive">en per lag</span>' : ""}${s.on ? "" : ' <span class="sponsor-off-note">avstängd under Ytor</span>'}</span></label>`).join("")}
@@ -291,7 +296,7 @@ function packageForm(pkg, ctx) {
     const shown = surfaces.map((s) => s.id);
     const ticked = [...form.querySelectorAll('input[name="surface"]:checked')].map((b) => b.value);
     // Surfaces of later phases are not shown here, and stay as they were.
-    const kept = (pkg?.surfaces ?? []).filter((id) => !shown.includes(id));
+    const kept = (pkg?.surfaces ?? []).filter((id) => id !== "scoreboard" && !shown.includes(id));
     const body = { name: form.elements.name.value, surfaces: [...kept, ...ticked], offers: form.elements.offers.checked };
     status("Sparar…");
     try {
@@ -612,6 +617,7 @@ function editForm(sponsor, ctx) {
     ${teamsField(ctx, sponsor)}
     <fieldset class="sponsor-fieldset">
       <legend class="sponsor-legend">Visas på</legend>
+      <p class="privacy-admin-intro">Resultattavlan tilldelas automatiskt aktiva Platinum-sponsorer med logotyp.</p>
       <div class="sponsor-surface-boxes"></div>
     </fieldset>
     <label class="team-own"><input type="checkbox" name="active"${sponsor.active ? " checked" : ""}> Aktiv: visas för tittarna</label>

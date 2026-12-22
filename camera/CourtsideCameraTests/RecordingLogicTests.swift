@@ -2,6 +2,25 @@ import AVFoundation
 import XCTest
 @testable import CourtsideCamera
 
+final class RecordingHistoryFormatTests: XCTestCase {
+    func testOldEventAndNewHistoryRoundTrip() throws {
+        let old = Data(#"{"id":"old","type":"pause","at":"2025-01-01T00:00:00Z"}"#.utf8)
+        let decoded = try RecordingManifest.decoder.decode(RecordingManifest.Event.self, from: old)
+        XCTAssertNil(decoded.piReading)
+        XCTAssertNil(decoded.monotonicTime)
+        var event = RecordingManifest.Event(id: "reading", type: .piReading, at: decoded.at)
+        event.monotonicTime = 42
+        event.part = 2
+        event.offset = 1.25
+        event.piReading = .init(sampleId: 7, timebaseId: "epoch", sampleTimeMs: 1000,
+                                home: 0, away: 2, period: 1, clockHundredths: 0,
+                                clockDirection: -1, clockStep: 0, uncertainty: 0.01)
+        let data = try RecordingManifest.encoder.encode(event)
+        XCTAssertEqual(try RecordingManifest.decoder.decode(RecordingManifest.Event.self, from: data), event)
+        XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("nonce"))
+    }
+}
+
 final class SoundTrackTests: XCTestCase {
     /// Samples that count upwards, so that every one can be told from the next.
     private func buffer(_ values: Range<Int>, rate: Double = 48_000) -> AVAudioPCMBuffer {

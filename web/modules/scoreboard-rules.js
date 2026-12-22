@@ -36,6 +36,52 @@ function indexAt(frags, time) {
   return high;
 }
 
+/** Match milliseconds at the current frame, from fresh metadata in its segment. */
+export function matchTimeAt(frags, records, time) {
+  const index = indexAt(frags, time);
+  if (index < 0) return null;
+  const fragment = frags[index];
+  const offset = time - fragment.start;
+  if (offset > fragment.duration + 0.05) return null;
+  const anchors = records.get(segmentKey(fragment.uri))?.matchAnchors;
+  if (!Array.isArray(anchors)) return null;
+  for (let i = anchors.length - 1; i >= 0; i--) {
+    const anchor = anchors[i];
+    if (!Array.isArray(anchor)) continue;
+    const [at, matchMs] = anchor;
+    const elapsed = offset - at;
+    if (!Number.isFinite(elapsed) || elapsed < -0.001) continue;
+    return Number.isSafeInteger(matchMs) && matchMs >= 0 && elapsed <= 1
+      ? Math.max(0, Math.round(matchMs + elapsed * 1000))
+      : null;
+  }
+  return null;
+}
+
+/** Resolve an unanchored synthetic pause only from an adjacent anchored feed. */
+export function pauseTimeAt(frags, records, time, events, matchId) {
+  const here = indexAt(frags, time);
+  if (here < 0 || time > frags[here].start + frags[here].duration + 0.05) return null;
+  const key = segmentKey(frags[here].uri);
+  if (!/(?:^|\/)pause\d+_/.test(key)) return null;
+  const feed = feedOf(key);
+  let first = here;
+  while (first > 0 && feedOf(segmentKey(frags[first - 1].uri)) === feed) first--;
+  if (first === 0) return null;
+  const previous = frags[first - 1];
+  if (Math.abs(previous.start + previous.duration - frags[first].start) > 0.25) return null;
+  const anchors = records.get(segmentKey(previous.uri))?.matchAnchors;
+  if (!Array.isArray(anchors)) return null;
+  const end = anchors.filter(a => Array.isArray(a) && Number.isFinite(a[0]) &&
+    a[0] >= previous.duration - 2 && a[0] <= previous.duration + 0.05 &&
+    Number.isSafeInteger(a[1]) && a[1] >= 0).sort((a, b) => b[0] - a[0])[0];
+  if (!end) return null;
+  const candidates = (events ?? []).filter(e => e?.matchId === matchId && ["pause", "timeout"].includes(e.type) &&
+    Number.isFinite(e.timeMs) && Math.abs(e.timeMs - end[1]) <= 2000);
+  if (candidates.length !== 1) return null;
+  return candidates[0].timeMs;
+}
+
 /**
  * The scoreboard at `time` seconds into the video, or null when there is
  * nothing to show.
@@ -138,4 +184,61 @@ export function resultCards(frags, records, manual, automatic) {
       return time >= start && time < start + 10;
     });
   };
+}
+
+/** Select a camera command on the shared match timeline, in milliseconds. */
+export function manualCardAt(events, matchId, timeMs, interruptions = []) {
+  if (!matchId || !Number.isFinite(timeMs) || timeMs < 0) return null;
+  const seen = new Set();
+  const valid = events.filter(event => {
+    if (!event || event.version !== 1 || event.matchId !== matchId ||
+        typeof event.id !== "string" || !event.id ||
+        !Number.isFinite(event.matchTimeMs) || event.matchTimeMs < 0 ||
+        !["show-panel", "show-scoreboard", "close"].includes(event.type) ||
+        (event.type === "close" && (typeof event.targetId !== "string" || !event.targetId)) ||
+        (event.type !== "close" && event.durationMs !== undefined && (!Number.isFinite(event.durationMs) || event.durationMs <= 0))) return false;
+    if (seen.has(event.id)) return false;
+    seen.add(event.id);
+    return true;
+  }).filter(event => event.matchTimeMs <= timeMs);
+  const active = valid.filter(event => event.type !== "close")
+    .sort((a, b) => b.matchTimeMs - a.matchTimeMs || b.id.localeCompare(a.id))[0];
+  if (!active) return null;
+  const since = active.matchTimeMs;
+  if (timeMs >= since + (active.durationMs ?? 5000) || interruptions.some(time => time >= since && time <= timeMs)) return null;
+  if (valid.some(event => event.type === "close" && event.targetId === active.id && event.matchTimeMs >= since)) return null;
+  return active;
+}
+
+/** Qualify complete snapshots on the match timeline, in milliseconds. */
+export function cameraScoreboardAt(readings, matchId, timeMs) {
+  if (!matchId || !Number.isFinite(timeMs) || timeMs < 0) return { shown: null, safeScore: null };
+  const ordered = readings.filter(r => r && r.matchId === matchId && Number.isFinite(r.timeMs) && r.timeMs >= 0 && r.timeMs <= timeMs).slice().sort((a, b) => a.timeMs - b.timeMs);
+  let shown = null, safeScore = null, safeAt = null, lastGood = null, recovering = false, stableSince = null;
+  const scoreValid = n => Number.isInteger(n) && n >= 0;
+  for (const r of ordered) {
+    if (lastGood !== null && r.timeMs - lastGood > 2000) {
+      shown = null; recovering = true; stableSince = null;
+    }
+    const scores = scoreValid(r.own) && scoreValid(r.opponent);
+    if (scores && r.synced === true) {
+      safeScore = { own: r.own, opponent: r.opponent };
+      safeAt = r.timeMs;
+    }
+    const complete = scores && r.synced === true && r.clock && Number.isFinite(r.clock.hundredths) && r.clock.hundredths >= 0 && typeof r.clock.seconds === 'boolean';
+    if (!complete) {
+      stableSince = null;
+      if (shown && (!r.synced || !r.clock)) shown = { ...shown, clock: null };
+      continue;
+    }
+    if (recovering) {
+      if (stableSince === null) stableSince = r.timeMs;
+      if (r.timeMs - stableSince >= 1000) recovering = false;
+    }
+    lastGood = r.timeMs;
+    if (!recovering) shown = { own: r.own, opponent: r.opponent, period: r.period ?? null, clock: { ...r.clock } };
+  }
+  if (lastGood === null || timeMs - lastGood > 2000) shown = null;
+  if (safeAt === null || timeMs - safeAt > 2000) safeScore = null;
+  return { shown, safeScore };
 }

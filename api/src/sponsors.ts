@@ -35,6 +35,7 @@ import { checkPage, type PageInput, type SponsorPage } from "./sponsor-page.js";
 import { decodeLogo } from "./club-branding.js";
 import {
   CLIP_SURFACES,
+  PLATINUM,
   SURFACES,
   exclusiveConflicts,
   isSurfaceId,
@@ -169,14 +170,16 @@ export interface SponsorSettings {
    * and day start every season; absent until the admin sets it, and then 1 August.
    */
   seasonStart?: string;
+  /** Explicit installation override. Earlier per-surface settings did not use the Platinum rule. */
+  scoreboardEnabled?: boolean;
 }
 
 /** The gold package's id: where migrated clips and sponsors made for a bare upload go. */
 export const GOLD = "gold";
 
-/** The packages every installation starts with (#121). The result sponsor must be added explicitly. */
+/** The packages every installation starts with (#121). Result sponsorship is included in Platinum. */
 export const DEFAULT_PACKAGES: SponsorPackage[] = [
-  { id: "platinum", name: "Platinum", priority: 1, surfaces: SURFACES.map((s) => s.id).filter((id) => id !== "scoreboard"), offers: true },
+  { id: PLATINUM, name: "Platinum", priority: 1, surfaces: resultSurface(SURFACES.map((s) => s.id), PLATINUM), offers: true },
   { id: GOLD, name: "Guld", priority: 2, surfaces: [...CLIP_SURFACES, "waiting", "club-footer"] },
   { id: "silver", name: "Silver", priority: 3, surfaces: ["club-footer"] },
 ];
@@ -191,9 +194,9 @@ export function fallbackPackageId(packages: SponsorPackage[]): string {
   return [...packages].sort((a, b) => a.priority - b.priority).at(-1)?.id ?? GOLD;
 }
 
-/** Every surface is off until the club switches it on, except the clips that were already playing in v0.8. */
+/** Match clips and automatic result sponsorship are enabled by default. */
 function defaultSurfaces(): Record<SurfaceId, boolean> {
-  return Object.fromEntries(SURFACES.map((s) => [s.id, s.kind === "clip"])) as Record<SurfaceId, boolean>;
+  return Object.fromEntries(SURFACES.map((s) => [s.id, s.kind === "clip" || s.id === "scoreboard"])) as Record<SurfaceId, boolean>;
 }
 
 /** A sponsor page's pictures (#224): config/sponsor-pages/<sponsor>/<picture>. */
@@ -324,7 +327,7 @@ export function migrate(raw: RawSettings): SponsorSettings {
   // defaults. One with packages keeps them as they are: the admin may have
   // removed one of the defaults (#154).
   const packages = Array.isArray(raw.packages) && raw.packages.length > 0
-    ? raw.packages.map((p) => ({ ...p, surfaces: [...(p.surfaces ?? [])], offers: p.offers ?? p.id === "platinum" }))
+    ? raw.packages.map((p) => ({ ...p, surfaces: resultSurface(p.surfaces ?? [], p.id), offers: p.offers ?? p.id === PLATINUM }))
     : DEFAULT_PACKAGES.map((p) => ({ ...p, surfaces: [...p.surfaces] }));
   packages.sort((a, b) => a.priority - b.priority);
   const fallback = fallbackPackageId(packages);
@@ -334,7 +337,7 @@ export function migrate(raw: RawSettings): SponsorSettings {
     ...(isScoreboardAccent(scoreboardAccent) && { scoreboardAccent }),
     ...(isScoreboardVariant(scoreboardVariant) && { scoreboardVariant }),
     teamIds: [...(x.teamIds ?? [])],
-    off: [...(x.off ?? [])],
+    off: (x.off ?? []).filter((id) => id !== "scoreboard"),
     active: x.active !== false,
   }));
   const known = new Set(sponsors.map((x) => x.id));
@@ -359,8 +362,10 @@ export function migrate(raw: RawSettings): SponsorSettings {
   const surfaces = defaultSurfaces();
   for (const def of SURFACES) {
     const on = raw.surfaces?.[def.id];
-    if (typeof on === "boolean") surfaces[def.id] = on;
+    if (def.id !== "scoreboard" && typeof on === "boolean") surfaces[def.id] = on;
   }
+  const scoreboardEnabled = typeof raw.scoreboardEnabled === "boolean" ? raw.scoreboardEnabled : undefined;
+  surfaces.scoreboard = scoreboardEnabled ?? true;
 
   return {
     version: 2,
@@ -370,6 +375,7 @@ export function migrate(raw: RawSettings): SponsorSettings {
     packages,
     surfaces,
     ...(typeof raw.seasonStart === "string" && { seasonStart: raw.seasonStart }),
+    ...(scoreboardEnabled !== undefined && { scoreboardEnabled }),
   };
 }
 
@@ -676,7 +682,8 @@ export class SponsorRegistry {
     }
     return this.exclusive(async (s) => {
       const surfaces = { ...s.surfaces, ...(Object.fromEntries(entries) as Record<SurfaceId, boolean>) };
-      return { settings: { ...s, surfaces }, result: { ...surfaces } };
+      const override = entries.some(([id]) => id === "scoreboard") ? { scoreboardEnabled: surfaces.scoreboard } : {};
+      return { settings: { ...s, ...override, surfaces }, result: { ...surfaces } };
     });
   }
 
@@ -715,7 +722,7 @@ export class SponsorRegistry {
     const id = newId();
     return this.exclusive(async (s) => {
       const name = checkPackageName(s, input.name, null);
-      const surfaces = input.surfaces === undefined ? [] : checkSurfaces(input.surfaces);
+      const surfaces = input.surfaces === undefined ? [] : checkSurfaces(input.surfaces, id);
       const priority = Math.max(0, ...s.packages.map((p) => p.priority)) + 1;
       const pkg: SponsorPackage = { id, name, priority, surfaces, offers: input.offers === undefined ? false : checkOffersFlag(input.offers) };
       return { settings: { ...s, packages: [...s.packages, pkg] }, result: structuredClone(pkg) };
@@ -736,7 +743,7 @@ export class SponsorRegistry {
       const next: SponsorPackage = {
         ...current,
         ...(input.name !== undefined && { name: checkPackageName(s, input.name, id) }),
-        ...(input.surfaces !== undefined && { surfaces: checkSurfaces(input.surfaces) }),
+        ...(input.surfaces !== undefined && { surfaces: checkSurfaces(input.surfaces, id) }),
         ...(input.offers !== undefined && { offers: checkOffersFlag(input.offers) }),
       };
       return { settings: { ...s, packages: s.packages.map((p) => (p.id === id ? next : p)) }, result: structuredClone(next) };
@@ -1115,7 +1122,7 @@ export class SponsorRegistry {
       if (!Array.isArray(input.off) || input.off.some((x) => !isSurfaceId(x))) {
         throw new SponsorError("Okänd sponsoryta.", 400);
       }
-      out.off = SURFACES.map((d) => d.id).filter((id) => (input.off as string[]).includes(id));
+      out.off = SURFACES.map((d) => d.id).filter((id) => id !== "scoreboard" && (input.off as string[]).includes(id));
     }
     if (input.active !== undefined) {
       if (typeof input.active !== "boolean") throw new SponsorError("Ange om sponsorn är aktiv.", 400);
@@ -1194,9 +1201,15 @@ function checkPackageName(s: SponsorSettings, raw: unknown, self: string | null)
 }
 
 /** Known surfaces, each once, in the order of the surface list. */
-function checkSurfaces(raw: unknown): SurfaceId[] {
+function checkSurfaces(raw: unknown, packageId: string): SurfaceId[] {
   if (!Array.isArray(raw) || raw.some((x) => !isSurfaceId(x))) throw new SponsorError("Okänd sponsoryta.", 400);
-  return SURFACES.map((d) => d.id).filter((id) => (raw as string[]).includes(id));
+  if (packageId !== PLATINUM && raw.includes("scoreboard")) throw new SponsorError("Resultattavlan ingår bara i Platinum.", 400);
+  return resultSurface(SURFACES.map((d) => d.id).filter((id) => raw.includes(id)), packageId);
+}
+
+function resultSurface(surfaces: SurfaceId[], packageId: string): SurfaceId[] {
+  const normal = surfaces.filter((id) => id !== "scoreboard");
+  return packageId === PLATINUM ? [...normal, "scoreboard"] : normal;
 }
 
 function findSponsor(s: SponsorSettings, id: unknown): Sponsor {

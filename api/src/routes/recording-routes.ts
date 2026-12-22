@@ -14,7 +14,7 @@ import { isRecordingId, ManifestError, parseManifest } from "../recording-manife
 import { MAX_URLS, RecordingError } from "../recordings.js";
 
 /** A manifest of MAX_PIECES pieces and a long match's events is well under this. */
-const MANIFEST_LIMIT = 2 * 1024 * 1024;
+const MANIFEST_LIMIT = 6 * 1024 * 1024;
 
 /** Counted per camera: behind the platform's proxies, everyone has the same address. */
 function cameraKey(request: FastifyRequest): string {

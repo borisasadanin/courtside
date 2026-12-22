@@ -55,6 +55,8 @@ export type SurfaceId = (typeof SURFACES)[number]["id"];
 
 export const SURFACE_IDS: readonly SurfaceId[] = SURFACES.map((s) => s.id);
 
+export const PLATINUM = "platinum";
+
 /** The clip surfaces, in the order a match goes. They are #87's slots. */
 export const CLIP_SURFACES = SURFACES.filter((s) => s.kind === "clip").map((s) => s.id) as ("start" | "p1" | "p2" | "p3" | "ot" | "end")[];
 
@@ -83,6 +85,7 @@ export function appliesTo(sponsor: Sponsor, teamId: string | null): "team" | "cl
 /** The surfaces a sponsor's package gives, minus the ones switched off for it. */
 function claims(s: SponsorSettings, sponsor: Sponsor, surface: string): boolean {
   const pkg = s.packages.find((p) => p.id === sponsor.packageId);
+  if (surface === "scoreboard") return pkg?.id === PLATINUM && sponsor.logoType === "image/png";
   return Boolean(pkg?.surfaces.includes(surface as SurfaceId)) && !sponsor.off.includes(surface as SurfaceId);
 }
 
@@ -107,7 +110,6 @@ export function sponsorsFor(s: SponsorSettings, teamId: string | null, surface: 
   const picks: (SponsorPick & { scope: "team" | "club"; order: number })[] = [];
   s.sponsors.forEach((sponsor, order) => {
     if (!sponsor.active || !claims(s, sponsor, def.id)) return;
-    if (def.id === "scoreboard" && !sponsor.logoType) return;
     const scope = appliesTo(sponsor, teamId);
     if (!scope) return;
     const clips = def.kind === "clip"
@@ -171,6 +173,9 @@ export interface SurfaceConflict {
 export function exclusiveConflicts(s: SponsorSettings, opts: { onlyAvailable?: boolean } = {}): SurfaceConflict[] {
   const out: SurfaceConflict[] = [];
   for (const def of SURFACES as readonly SurfaceDef[]) {
+    // Platinum result placement is automatic. Older competing agreements are
+    // resolved by the same team precedence and display order as sponsorsFor.
+    if (def.id === "scoreboard") continue;
     if (!def.exclusive || (opts.onlyAvailable && !def.available)) continue;
     const byScope = new Map<string | null, string[]>();
     for (const sponsor of s.sponsors) {

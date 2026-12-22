@@ -151,21 +151,37 @@ final class APIService {
     /// `resumeStreamId` is the stream to go back to after a crash (#262). A
     /// platform from before "match-resume" ignores it.
     func createStream(
-        name: String, opponent: String = "", team: String = "", matchId: String? = nil, resumeStreamId: String? = nil
+        name: String, opponent: String = "", team: String = "", matchId: String? = nil, resumeStreamId: String? = nil,
+        graphics: CameraGraphicsStart? = nil
     ) async throws -> StreamInfo {
         let url = URL(string: "\(baseURL)/api/streams")!
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue(deviceToken, forHTTPHeaderField: "X-Device-Token")
-        var body: [String: String] = ["name": name, "deviceId": deviceId]
+        var body: [String: Any] = ["name": name, "deviceId": deviceId]
         if !opponent.isEmpty { body["opponent"] = opponent }
         if !team.isEmpty { body["team"] = team }
         if let matchId { body["matchId"] = matchId }
         if let resumeStreamId { body["resumeStreamId"] = resumeStreamId }
-        request.httpBody = try JSONEncoder().encode(body)
+        if let graphics {
+            body["cameraGraphics"] = true
+            if let theme = graphics.theme, !theme.isEmpty { body["cameraTheme"] = theme }
+        }
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
 
-        let (data, http) = try await send(request)
+        var (data, http) = try await send(request)
+        if graphics != nil, let refusal = try? JSONDecoder().decode(APIErrorResponse.self, from: data) {
+            if http.statusCode == 400, refusal.error == "invalid_theme", body.removeValue(forKey: "cameraTheme") != nil {
+                request.httpBody = try JSONSerialization.data(withJSONObject: body)
+                (data, http) = try await send(request)
+            } else if http.statusCode == 503, refusal.error == "graphics_unavailable" {
+                body.removeValue(forKey: "cameraGraphics")
+                body.removeValue(forKey: "cameraTheme")
+                request.httpBody = try JSONSerialization.data(withJSONObject: body)
+                (data, http) = try await send(request)
+            }
+        }
         guard (200...299).contains(http.statusCode) else {
             // Try to parse structured error from backend
             if let errorResponse = try? JSONDecoder().decode(APIErrorResponse.self, from: data) {
@@ -184,6 +200,13 @@ final class APIService {
             throw APIError.decodingError
         }
         return stream
+    }
+
+    func cameraGraphic(_ event: CameraGraphicEvent, streamId: String, club: String) async throws -> CameraGraphicAcknowledgement {
+        let response = try await call("POST", "/api/streams/\(streamId)/ograf/events",
+                                      body: JSONEncoder().encode(event), to: club, timeout: 5)
+        guard (200...299).contains(response.status) else { throw Self.refusal(response.data, response.status) }
+        return try JSONDecoder().decode(CameraGraphicAcknowledgement.self, from: response.data)
     }
 
     func deleteStream(id: String) async throws {

@@ -17,6 +17,8 @@ struct StreamInfo: Decodable, Equatable {
     var partNumber: Int?
     /// The server's identifier for this particular start or rejoin (#307).
     var joinId: String?
+    /// Absent on servers predating camera-controlled graphics.
+    var cameraControlled: Bool?
 }
 
 struct StreamStatus: Decodable {

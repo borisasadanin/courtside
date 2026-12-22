@@ -1805,6 +1805,17 @@ a.sponsor-corner:focus-visible img { outline: 2px solid var(--accent); outline-o
   inset: 0;
 }
 
+.video-wrapper.has-camera-graphics:not(.has-score-rail) {
+  display: grid;
+  grid-template-columns: 100% 0%;
+  grid-template-rows: 100%;
+}
+.has-camera-graphics video { grid-area: 1 / 1 / 2 / 2; }
+.video-wrapper.has-camera-pause #overlay { display: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .video-wrapper.has-camera-graphics { transition: grid-template-columns 150ms ease, aspect-ratio 150ms ease; }
+}
+
 /* The hall's scoreboard, bottom left on the picture. Sized after the player, not the
    window, and under the controls, banners and overlay. Taps go to the player. */
 .scorebug-layer {

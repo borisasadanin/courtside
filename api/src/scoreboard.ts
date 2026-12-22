@@ -24,6 +24,8 @@ import { SILENT_AFTER_S } from "../../web/modules/scoreboard-rules.js";
  *            shows seconds and the tenth is certain, 1 when the hundredth is too.
  *   s        1 when the phone knows the time between the two cameras.
  *   f        1 when the board's home team is the opponent: an away match.
+ *   m        optional match time in milliseconds at this frame. Null says
+ *            the camera supports this mapping but cannot provide it here.
  *
  * A figure that cannot be read is null.
  *
@@ -56,6 +58,8 @@ export interface SegmentScoreboard {
   changes: ScoreboardChange[];
   /** An admin asked to show the large result at the start of this segment. */
   card?: true;
+  /** Frame position in the segment (s), and its match time (ms), when known. */
+  matchAnchors?: [number, number | null][];
 }
 
 const PACKET = 188;
@@ -215,6 +219,7 @@ function clockDiffers(a: ClockState | null, b: ClockState | null): boolean {
 
 function record(file: string, messages: Message[]): SegmentScoreboard | null {
   const changes: ScoreboardChange[] = [];
+  const matchAnchors: NonNullable<SegmentScoreboard["matchAnchors"]> = [];
   const known: { own?: number | null; opponent?: number | null; period?: number | null; clock?: ClockState | null; synced?: boolean } = {};
   let last: number | null = null;
 
@@ -227,10 +232,10 @@ function record(file: string, messages: Message[]): SegmentScoreboard | null {
       ["period", figure(data.p, 1, 99)],
     ] as const;
     const time = clock(data.k, at);
-    if (!time && figures.every(([, f]) => !f)) continue;
-    last = round(at);
-
     const synced = data.s === 1;
+    if (Object.hasOwn(data, "m")) matchAnchors.push([round(at), synced && whole(data.m, 0, Number.MAX_SAFE_INTEGER) ? data.m : null]);
+    if (!time && figures.every(([, f]) => !f) && !Object.hasOwn(data, "m")) continue;
+    last = round(at);
     if (synced !== known.synced) changes.push([when(known.synced === undefined ? MAX_AGE_S : 0), "synced", (known.synced = synced)]);
     for (const [name, f] of figures) {
       if (!f || f.value === known[name]) continue;
@@ -242,7 +247,7 @@ function record(file: string, messages: Message[]): SegmentScoreboard | null {
       changes.push([when(time.age), "clock", time.value]);
     }
   }
-  return last === null ? null : { file, last, changes };
+  return last === null ? null : { file, last, changes, ...(matchAnchors.length > 0 && { matchAnchors }) };
 }
 
 // ============================

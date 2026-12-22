@@ -30,7 +30,35 @@ struct RecordingManifest: Codable, Equatable {
     }
 
     struct Event: Codable, Equatable, Identifiable {
-        enum Kind: String, Codable { case clip, pause, resume, result, live, drop, reduced }
+        enum Kind: String, Codable { case clip, pause, resume, result, live, drop, reduced, piReading, piLost, graphic }
+
+        /// Historical data only. Never contains Pi connection credentials.
+        struct PiReading: Codable, Equatable {
+            var sampleId: Int64
+            var timebaseId: String
+            var sampleTimeMs: Int64
+            var home: Int?
+            var away: Int?
+            var period: Int?
+            var clockHundredths: Int?
+            var clockDirection: Int?
+            var clockStep: Int?
+            var uncertainty: Double?
+            var matchTimeMs: Int? = nil
+            var clockAgeMs: Int? = nil
+        }
+
+        struct Graphic: Codable, Equatable {
+            var version: Int
+            var matchId: String
+            var cameraId: String
+            var type: String
+            var matchTimeMs: Int
+            var durationMs: Int?
+            var targetId: String?
+            var timebaseId: String? = nil
+            var reason: String? = nil
+        }
 
         let id: String
         let type: Kind
@@ -43,6 +71,10 @@ struct RecordingManifest: Codable, Equatable {
         var home: Int?
         var away: Int?
         var streamId: String?
+        /// Host monotonic seconds at the original observation, when available.
+        var monotonicTime: Double?
+        var piReading: PiReading?
+        var graphic: Graphic?
     }
 
     var version = 1

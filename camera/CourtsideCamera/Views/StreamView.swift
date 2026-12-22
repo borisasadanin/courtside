@@ -94,6 +94,12 @@ struct StreamView: View {
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var club = Club.shared
+    @StateObject private var pi = CameraPiConnection()
+    @State private var graphicCapture = CameraGraphicCapture()
+    @State private var graphicCommands: CameraGraphicCommands?
+    @State private var graphicResumeStream: String?
+    @State private var graphicTransitions: Task<Void, Never>?
+    @State private var lastRecordedPiTime: TimeInterval?
 
     private var isCompact: Bool { verticalSizeClass == .compact }
 
@@ -114,7 +120,7 @@ struct StreamView: View {
             session: session, choice: Club.shared.supportsRecordings ? RecordingSettings.choice : .off
         ))
         _conditions = StateObject(wrappedValue: conditions ?? FilmingConditions())
-        _showPicturePanel = State(initialValue: showsPanel)
+        _showPicturePanel = State(initialValue: showsPanel && Club.shared.supportsRecordings)
         self.onChange = onChange
         self.onStop = onStop
     }
@@ -192,6 +198,17 @@ struct StreamView: View {
 
                     if isLive { recordingBadge }
 
+                    TimelineView(.periodic(from: .now, by: 0.5)) { _ in
+                        Text(pi.label)
+                            .font(.caption2)
+                            .lineLimit(1)
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            .background(.ultraThinMaterial)
+                            .cornerRadius(4)
+                    }
+
                     if isLive && !service.isConnected && !service.isPaused && service.error == nil && service.cameraError == nil && !isStopping {
                         Text("Ansluter...")
                             .font(.caption)
@@ -215,7 +232,8 @@ struct StreamView: View {
                         .disabled(!star.isReady)
                     }
 
-                    // Picture settings
+                    // Recording choices
+                    if club.supportsRecordings {
                     Button {
                         withAnimation(.easeOut(duration: 0.15)) { showPicturePanel.toggle() }
                     } label: {
@@ -226,7 +244,8 @@ struct StreamView: View {
                             .background(.ultraThinMaterial)
                             .clipShape(Circle())
                     }
-                    .accessibilityLabel("Bildinställningar")
+                    .accessibilityLabel("Inspelningsinställningar")
+                    }
 
                     // Mute toggle
                     Button {
@@ -408,6 +427,18 @@ struct StreamView: View {
                     .transition(.opacity.combined(with: .scale(scale: 0.95)))
             }
         }
+        .overlay(alignment: .leading) { cameraGraphicsControls }
+        .task(id: recording.session.stream?.id) {
+            await pi.run(stream: CameraGraphicsTrial.enabled ? recording.session.stream : nil)
+        }
+        .onReceive(pi.$receiver) { receiver in
+            recordScoreboardReading(receiver)
+            updateGraphicClock(receiver, authority: pi.authority)
+        }
+        .onChange(of: pi.authority) { authority in
+            updateGraphicClock(pi.receiver, authority: authority)
+            configureGraphicCommands(authority)
+        }
         .onAppear {
             Pairing.shared.broadcastStarted()
             elapsedTime = 0
@@ -417,6 +448,8 @@ struct StreamView: View {
             startFilming()
         }
         .onDisappear {
+            graphicTransitions?.cancel()
+            graphicCommands?.reset()
             startTask?.cancel()
             resumeTask?.cancel()
             timerTask?.cancel()
@@ -435,6 +468,9 @@ struct StreamView: View {
         .confirmationDialog(isLive ? "Avsluta sändning?" : "Avsluta inspelningen?", isPresented: $showStopConfirmation) {
             Button(isLive ? "Stoppa sändning" : "Stoppa inspelningen", role: .destructive) {
                 stopStream()
+            }
+            if isLive && CameraGraphicsTrial.enabled && pi.authority?.controlling == true {
+                Button("Bekräfta matchslut och stoppa", role: .destructive) { stopStream(confirmedFinal: true) }
             }
             if isLive && !recording.isFull && club.supportsRecordings {
                 Button("Sluta sända, fortsätt spela in") { stopBroadcasting() }
@@ -511,6 +547,105 @@ struct StreamView: View {
         )
     }
 
+    @ViewBuilder private var cameraGraphicsControls: some View {
+        if let commands = graphicCommands {
+            TimelineView(.periodic(from: .now, by: 0.25)) { _ in
+                let now = ProcessInfo.processInfo.systemUptime
+                CameraGraphicControls(commands: commands, preferences: GraphicsPreferences(),
+                                      available: service.isConnected && !service.isPaused && pausing == nil &&
+                                          !isStopping && !isResuming,
+                                      canShow: graphicCapture.frame(at: now) != nil,
+                                      canClose: graphicCapture.frame(at: now, requireScores: false) != nil)
+                    .padding(.leading, 6)
+            }
+        }
+    }
+
+    private func updateGraphicClock(_ receiver: CameraPiReceiver, authority: CameraGraphicAuthority?) {
+        let now = ProcessInfo.processInfo.systemUptime
+        let timing = authority.flatMap { CameraGraphicTiming(authority: $0, receiver: receiver, now: now) }
+        graphicCapture.update(timing)
+    }
+
+    private func configureGraphicCommands(_ authority: CameraGraphicAuthority?) {
+        graphicCommands?.reset()
+        graphicCommands = nil
+        guard CameraGraphicsTrial.enabled, let authority, authority.controlling, authority.timeMappingAvailable == true,
+              let epoch = authority.timebaseId, let stream = recording.session.stream, stream.cameraControlled == true,
+              stream.matchId == authority.matchId, let club = APIService.shared.apiUrl else { return }
+        let capture = graphicCapture
+        let recording = recording
+        graphicCommands = CameraGraphicCommands(matchId: authority.matchId, cameraId: authority.cameraId, timebaseId: epoch,
+            matchTime: { capture.frame(at: ProcessInfo.processInfo.systemUptime, requireScores: false)?.matchTimeMs }) { event in
+                guard recording.session.stream?.id == stream.id,
+                      let frame = capture.frame(at: ProcessInfo.processInfo.systemUptime, requireScores: event.type != "close"),
+                      frame.timebaseId == epoch else {
+                    throw CancellationError()
+                }
+                let answer = try await APIService.shared.cameraGraphic(event, streamId: stream.id, club: club)
+                if answer.id == event.id {
+                    let hostTime = frame.hostTime + Double(event.matchTimeMs - frame.matchTimeMs) / 1000
+                    recording.recordGraphic(event, cameraTime: hostTime)
+                }
+                return answer
+            }
+    }
+
+    private func graphicTransition(_ type: String, frame: CameraGraphicCapture.Frame, offsetMs: Int = 0) -> CameraGraphicEvent? {
+        guard CameraGraphicsTrial.enabled, let stream = recording.session.stream, stream.cameraControlled == true,
+              let role = pi.authority, role.controlling, role.timeMappingAvailable == true,
+              stream.matchId == role.matchId, role.timebaseId == frame.timebaseId else { return nil }
+        return CameraGraphicEvent(id: UUID().uuidString, matchId: role.matchId, cameraId: role.cameraId,
+                                  type: type, matchTimeMs: frame.matchTimeMs + offsetMs, timebaseId: frame.timebaseId,
+                                  reason: type == "final" ? "confirmed" : nil)
+    }
+
+    private func queueGraphicTransitions(_ events: [CameraGraphicEvent], streamID: String) {
+        guard !events.isEmpty, let club = APIService.shared.apiUrl else { return }
+        let earlier = graphicTransitions
+        graphicTransitions = Task {
+            await earlier?.value
+            for event in events {
+                // The relevant HLS segment may still be arriving. Retry only
+                // explicit lifecycle events, keeping their original ID and time.
+                for attempt in 0..<12 {
+                    guard !Task.isCancelled, recording.session.stream?.id == streamID else { return }
+                    do {
+                        let reply = try await APIService.shared.cameraGraphic(event, streamId: streamID, club: club)
+                        guard reply.id == event.id else { return }
+                        break
+                    } catch APIError.serverError(let status, _) where status == 400 || status == 401 || status == 403 || status == 404 {
+                        return
+                    } catch {
+                        guard attempt < 11 else { return }
+                        try? await Task.sleep(for: .seconds(1))
+                    }
+                }
+            }
+        }
+    }
+
+    private func recordScoreboardReading(_ receiver: CameraPiReceiver) {
+        guard recording.isRecording else { lastRecordedPiTime = nil; return }
+        let now = ProcessInfo.processInfo.systemUptime
+        guard let latest = receiver.latest, let position = receiver.mapping(at: now) else {
+            if lastRecordedPiTime != nil {
+                lastRecordedPiTime = nil
+                recording.recordPiLoss(id: "pi-loss:\(UUID().uuidString)", cameraTime: now)
+            }
+            return
+        }
+        // Keep periodic evidence even while scores stand still. Avoid rewriting
+        // the whole manifest for every radio reading.
+        if let previous = lastRecordedPiTime, position.cameraTime - previous < 1 { return }
+        lastRecordedPiTime = position.cameraTime
+        let timing = pi.authority.flatMap { CameraGraphicTiming(authority: $0, receiver: receiver, now: now) }
+        let anchor = timing?.scoreboard(for: position.cameraTime, now: now, away: false)
+        recording.recordPiReading(latest, cameraTime: position.cameraTime, uncertainty: position.uncertainty,
+                                  anchor: anchor,
+                                  at: Date().addingTimeInterval(position.cameraTime - now))
+    }
+
     /// A small sign that the phone is saving the match too, or that it cannot.
     @ViewBuilder
     private var recordingBadge: some View {
@@ -530,6 +665,21 @@ struct StreamView: View {
 
     private func startFilming() {
         let session = recording.session
+        if CameraGraphicsTrial.enabled && session.stream?.cameraControlled == true {
+            service.graphicCapture = graphicCapture
+            service.onFirstGraphicFrame = { frame in
+                guard let streamID = graphicResumeStream, streamID == recording.session.stream?.id else { return }
+                graphicResumeStream = nil
+                // The first-frame anchor is the first submitted image of this
+                // part. Resume is ordered immediately before that image.
+                guard frame.matchTimeMs > 0,
+                      let resume = graphicTransition("resume", frame: frame, offsetMs: -1),
+                      let first = graphicTransition("first-frame", frame: frame) else { return }
+                recording.recordGraphic(resume, cameraTime: frame.hostTime)
+                recording.recordGraphic(first, cameraTime: frame.hostTime)
+                queueGraphicTransitions([resume, first], streamID: streamID)
+            }
+        }
         recording.onKept = { [id = recording.id, onChange] in onChange(.recording(id)) }
         recording.whenRecordedLocally { [id = recording.id, onChange] in
             onChange(.recordingOnly(session, recordingId: id))
@@ -749,7 +899,11 @@ struct StreamView: View {
         .buttonStyle(.plain)
     }
 
-    private func stopStream() {
+    private func stopStream(confirmedFinal: Bool = false) {
+        let frame = graphicCapture.frame(at: ProcessInfo.processInfo.systemUptime, requireScores: false)
+        let final = confirmedFinal ? frame.flatMap { graphicTransition("final", frame: $0) } : nil
+        if let final, let frame { recording.recordGraphic(final, cameraTime: frame.hostTime) }
+        graphicCommands?.reset()
         isStopping = true
         resumeTask?.cancel()
         startTask?.cancel()
@@ -768,7 +922,11 @@ struct StreamView: View {
 
             // Finish the local recording alongside the server stop.
             async let finished: Void? = firstResult(within: 6) { await recording.finish() }
-            _ = await send(.stop, at: pressed)
+            if let stream = recording.session.stream {
+                _ = await firstResult(within: 5) {
+                    await EventOutbox.shared.send(.stop, streamId: stream.id, joinId: stream.joinId, at: pressed, graphic: final)
+                }
+            }
             _ = await finished
 
             // Lock portrait before the transition so UIKit processes it.
@@ -856,8 +1014,16 @@ struct StreamView: View {
     }
 
     private func pauseRecording(_ type: PauseType) {
+        graphicCommands?.reset()
         pausing = type
         let pressed = Date()
+        graphicResumeStream = nil
+        if let frame = graphicCapture.frame(at: ProcessInfo.processInfo.systemUptime, requireScores: false),
+           let event = graphicTransition(type == .timeout ? "timeout" : "pause", frame: frame),
+           let id = recording.session.stream?.id {
+            recording.recordGraphic(event, cameraTime: frame.hostTime, at: pressed)
+            queueGraphicTransitions([event], streamID: id)
+        }
         recording.pause(type, at: pressed)
         onChange(.paused(type))
         let delivery = recording.session.stream.map {
@@ -903,6 +1069,7 @@ struct StreamView: View {
                 onChange(.paused(type))
                 return
             }
+            if stream.cameraControlled == true { graphicResumeStream = stream.id }
             await service.resumeStream(rtmpUrl: EventOutbox.shared.rtmpUrl(for: stream.id) ?? stream.rtmpUrl)
         }
     }

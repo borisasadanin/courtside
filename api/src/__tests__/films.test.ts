@@ -22,6 +22,15 @@ afterEach(() => p.stop());
 
 const CAMERA = { name: "Läktaren", deviceId: "phone-1" };
 
+describe("confirmed graphic on stop", () => {
+  it("still stops video when the graphic cannot be verified", async () => {
+    const { body } = await p.open(CAMERA);
+    await p.film(body.id, 20);
+    expect((await p.call("DELETE", `/api/streams/${body.id}`, { graphic: { type: "final", reason: "confirmed" } })).status).toBe(204);
+    expect(streamMeta.get(body.id)?.stoppedAt).toBeDefined();
+  });
+});
+
 describe("coming back", () => {
   it("joins its stream after a crash, and the drop becomes a gap", async () => {
     const matchId = await p.match();

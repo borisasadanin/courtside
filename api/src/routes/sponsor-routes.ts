@@ -62,7 +62,7 @@ import { offerAllowed } from "../offers.js";
 import { isPageClip, publicOffersFor } from "./offer-routes.js";
 import { isValidViewerId } from "../viewer-tracking.js";
 import { clubDate } from "../matches.js";
-import { presentFilm, recordingsOfFilm } from "../films.js";
+import { presentFilm, readFilmOgrafHistory, recordingsOfFilm } from "../films.js";
 import { determineStreamStatus } from "../stream-status.js";
 import {
   MAX_UPLOAD_BYTES,
@@ -165,11 +165,23 @@ function contextOf(q: { match?: string; stream?: string; vod?: string }): Sponso
 type ScoreboardRequest = { match?: unknown; stream?: unknown; vod?: unknown };
 type ScoreboardContext = { ctx: SponsorContext; mode: StatMode };
 
+async function scoreboardStream(id: string) {
+  const meta = streamMeta.get(id);
+  if (!meta) return null;
+  const status = determineStreamStatus(false, meta);
+  if (status === "live" || (status === "paused" && meta.graphics?.cameraControlled)) return meta;
+  if (status === "stopped" && meta.graphics?.cameraControlled && meta.matchId && meta.wasLive) {
+    const events = await readFilmOgrafHistory(id, meta.matchId).catch(() => []);
+    if (events.some(event => event.type === "final" && event.reason === "confirmed")) return meta;
+  }
+  return null;
+}
+
 /** Resolve the viewer's context from playing media and discard any mismatched match id. */
 async function scoreboardContextOf(q: ScoreboardRequest): Promise<ScoreboardContext | null> {
   if (typeof q.stream === "string" && MATCH_KEY.test(q.stream) && q.vod === undefined) {
-    const meta = streamMeta.get(q.stream);
-    if (!meta || determineStreamStatus(false, meta) !== "live") return null;
+    const meta = await scoreboardStream(q.stream);
+    if (!meta) return null;
     if (q.match !== undefined && q.match !== meta.matchId) return null;
     return { ctx: { streamId: q.stream }, mode: "live" };
   }
@@ -189,10 +201,7 @@ async function scoreboardSponsorOf(context: ScoreboardContext, settings?: Sponso
   const { ctx } = context;
   const teamId = await ownTeamOf(ctx);
   settings ??= await sponsors.readAll();
-  if (ctx.streamId) {
-    const meta = streamMeta.get(ctx.streamId);
-    if (!meta || determineStreamStatus(false, meta) !== "live") return null;
-  }
+  if (ctx.streamId && !await scoreboardStream(ctx.streamId)) return null;
   const pick = sponsorsFor(settings, teamId, "scoreboard")[0];
   if (!pick) return null;
   const { sponsor } = pick;

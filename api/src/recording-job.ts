@@ -53,6 +53,8 @@ import { uploadPauseSegments } from "./pause-segments.js";
 import type { PendingClips } from "./pending-clips.js";
 import { filesOf, initName, pieceName, placeOf, type ClipEvent, type Manifest, type ManifestPart, type ManifestPiece } from "./recording-manifest.js";
 import { BadPiece, repackPiece, type RepackedSegment } from "./recording-repack.js";
+import { graphicAnchors, recordedScoreboards } from "./recording-ograf.js";
+import { readScoreboard, scoreboardKey, scoreboardOf, type SegmentScoreboard } from "./scoreboard.js";
 import { measure } from "./recording-ts.js";
 import { isServerTrouble } from "./server-trouble.js";
 import {
@@ -145,6 +147,7 @@ interface DoneSegment {
   duration: number;
   bytes: number;
   sound: number;
+  scoreboard?: SegmentScoreboard;
 }
 
 interface Work {
@@ -785,7 +788,9 @@ class Run {
           // from ever being the name of a segment that is there already.
           const file = `p${PHONE_PART + part.n}_${short(recordingId)}_${String(piece.n).padStart(5, "0")}${String(i).padStart(2, "0")}.ts`;
           await this.storage.uploadBuffer(`${recording}/${file}`, s.data, "video/mp2t");
-          segments.push({ file, recording, start: s.start, duration: s.duration, bytes: s.data.length, sound: Math.min(s.sound, s.duration) });
+          const scoreboard = scoreboardOf(s.data, file);
+          segments.push({ file, recording, start: s.start, duration: s.duration, bytes: s.data.length,
+            sound: Math.min(s.sound, s.duration), ...(scoreboard && { scoreboard }) });
         }
       });
     } catch (err) {
@@ -980,6 +985,12 @@ class Run {
    */
   async swap(plan: Plan): Promise<void> {
     const { storage, job } = this;
+    const phone = this.manifest.parts.flatMap(part => part.pieces.flatMap(piece =>
+      (this.work.pieces[pieceName(part.n, piece.n)]?.segments ?? []).map(segment => ({
+        ...segment, part: part.n, offset: segment.start,
+      }))));
+    const anchors = graphicAnchors(this.manifest, phone);
+    const scoreboards = recordedScoreboards(this.manifest, phone);
     for (const r of plan.recordings) {
       this.stillWanted();
       for (const n of r.newPauses) await uploadPauseSegments(storage as unknown as MinioClient, r.id, n);
@@ -987,6 +998,9 @@ class Run {
       for (const s of this.stored.placed.get(r.id) ?? []) filmed[s.file] ??= Math.round(s.start);
       for (const i of plan.film.items) if (i.recording === r.id && i.from !== "pause") filmed[i.file] = Math.round(i.start);
       await writeJson(storage, filmedKey(r.id), filmed);
+      await this.savePhoneScoreboard(r.id, plan.film.items, phone, anchors, scoreboards).catch(err => {
+        this.services.log.warn(err, `Could not save graphics for the replacement video of ${r.id}`);
+      });
       // The first one is the replay as it was before this recording, also when it is swapped again.
       const backup = backupKey(r.id, job.recordingId);
       if (r.before !== null && (await storage.objectSize(backup)) === null) await storage.uploadBuffer(backup, r.before, "application/vnd.apple.mpegurl");
@@ -1006,6 +1020,34 @@ class Run {
     if (this.restores) await this.joinFilm(ids);
     // Deleted between the look and the writing: then it has come back, and goes again.
     await this.notDeleted(ids);
+  }
+
+  private async savePhoneScoreboard(recording: string, items: FilmItem[], phone: DoneSegment[],
+    anchors: ReturnType<typeof graphicAnchors>, scoreboards: ReturnType<typeof recordedScoreboards>): Promise<void> {
+    const included = new Set(items.filter(item => item.recording === recording && item.from === "phone").map(item => item.file));
+    const additions: SegmentScoreboard[] = [];
+    for (const segment of phone) {
+      if (segment.recording !== recording || !included.has(segment.file)) continue;
+      const stored = segment.scoreboard;
+      const key = `${recording}/${segment.file}`;
+      const fromLog = scoreboards.get(key);
+      const eventAnchors = anchors.get(key);
+      if (stored?.matchAnchors) {
+        additions.push(stored);
+      } else if (fromLog || eventAnchors) {
+        const pictures = new Map<number, number | null>(eventAnchors);
+        for (const [at, matchTime] of fromLog?.matchAnchors ?? []) pictures.set(at, matchTime);
+        const matchAnchors = [...pictures].sort((a, b) => a[0] - b[0]);
+        additions.push({
+          file: segment.file, last: fromLog?.last ?? stored?.last ?? matchAnchors.at(-1)![0],
+          changes: fromLog?.changes ?? stored?.changes ?? [], matchAnchors,
+        });
+      } else if (stored) additions.push(stored);
+    }
+    if (additions.length === 0) return;
+    const previous = await readScoreboard(this.storage, recording, PHONE_PART);
+    const merged = new Map([...previous, ...additions].map(record => [record.file, record]));
+    await writeJson(this.storage, scoreboardKey(recording, PHONE_PART), [...merged.values()]);
   }
 
   // --- A match that is not in the index: never broadcast (#298), or lost ---

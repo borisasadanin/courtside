@@ -228,6 +228,50 @@ final class MatchRecording: ObservableObject {
     func lostConnection() { log(.drop) }
     func wasReduced() { log(.reduced) }
 
+    /// Store observations as history, separate from the live command outbox.
+    func recordPiReading(_ sample: CameraPiSample, cameraTime: Double, uncertainty: Double?,
+                         anchor: CameraScoreboardSEI.State? = nil, at time: Date = Date()) {
+        guard cameraTime.isFinite, cameraTime >= 0 else { return }
+        let id = "pi:\(sample.timebaseId):\(sample.sampleId)"
+        let reading = RecordingManifest.Event.PiReading(
+            sampleId: sample.sampleId, timebaseId: sample.timebaseId, sampleTimeMs: sample.sampleTimeMs,
+            home: sample.home?.value, away: sample.away?.value, period: sample.period?.value,
+            clockHundredths: sample.clock?.hundredths, clockDirection: sample.clock?.direction,
+            clockStep: sample.clock?.step, uncertainty: uncertainty,
+            matchTimeMs: anchor?.anchor ?? nil, clockAgeMs: anchor?.clock?.ageMilliseconds
+        )
+        logHistory(.piReading, id: id, cameraTime: cameraTime, at: time) { $0.piReading = reading }
+    }
+
+    func recordPiLoss(id: String, cameraTime: Double, at time: Date = Date()) {
+        logHistory(.piLost, id: id, cameraTime: cameraTime, at: time)
+    }
+
+    func recordGraphic(_ graphic: CameraGraphicEvent, cameraTime: Double, at time: Date = Date()) {
+        logHistory(.graphic, id: graphic.id, cameraTime: cameraTime, at: time) {
+            $0.graphic = .init(version: graphic.version, matchId: graphic.matchId, cameraId: graphic.cameraId,
+                               type: graphic.type, matchTimeMs: graphic.matchTimeMs,
+                               durationMs: graphic.durationMs, targetId: graphic.targetId,
+                               timebaseId: graphic.timebaseId, reason: graphic.reason)
+        }
+    }
+
+    private func logHistory(_ kind: RecordingManifest.Event.Kind, id: String, cameraTime: Double, at time: Date,
+                            fill: (inout RecordingManifest.Event) -> Void = { _ in }) {
+        guard !isFinished, cameraTime.isFinite, cameraTime >= 0 else { return }
+        var event = RecordingManifest.Event(id: id, type: kind, at: time)
+        event.monotonicTime = cameraTime
+        if let position = recorder.position(at: cameraTime) {
+            event.part = position.part
+            event.offset = position.offset.rounded(toPlaces: 3)
+        }
+        fill(&event)
+        change { manifest in
+            guard !manifest.events.contains(where: { $0.id == id }) else { return }
+            manifest.events.append(event)
+        }
+    }
+
     /// The broadcast is over and the recording goes on, switched on if it was off (#301).
     func stopBroadcasting() {
         session.stream = nil

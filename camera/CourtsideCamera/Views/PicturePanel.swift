@@ -9,12 +9,6 @@ struct PicturePanel: View {
     /// Side by side in landscape, where the screen is low.
     let isWide: Bool
 
-    /// The camera was asked to stabilize but does not, once it has settled.
-    private var isUnsupported: Bool {
-        guard service.isStabilizationOn, let capture = service.capture else { return false }
-        return capture.requested == .off && capture.active == .off
-    }
-
     var body: some View {
         ViewThatFits(in: .vertical) {
             content
@@ -30,24 +24,6 @@ struct PicturePanel: View {
             ? AnyLayout(HStackLayout(alignment: .top, spacing: 20))
             : AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
         return layout {
-            VStack(alignment: .leading, spacing: 10) {
-                row(
-                    "Bildstabilisering",
-                    detail: isUnsupported
-                        ? "Den här kameran har ingen stabilisering."
-                        : "Stäng av om du använder gimbal eller stativ.",
-                    isOn: Binding(
-                        get: { service.isStabilizationOn },
-                        set: { on in Task { await service.setStabilization(on) } }
-                    )
-                )
-
-                #if DEBUG
-                testControls
-                #endif
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
             if Club.shared.supportsRecordings {
                 recordingChoices
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -129,41 +105,4 @@ struct PicturePanel: View {
         return "\(quality.label) (\(quality.shortLabel))"
     }
 
-    private func row(_ title: String, detail: String, isOn: Binding<Bool>) -> some View {
-        Toggle(isOn: isOn) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.subheadline.bold())
-                    .foregroundColor(.white)
-                Text(detail)
-                    .font(.caption)
-                    .foregroundColor(.white.opacity(0.7))
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .tint(accent)
-    }
-
-    #if DEBUG
-    // For the match test (#241). Goes away with #243.
-    @State private var testMode = StabilizationSetting.mode
-
-    private var testControls: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Picker("Testläge", selection: $testMode) {
-                Text("Standard").tag(StabilizationMode.standard)
-                Text("Cinematic").tag(StabilizationMode.cinematic)
-                Text("Extended").tag(StabilizationMode.cinematicExtended)
-            }
-            .pickerStyle(.segmented)
-            .disabled(!service.isStabilizationOn)
-            .onChange(of: testMode) { mode in
-                Task { await service.setStabilizationTestMode(mode) }
-            }
-            Text("Test: \(service.capture.map { "\($0.sizeName), \($0.active.name)" } ?? "läser av kameran")")
-                .font(.caption2.monospacedDigit())
-                .foregroundColor(.white.opacity(0.7))
-        }
-    }
-    #endif
 }

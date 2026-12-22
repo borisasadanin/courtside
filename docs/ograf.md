@@ -2,6 +2,40 @@
 
 Införandeplan och provpunkter finns i [epic #338](https://github.com/borisasadanin/courtside/issues/338). Spelaren använder resultattavlans data från #329. Varken grafik eller poäng bränns in i videon. En match utan tidsstämplad data får ingen tavla.
 
+## Kamerastyrda matcher · provsekvens för #393
+
+Nya matcher får kamerastyrning genom en uttrycklig, sparad grafikversion per match. Första inspelningen låser versionen för alla kameror och filmdelar. Äldre filmer och matcher utan version använder de befintliga reglerna för placering och tiasekundersmarkeringar. En ersättningsfilm ärver versionen och grafikhändelserna från matchen.
+
+I kamerans provbygge väljer fotografen Pi, tema och visningstider i inställningarna. Huvudfotografen får knapparna för stor tavla och högerpanel längs sändningsvyns vänsterkant när en verifierad bildtid finns. Under visning ersätts de av stängknappen. Välj **Bekräfta matchslut och stoppa** när matchen faktiskt är slut. Provbygget och den fysiska kontrollen beskrivs i [bildkontraktet](ograf-capture-contract.md).
+
+Tidpunkten i matchen är den då bilden togs. En telefon kan till exempel filma vid sin monotona tid 40 s när matchens referenstid är 12 s. En fördröjd tittare kan nå den bilden vid sin lokala tid 200 s. Spelaren översätter matchens 12 s till rätt segment och position, även om en annan kamera eller en ersättningsfilm lägger samma bild vid en annan videotid. Serverns mottagningstid kan användas för felsökning. Vid frusen livebild används tittarens monotona tid för att avsluta en tidsbegränsad visning. Repris följer videons tid även när tittaren pausar eller spolar.
+
+Vid varje tidpunkt väljer spelaren en tavla. Reklam döljer alla tavlor. Slutresultat och pauspanel har företräde framför manuell grafik. Manuell grafik ersätter den lilla tavlan. Paus, timeout och matchslut avslutar en manuell aktivering permanent. En transition får ta bort den gamla tavlan innan nästa visas.
+
+| Matchtid i syntetiskt prov | Händelse | Förväntad grafik |
+| --- | --- | --- |
+| 0–12 s | Komplett synkad läsning, 0–0 och stoppad klocka | Liten tavla nere till vänster. |
+| 12–14 s | Fotografen visar panelen i normalt 5 s och stänger vid 14 s | Endast panelen från 12 s. Liten tavla återkommer efter stoppet. |
+| 18–23 s | Fotografen visar stor tavla. Stoppsignalen uteblir | Stor tavla upphör vid 23 s, även vid borttappat kameranät. |
+| 26–29 s | Fotografen visar stor tavla. Periodpaus vid 29 s | PAUS från 29 s med de senaste säkra poängen från samma match. |
+| 32–35 s | Sponsorklipp under uppehållet | Ingen tavla. PAUS kommer tillbaka vid 35 s. |
+| 40–45 s | Matchbilden återkommer vid 40 s | Ingen tavla till 45 s. Därefter liten tavla om läsningen är säker. |
+| 50–58 s | Timeout vid 50 s, reklam vid 53 s, spelet återupptas vid 56 s under klippet | TIMEOUT till 53 s. Ingen pauspanel återkommer när klippet upphör. Liten tavla tidigast 5 s efter den första återupptagna matchbilden. |
+| 70 s | 0:00, avbrott eller ny period för förlängning | Inget slutresultat. Förlängningen fortsätter på samma tidslinje. |
+| 95–105 s | Bekräftat matchslut med säker ställning | Tittaren får se sista matchbilden. Frys den i 10 s med SLUTRESULTAT, följt av eventuell slutreklam utan tavla. Utelämna slutgrafiken om ställningen är osäker. |
+
+| Kompletterande prov | Förväntad grafik |
+| --- | --- |
+| Sen anslutning vid 20 s | Stor tavla har 3 s kvar. Ett sent stopp för panelen från 12 s påverkar den aldrig. |
+| Livebilden fryser vid 20 s | Släck stor tavla 3 s senare enligt tittarens monotona tid. Återanslutning återaktiverar inte samma tavla. |
+| Repris pausas vid 20 s, spolas till 15 s och sedan 23 s | Stor tavla finns kvar vid avsiktlig paus. Liten tavla vid 15 s och vid 23 s. |
+| Senaste säkra avläsning vid 46 s, synken försvinner, stabila data från 49 s | Sluta räkna ned klockan direkt. Prova att dölja tavlan senast vid 48 s och visa den igen tidigast vid 50 s. |
+| Kamerabyte vid 20 s, eller byte till telefonens inspelning | Samma aktivering har 3 s kvar när den nya bilden motsvarar matchtid 20 s. Vänta på säker mappning om den saknas. |
+
+Fem sekunder är förvalet för varje manuell typ och för väntan efter första återupptagna matchbild. Slutbildens tio sekunder är beslutad tid. Högst två sekunders tolerans vid läsfel och en sekunds stabil återkomst är provvärden som ska mätas i hall. Noll poäng och en stoppad klocka är giltiga värden. Automatisk och exklusiv Platinum-sponsring följer aktuellt avtal även vid repris. Statistiken kräver minst tio sammanhängande synliga sekunder.
+
+Under [verifiering av kamerastyrning](ograf-kamera-verifiering.md) finns status per ärende och kvarvarande prov för #393.
+
 ## Aktivera och återställa
 
 1. Bygg webb och API från samma version. Behåll katalogen `web/modules` vid körning av API:t, som delar temakatalogen med webben.
@@ -47,7 +81,7 @@ Tidpunkten följer filmen vid paus, spolning och ordinarie HLS-repris. En marker
 
 ## Sponsring
 
-Under **Hantera → Sponsring** aktiveras ytan ”Resultatet presenteras av …” och läggs till i önskat paket. Ytan är från början av och ingår inte automatiskt ens i Platinum. Välj en aktiv sponsor med uppladdad logotyp. Prova Klassisk eller Premium, en egen accentfärg och valfritt tema. Profilen kan användas tillsammans med hörnloggan.
+I #393 ingår ”Resultatet presenteras av …” automatiskt i Platinum, med aktiv sponsor och uppladdad logotyp. Under **Hantera → Sponsring** går det att förhandsvisa Klassisk eller Premium, accentfärg och tema. Resultatsponsringen kan tillfälligt slås av under **Ytor**. Profilen kan användas tillsammans med hörnloggan.
 
 En lagsponsor har företräde framför klubbens sponsor. Både live och repris följer det aktuella avtalet i Courtside, det vill säga aktiv sponsor med rätt lag och paket och aktiverad yta. Sponsorn sparas aldrig i den historiska temainställningen. När ett avtal upphör ska klubben inaktivera det. Öppna spelare uppdaterar behörigheten var 30:e sekund. Vid fel tas raden bort. Förhandsvisning ger ingen exponering.
 

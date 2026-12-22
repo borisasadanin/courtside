@@ -142,8 +142,9 @@ export function watchScoreboardSponsor({ stream, vod }, onChange) {
     if (video?.webkitDisplayingFullscreen || document.fullscreenElement === video
         || document.pictureInPictureElement === video) return false;
     if (isSponsorReelPlaying() || wrapper.classList.contains("sponsor-reel") || state.isPlayingHighlights) return false;
-    if (mode === "live" ? state.currentStatus !== "live" : !state.isVodMode) return false;
-    if (overlay && !overlay.classList.contains("hidden")) return false;
+    const pause = state.currentStatus === "paused" && wrapper.classList.contains("has-camera-pause");
+    if (mode === "live" ? state.currentStatus !== "live" && !pause : !state.isVodMode) return false;
+    if (overlay && !pause && !overlay.classList.contains("hidden")) return false;
     const rect = row.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0 || rect.top < 0 || rect.left < 0
         || rect.bottom > window.innerHeight || rect.right > window.innerWidth) return false;

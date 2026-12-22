@@ -4,7 +4,7 @@
  * no requests, so they are run here as they are.
  */
 import { describe, expect, it } from "vitest";
-import { clockText, scoreboardAt, segmentKey, spokenScoreboard, type SegmentRecord } from "../../../web/modules/scoreboard-rules.js";
+import { clockText, pauseTimeAt, scoreboardAt, segmentKey, spokenScoreboard, type SegmentRecord } from "../../../web/modules/scoreboard-rules.js";
 
 /** Segments of 2 s, one after the other. */
 const frags = (...files: string[]) => files.map((file, i) => ({ start: i * 2, duration: 2, uri: `/api/media/${file}?sig=x` }));
@@ -74,5 +74,55 @@ describe("what is said", () => {
     const teams = { own: "Älta", opponent: "Hornets" };
     expect(spokenScoreboard({ own: 46, opponent: 41, period: 4, clock: null }, teams)).toBe("Ställning: Älta 46, Hornets 41, period 4");
     expect(spokenScoreboard({ own: null, opponent: 41, period: null, clock: null }, teams)).toBe("Ställning: Älta okänt, Hornets 41");
+  });
+});
+
+describe("manual camera cards", () => {
+  it("expires, closes by identity and never revives interrupted cards on seeking", async () => {
+    const { manualCardAt } = await import("../../../web/modules/scoreboard-rules.js");
+    const show = { version: 1 as const, id: "a", matchId: "m", cameraId: "c", type: "show-panel" as const, matchTimeMs: 12000 };
+    const next = { ...show, id: "b", type: "show-scoreboard" as const, matchTimeMs: 18000 };
+    const close = { ...show, id: "stop", type: "close" as const, targetId: "a", matchTimeMs: 19000 };
+    const events = [next, show, close, show];
+    expect(manualCardAt(events, "m", 12000)).toEqual(show);
+    expect(manualCardAt(events, "m", 16990)).toEqual(show);
+    expect(manualCardAt(events, "m", 17000)).toBeNull();
+    expect(manualCardAt(events, "m", 19000)).toEqual(next);
+    expect(manualCardAt(events, "m", 20000, [19500])).toBeNull();
+    expect(manualCardAt(events, "m", 18500, [19500])).toEqual(next);
+    expect(manualCardAt([{ ...close, matchTimeMs: 14000 }, show], "m", 14000)).toBeNull();
+    expect(manualCardAt(events, "other", 12000)).toBeNull();
+  });
+});
+
+describe("cameraScoreboardAt", () => {
+  it("qualifies snapshots and requires stable recovery after a gap", async () => {
+    const { cameraScoreboardAt } = await import("../../../web/modules/scoreboard-rules.js");
+    const reading = (timeMs: number, extra = {}) => ({ matchId: "a", timeMs, own: 0, opponent: 0, synced: true, clock: { hundredths: 6000, seconds: false }, ...extra });
+    expect(cameraScoreboardAt([reading(0, { opponent: null })], "a", 0).shown).toBeNull();
+    expect(cameraScoreboardAt([reading(0, { synced: false })], "a", 0).shown).toBeNull();
+    const history = [reading(0), reading(500, { own: null }), reading(2100, { synced: false }), reading(2200), reading(2700, { clock: null }), reading(3000), reading(4000)];
+    expect(cameraScoreboardAt(history, "a", 2000).shown?.clock?.hundredths).toBe(6000);
+    expect(cameraScoreboardAt(history, "a", 2100).shown).toBeNull();
+    expect(cameraScoreboardAt(history, "a", 3999).shown).toBeNull();
+    expect(cameraScoreboardAt(history, "a", 4000).shown).toMatchObject({ own: 0, opponent: 0 });
+    expect(cameraScoreboardAt(history, "b", 4000)).toEqual({ shown: null, safeScore: null });
+    const incomplete = [reading(0), reading(100, { own: null })];
+    expect(cameraScoreboardAt(incomplete, "a", 1500).safeScore).toEqual({ own: 0, opponent: 0 });
+    expect(cameraScoreboardAt(incomplete, "a", 3000).safeScore).toBeNull();
+  });
+});
+
+
+describe("unanchored synthetic pause", () => {
+  it("requires an adjacent anchor and an unambiguous same-match pause", () => {
+    const film = frags("s1/p1_a0.ts", "s1/pause1_a0.ts", "s1/pause1_a1.ts");
+    const data = new Map<string, SegmentRecord>([["s1/p1_a0.ts", { file: "p1_a0.ts", last: 1.9, changes: [], matchAnchors: [[1.9, 10000]] }]]);
+    const pause = { matchId: "m", type: "pause", timeMs: 10100 };
+    expect(pauseTimeAt(film, data, 5, [pause], "m")).toBe(10100);
+    expect(pauseTimeAt(film, data, 5, [pause], "other")).toBeNull();
+    expect(pauseTimeAt(film, new Map(), 5, [pause], "m")).toBeNull();
+    expect(pauseTimeAt(film, data, 5, [pause, { matchId: "m", type: "resume", timeMs: 30000 }], "m")).toBe(10100);
+    expect(pauseTimeAt(film, data, 5, [{ ...pause, type: "timeout" }], "m")).toBe(10100);
   });
 });
