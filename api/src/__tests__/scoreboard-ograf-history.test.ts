@@ -32,3 +32,52 @@ it("returns complete public history to live polls and replay", async () => {
     await platform.stop();
   }
 });
+
+it("reloads shared camera events and replacement picture anchors without changing an older film", async () => {
+  const platform = new Platform();
+  const storage = recordingStorage();
+  platform.storage = storage as never;
+  await platform.start(new Date().toISOString());
+  let app = Fastify();
+  await app.register(scoreboardRoutes);
+  try {
+    const oldMatch = await platform.match();
+    const oldId = (await platform.open({ name: "Older", matchId: oldMatch }, camera(storage, "old"))).body.id as string;
+    await appendOgrafEvent(storage as never, oldId, oldMatch, { version: 1, id: "old", matchId: oldMatch, cameraId: "old", matchTimeMs: 1000, type: "pause" });
+    await platform.end(oldId);
+    const matchId = await platform.match();
+    const a = (await platform.open({ name: "A", matchId }, camera(storage, "cam-a"))).body.id as string;
+    const b = (await platform.open({ name: "B", matchId }, camera(storage, "cam-b"))).body.id as string;
+    const pause = { version: 1, id: "pause", matchId, cameraId: "cam-a", matchTimeMs: 12000, type: "pause" };
+    const final = { version: 1, id: "final", matchId, cameraId: "cam-b", matchTimeMs: 20000, type: "final", reason: "confirmed" };
+    await appendOgrafEvent(storage as never, a, matchId, pause);
+    await appendOgrafEvent(storage as never, b, matchId, final);
+    const get = async (url: string) => {
+      const response = await app.inject({ url, headers: ADMIN });
+      expect(response.statusCode).toBe(200);
+      return response.json();
+    };
+    const expected = [{ version: 1, id: "pause", matchId, matchTimeMs: 12000, type: "pause" }, { version: 1, id: "final", matchId, matchTimeMs: 20000, type: "final", reason: "confirmed" }];
+    expect((await get(`/api/streams/${a}/scoreboard`)).events).toEqual(expected);
+    expect((await get(`/api/streams/${b}/scoreboard`)).events).toEqual(expected);
+    await platform.end(a);
+    await platform.end(b);
+    const older = await get(`/api/vod/${oldId}/scoreboard`);
+    await storage.updateVodEntry(a, { localRecording: { recordingId: "replacement" } } as never);
+    await storage.uploadBuffer(`${a}/p1.scoreboard.json`, JSON.stringify([{ file: "p1_old.ts", last: 2, changes: [], matchAnchors: [[1, 12000]] }]));
+    await storage.uploadBuffer(`${a}/p1000.scoreboard.json`, JSON.stringify([{ file: "p1000_new.ts", last: 2, changes: [], matchAnchors: [[0.5, 12000]] }]));
+    await app.close();
+    app = Fastify();
+    await app.register(scoreboardRoutes);
+    const replay = await get(`/api/vod/${a}/scoreboard`);
+    expect(replay.events).toEqual(expected);
+    expect(replay.recordings[a]).toEqual(expect.arrayContaining([
+      expect.objectContaining({ file: "p1_old.ts", matchAnchors: [[1, 12000]] }),
+      expect.objectContaining({ file: "p1000_new.ts", matchAnchors: [[0.5, 12000]] }),
+    ]));
+    expect(await get(`/api/vod/${oldId}/scoreboard`)).toEqual(older);
+  } finally {
+    await app.close();
+    await platform.stop();
+  }
+});
