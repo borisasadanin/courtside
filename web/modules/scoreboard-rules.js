@@ -36,6 +36,28 @@ function indexAt(frags, time) {
   return high;
 }
 
+/** Match milliseconds at the current frame, from fresh metadata in its segment. */
+export function matchTimeAt(frags, records, time) {
+  const index = indexAt(frags, time);
+  if (index < 0) return null;
+  const fragment = frags[index];
+  const offset = time - fragment.start;
+  if (offset > fragment.duration + 0.05) return null;
+  const anchors = records.get(segmentKey(fragment.uri))?.matchAnchors;
+  if (!Array.isArray(anchors)) return null;
+  for (let i = anchors.length - 1; i >= 0; i--) {
+    const anchor = anchors[i];
+    if (!Array.isArray(anchor)) continue;
+    const [at, matchMs] = anchor;
+    const elapsed = offset - at;
+    if (!Number.isFinite(elapsed) || elapsed < -0.001) continue;
+    return Number.isSafeInteger(matchMs) && matchMs >= 0 && elapsed <= 1
+      ? Math.max(0, Math.round(matchMs + elapsed * 1000))
+      : null;
+  }
+  return null;
+}
+
 /**
  * The scoreboard at `time` seconds into the video, or null when there is
  * nothing to show.
@@ -146,7 +168,7 @@ export function manualCardAt(events, matchId, timeMs, interruptions = []) {
   const seen = new Set();
   const valid = events.filter(event => {
     if (!event || event.version !== 1 || event.matchId !== matchId ||
-        typeof event.id !== "string" || !event.id || typeof event.cameraId !== "string" || !event.cameraId ||
+        typeof event.id !== "string" || !event.id ||
         !Number.isFinite(event.matchTimeMs) || event.matchTimeMs < 0 ||
         !["show-panel", "show-scoreboard", "close"].includes(event.type) ||
         (event.type === "close" && (typeof event.targetId !== "string" || !event.targetId)) ||
@@ -154,20 +176,13 @@ export function manualCardAt(events, matchId, timeMs, interruptions = []) {
     if (seen.has(event.id)) return false;
     seen.add(event.id);
     return true;
-  }).sort((a, b) => a.matchTimeMs - b.matchTimeMs);
-  let active = null;
-  const timeline = valid.map(event => ({ time: event.matchTimeMs, event }));
-  for (const time of interruptions) if (Number.isFinite(time) && time >= 0) timeline.push({ time, event: null });
-  timeline.sort((a, b) => a.time - b.time || (a.event === null ? 1 : 0) - (b.event === null ? 1 : 0));
-  for (const item of timeline) {
-    if (item.time > timeMs) break;
-    const event = item.event;
-    if (!event) active = null;
-    else if (event.type === "close") {
-      if (active?.id === event.targetId) active = null;
-    } else active = event;
-  }
-  if (!active || timeMs >= active.matchTimeMs + (active.durationMs ?? 5000)) return null;
+  }).filter(event => event.matchTimeMs <= timeMs);
+  const active = valid.filter(event => event.type !== "close")
+    .sort((a, b) => b.matchTimeMs - a.matchTimeMs || b.id.localeCompare(a.id))[0];
+  if (!active) return null;
+  const since = active.matchTimeMs;
+  if (timeMs >= since + (active.durationMs ?? 5000) || interruptions.some(time => time >= since && time <= timeMs)) return null;
+  if (valid.some(event => event.type === "close" && event.targetId === active.id && event.matchTimeMs >= since)) return null;
   return active;
 }
 
@@ -175,16 +190,23 @@ export function manualCardAt(events, matchId, timeMs, interruptions = []) {
 export function cameraScoreboardAt(readings, matchId, timeMs) {
   if (!matchId || !Number.isFinite(timeMs) || timeMs < 0) return { shown: null, safeScore: null };
   const ordered = readings.filter(r => r && r.matchId === matchId && Number.isFinite(r.timeMs) && r.timeMs >= 0 && r.timeMs <= timeMs).slice().sort((a, b) => a.timeMs - b.timeMs);
-  let shown = null, safeScore = null, lastGood = null, recovering = false, stableSince = null;
+  let shown = null, safeScore = null, safeAt = null, lastGood = null, recovering = false, stableSince = null;
   const scoreValid = n => Number.isInteger(n) && n >= 0;
   for (const r of ordered) {
     if (lastGood !== null && r.timeMs - lastGood > 2000) {
       shown = null; recovering = true; stableSince = null;
     }
     const scores = scoreValid(r.own) && scoreValid(r.opponent);
-    if (scores) safeScore = { own: r.own, opponent: r.opponent };
+    if (scores && r.synced === true) {
+      safeScore = { own: r.own, opponent: r.opponent };
+      safeAt = r.timeMs;
+    }
     const complete = scores && r.synced === true && r.clock && Number.isFinite(r.clock.hundredths) && r.clock.hundredths >= 0 && typeof r.clock.seconds === 'boolean';
-    if (!complete) { stableSince = null; continue; }
+    if (!complete) {
+      stableSince = null;
+      if (shown && (!r.synced || !r.clock)) shown = { ...shown, clock: null };
+      continue;
+    }
     if (recovering) {
       if (stableSince === null) stableSince = r.timeMs;
       if (r.timeMs - stableSince >= 1000) recovering = false;
@@ -193,5 +215,6 @@ export function cameraScoreboardAt(readings, matchId, timeMs) {
     if (!recovering) shown = { own: r.own, opponent: r.opponent, period: r.period ?? null, clock: { ...r.clock } };
   }
   if (lastGood === null || timeMs - lastGood > 2000) shown = null;
+  if (safeAt === null || timeMs - safeAt > 2000) safeScore = null;
   return { shown, safeScore };
 }

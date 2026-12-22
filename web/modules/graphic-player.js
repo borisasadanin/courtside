@@ -57,9 +57,27 @@ async function checked(action, ms) {
 export function graphicPlayer(layer, choice, onVisible, onFailure) {
   let element, latest, playing = false, busy = false, closed = false;
   let revision = 0;
+  let previous = null;
+  let movement = null;
+  let instant = false;
+  const animate = (data, entering) => {
+    if (!choice?.cameraControlled || instant || !element.animate || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const translated = data.rail ? `translateY(${entering ? "-100%" : "100%"})` : "none";
+    const hidden = { opacity: 0, transform: translated };
+    const shown = { opacity: 1, transform: "none" };
+    const effect = element.animate(entering ? [hidden, shown] : [shown, hidden], {
+      duration: 150, easing: entering ? "ease-out" : "ease-in", fill: "both",
+    });
+    movement = effect;
+    return effect.finished.catch(() => {}).finally(() => {
+      effect.cancel();
+      if (movement === effect) movement = null;
+    });
+  };
   function dispose() {
     if (closed) return;
     closed = true;
+    movement?.cancel();
     element?.remove();
     if (element) Promise.resolve().then(() => element.dispose({})).catch(() => {});
     onVisible(false);
@@ -81,6 +99,12 @@ export function graphicPlayer(layer, choice, onVisible, onFailure) {
       while (!closed) {
         const before = revision;
         const data = latest;
+        const switchFormat = playing && data && (data.rail !== previous?.rail || data.large !== previous?.large);
+        if (playing && previous && (!data || switchFormat)) {
+          const effect = animate(previous, false);
+          if (effect) await effect;
+          if (closed) return;
+        }
         if (!data) {
           if (playing) await checked(element.stopAction({ skipAnimation: true }), 500);
           playing = false;
@@ -96,6 +120,8 @@ export function graphicPlayer(layer, choice, onVisible, onFailure) {
         if (before === revision) {
           element.style.visibility = playing ? "" : "hidden";
           onVisible(playing, data);
+          if (playing && (!previous || switchFormat)) animate(data, true);
+          previous = data;
           break;
         }
       }
@@ -109,11 +135,13 @@ export function graphicPlayer(layer, choice, onVisible, onFailure) {
     }
   }
   return {
-    show(data) {
+    show(data, immediate = false) {
       if (closed) return;
       latest = data;
+      instant = immediate;
       revision++;
-      if (!data) {
+      if (!data && (instant || !choice?.cameraControlled)) {
+        movement?.cancel();
         if (element) element.style.visibility = "hidden";
         onVisible(false);
       }

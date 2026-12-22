@@ -107,6 +107,8 @@ describe("cameraScoreboardAt", () => {
     expect(cameraScoreboardAt(history, "a", 3999).shown).toBeNull();
     expect(cameraScoreboardAt(history, "a", 4000).shown).toMatchObject({ own: 0, opponent: 0 });
     expect(cameraScoreboardAt(history, "b", 4000)).toEqual({ shown: null, safeScore: null });
-    expect(cameraScoreboardAt([reading(0), reading(100, { own: null })], "a", 3000).safeScore).toEqual({ own: 0, opponent: 0 });
+    const incomplete = [reading(0), reading(100, { own: null })];
+    expect(cameraScoreboardAt(incomplete, "a", 1500).safeScore).toEqual({ own: 0, opponent: 0 });
+    expect(cameraScoreboardAt(incomplete, "a", 3000).safeScore).toBeNull();
   });
 });

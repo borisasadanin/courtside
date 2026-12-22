@@ -21,7 +21,7 @@ import {
   forgetSponsorSurfaces,
 } from "./sponsors.js";
 import { showCornerLogo, hideCornerLogo } from "./sponsor-corner.js";
-import { showScoreboard, hideScoreboard } from "./scoreboard.js";
+import { showScoreboard, hideScoreboard, holdFinalScore } from "./scoreboard.js";
 import {
   loadReplayMarkers, setReplayFragments, fetchReplayFragments, clearReplayMarkers, initReplayMarkers,
   periodBreakSpans, replayResumesAt,
@@ -1516,6 +1516,8 @@ async function endStream(stream) {
   const id = state.currentStreamId;
   if (id && wasWatching() && claimTransition(`${id}:end`)) {
     stopHighlightCarousel();
+    await holdFinalScore();
+    if (state.currentStreamId !== id) return;
     destroyHls();
     reelPending = true;
     const reel = await fetchSponsorReel("end", { stream: id });
@@ -1629,10 +1631,14 @@ function onVodSeeking() {
 }
 
 /** The replay ended: its end clips, then the player stands at the end (#170). */
-function onVodEnded() {
+async function onVodEnded() {
   const s = vodSponsors;
   if (!isCurrentVod(s) || reelPending || isSponsorReelPlaying()) return;
-  if (s.played.has("end")) return;
+  if (s.played.has("end") || s.holdingEnd) return;
+  s.holdingEnd = true;
+  await holdFinalScore();
+  s.holdingEnd = false;
+  if (!isCurrentVod(s) || !dom.video.ended || reelPending || isSponsorReelPlaying()) return;
   playVodReel(s, "end", "end", { resumeAt: replayEndPosition(dom.video.duration), play: false });
 }
 
