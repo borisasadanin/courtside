@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { appendOgrafEvent, readOgrafHistory } from '../ograf-history.js';
 import { validateOgrafEvent } from '../ograf-events.js';
 
 const show = { version: 1, id: 'a', matchId: 'm1', cameraId: 'cam1', type: 'show-panel', matchTimeMs: 12000 };
@@ -18,4 +19,16 @@ describe('OGraf event validation', () => {
       expect(validateOgrafEvent(event, 'm1')).toBeNull();
     }
   });
+  it('roundtrips transitions on the match timeline', async () => {
+    const files = new Map<string, string>();
+    const storage = { async readFileIfExists(key: string) { return files.get(key) ?? null; }, async uploadBuffer(key: string, body: string) { files.set(key, body); } };
+    const events = ['pause', 'timeout', 'resume', 'first-frame', 'final'].map ( (type, i) => ({ version: 1, id: `e${i}`, matchId: 'm1', cameraId: 'cam1', matchTimeMs: i * 1000, type, ...(type === 'final' ? { reason: 'confirmed' } : {}) }));
+    for (const event of [...events].reverse()) await appendOgrafEvent(storage, 'film', 'm1', event);
+    await appendOgrafEvent(storage, 'film', 'm1', events[0]);
+    expect(await readOgrafHistory(storage, 'film', 'm1')).toEqual(events);
+    expect(validateOgrafEvent({ ...events[4], reason: undefined }, 'm1')).toBeNull();
+    expect(validateOgrafEvent({ ...events[4], reason: 'dropout' }, 'm1')).toBeNull();
+    expect(validateOgrafEvent({ ...events[0], reason: 'confirmed' }, 'm1')).toBeNull();
+  });
+
 });

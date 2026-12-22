@@ -1,6 +1,6 @@
 # Grafikhändelser för kamerastyrda matcher (#395)
 
-Preliminärt samordningskontrakt, version 1. Kontraktet är inte ännu implementerat eller validerat av servern.
+Samordningskontrakt, version 1, valideras och lagras av servern.
 
 Varje händelse har `version: 1`, ett unikt `id`, `matchId`, `cameraId`, `type` och `matchTimeMs`: en ändlig, icke-negativ tid i millisekunder på matchens gemensamma tidslinje. Kameraidentiteten beskriver källan; olika kameror för samma match använder samma matchtidsreferens. Serverns mottagningstid är endast diagnostik och får aldrig ersätta `matchTimeMs`. Utan säker mappning från kameratid till matchtid ska en händelse inte publiceras som synkroniserad.
 
@@ -15,3 +15,9 @@ Varje händelse har `version: 1`, ett unikt `id`, `matchId`, `cameraId`, `type` 
 ```
 
 Validering måste avvisa okända versioner och typer, fel match, saknade identiteter, icke-ändliga eller negativa tider och icke-positiva varaktigheter. Äldre tiosekundersmarkeringar behåller sitt befintliga format och sin läsning; de ska inte tolkas om som version 1.
+
+## Matchövergångar (#415)
+
+`pause` anger periodpaus, `timeout` timeout, `resume` återstart och `first-frame` första återupptagna matchbild. Dessa använder `matchTimeMs` utan varaktighet eller mål. `final` kräver `reason: "confirmed"`; 0:00, förlängning, nätbortfall, kamerabyte eller sändningsstopp är inte bevis för matchslut.
+
+Historiken bevarar matchtider utan att hitta på ursprunglig videotid. Koppling till verkliga produktionshändelser och tidsmappning för ersättningsfilm återstår; äldre inspelningar utan bekräftelse får inget automatiskt matchslut.

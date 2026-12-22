@@ -48,9 +48,7 @@ function publicScores(records: SegmentScoreboard[]): Answer["recordings"][string
 }
 
 function publicEvents(events: OgrafEvent[]): Answer["events"] {
-  return events.map((event) => event.type === "close"
-    ? { version: event.version, id: event.id, matchId: event.matchId, matchTimeMs: event.matchTimeMs, type: event.type, targetId: event.targetId }
-    : { version: event.version, id: event.id, matchId: event.matchId, matchTimeMs: event.matchTimeMs, type: event.type, ...(event.durationMs !== undefined && { durationMs: event.durationMs }) });
+  return events.map(({ cameraId: _cameraId, ...event }) => event);
 }
 
 export default async function scoreboardRoutes(app: FastifyInstance): Promise<void> {
