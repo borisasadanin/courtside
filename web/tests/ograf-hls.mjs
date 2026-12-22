@@ -89,11 +89,21 @@ async function probe(browser, directory, ograf) {
   const page = await browser.newPage({ viewport: { width: 375, height: 640 }, deviceScaleFactor: 1 });
   page.setDefaultTimeout(12_000);
   const pageErrors = [];
+  const sponsorEvents = [];
   let exposed = initialSegments;
   page.on("pageerror", error => pageErrors.push(error.message));
   await page.route("**/*", route => {
     const path = new URL(route.request().url()).pathname;
     if (path === "/match/fixture") return route.fulfill({ contentType: "text/html", body: html });
+    if (path === "/api/sponsors/events") {
+      sponsorEvents.push(route.request().postDataJSON());
+      return route.fulfill({ status: 204 });
+    }
+    if (path === "/api/sponsors") return route.fulfill({ json: {
+      surfaces: { scoreboard: [{ id: "sponsor-1", name: "Test Sponsor", logoUrl: "/test-logo.svg" }] },
+    } });
+    if (path === "/test-logo.svg") return route.fulfill({ contentType: "image/svg+xml", body:
+      '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="40"><rect width="80" height="40" fill="red"/></svg>' });
     if (path === "/api/teams") return route.fulfill({ json: [own, opponent] });
     if (["/api/streams/fixture/scoreboard", "/api/vod/fixture/scoreboard"].includes(path)) return route.fulfill({
       json: { teams, graphics: { theme: "standard", version: "1", layout: rail ? "right" : "corner", ...(camera && { cameraControlled: true }) },
@@ -130,12 +140,16 @@ async function probe(browser, directory, ograf) {
       };
       await seek(1.1);
       await large.waitFor();
+      await page.locator("courtside-scoreboard-1 [data-large=true] .sponsor img").waitFor();
+      assert.ok(await page.locator("courtside-scoreboard-1 [data-large=true] .sponsor img").evaluate(img => img.complete && img.naturalWidth > 0));
       await large.waitFor({ state: "hidden", timeout: 3000 });
       assert.ok(Math.abs(await page.evaluate(() => video.currentTime) - 1.1) < 1 / 30);
       await seek(1.3);
       assert.equal(await large.isVisible(), false);
       await seek(3.8);
       await side.waitFor();
+      await page.locator(".has-score-rail [data-rail=true] .sponsor img").waitFor();
+      assert.ok(await page.locator(".has-score-rail [data-rail=true] .sponsor img").evaluate(img => img.complete && img.naturalWidth > 0));
       await seek(4.8);
       await side.waitFor({ state: "hidden" });
       await seek(5.2);
@@ -152,7 +166,19 @@ async function probe(browser, directory, ograf) {
       await seek(2.7);
       await large.waitFor({ state: "hidden" });
       await seek(11.5);
-      await page.locator("courtside-scoreboard-1 .board").waitFor();
+      const small = page.locator("courtside-scoreboard-1 .board");
+      await small.waitFor();
+      await page.locator("courtside-scoreboard-1 .sponsor img").waitFor();
+      assert.ok(await page.locator("courtside-scoreboard-1 .sponsor img").evaluate(img => img.complete && img.naturalWidth > 0));
+      await page.waitForTimeout(6000);
+      await page.evaluate(() => document.querySelector('#videoWrapper').classList.add('sponsor-reel'));
+      await page.waitForTimeout(6000);
+      assert.equal(sponsorEvents.length, 0, "Reklam ska avbryta sammanhängande visningstid");
+      await page.evaluate(() => document.querySelector('#videoWrapper').classList.remove('sponsor-reel'));
+      await page.waitForTimeout(11000);
+      assert.equal(sponsorEvents.length, 1);
+      assert.deepEqual((({ sponsorId, surface, kind, mode, vod }) => ({ sponsorId, surface, kind, mode, vod }))(sponsorEvents[0]),
+        { sponsorId: "sponsor-1", surface: "scoreboard", kind: "seen", mode: "replay", vod: "fixture" });
       await seek(12.2);
       await page.evaluate(() => { window.finalDone = false; holdFinalScore().then(() => { window.finalDone = true; }); });
       await large.locator(".short-label").filter({ hasText: "SLUTRESULTAT" }).waitFor();
