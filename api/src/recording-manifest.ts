@@ -56,6 +56,7 @@ export type ManifestEvent = EventBase & (
   | { type: "live"; streamId: string }
   | { type: "drop" }
   | { type: "reduced" }
+  | { type: "graphic"; part?: number; offset?: number; graphic: { matchId: string; matchTimeMs: number } }
 );
 export type ClipEvent = Extract<ManifestEvent, { type: "clip" }>;
 
@@ -160,6 +161,13 @@ function parseEvent(raw: unknown, i: number): ManifestEvent | null {
   if (typeof e.id !== "string" || !ID.test(e.id)) bad(`${at}.id`);
   const base = { id: e.id, at: moment(e.at, `${at}.at`) };
   switch (e.type) {
+    case "graphic": {
+      const g = object(e.graphic, `${at}.graphic`);
+      if (typeof g.matchId !== "string" || !ID.test(g.matchId)) bad(`${at}.graphic.matchId`);
+      const placed = e.part != null && e.offset != null;
+      return { ...base, type: "graphic", graphic: { matchId: g.matchId, matchTimeMs: whole(g.matchTimeMs, 0, Number.MAX_SAFE_INTEGER, `${at}.graphic.matchTimeMs`) },
+        ...(placed && { part: whole(e.part, 1, MAX_PARTS, `${at}.part`), offset: seconds(e.offset, MAX_PART_SECONDS, `${at}.offset`) }) };
+    }
     case "clip": {
       const label = text(e.label);
       const placed = e.part !== undefined && e.part !== null && e.offset !== undefined && e.offset !== null;
