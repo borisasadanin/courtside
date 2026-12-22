@@ -15,6 +15,7 @@ import { buildPartList, stitchPlaylist } from "./playlist-stitcher.js";
 import { markFeedRestarts, rewriteSegmentUris } from "./playlist-rewrite.js";
 import { isPhoneSegment, readPlaylist } from "./recording-timeline.js";
 import type { RecordedPause, VodEntry } from "./types.js";
+import { appendOgrafEvent, readOgrafHistory } from "./ograf-history.js";
 
 /** A new recording continues an earlier one only if that was made this recently. */
 export const CHAIN_WINDOW_MS = 12 * 60 * 60 * 1000;
@@ -62,6 +63,15 @@ export async function filmRecordingIds(streamId: string): Promise<string[]> {
 /** The film a stream is in: the id of its first recording. */
 export async function filmIdOf(streamId: string): Promise<string> {
   return (await filmRecordingIds(streamId))[0];
+}
+
+/** Persist and retrieve match events under the first recording of the film. */
+export async function appendFilmOgrafEvent(recording: string, matchId: string, event: unknown): Promise<void> {
+  await appendOgrafEvent(minio, await filmIdOf(recording), matchId, event);
+}
+
+export async function readFilmOgrafHistory(recording: string, matchId: string) {
+  return readOgrafHistory(minio, await filmIdOf(recording), matchId);
 }
 
 /** Whether the camera stopped filming during a pause, rather than mid-play. */
