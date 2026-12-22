@@ -114,7 +114,7 @@ struct StreamView: View {
             session: session, choice: Club.shared.supportsRecordings ? RecordingSettings.choice : .off
         ))
         _conditions = StateObject(wrappedValue: conditions ?? FilmingConditions())
-        _showPicturePanel = State(initialValue: showsPanel)
+        _showPicturePanel = State(initialValue: showsPanel && Club.shared.supportsRecordings)
         self.onChange = onChange
         self.onStop = onStop
     }
@@ -215,7 +215,8 @@ struct StreamView: View {
                         .disabled(!star.isReady)
                     }
 
-                    // Picture settings
+                    // Recording choices
+                    if club.supportsRecordings {
                     Button {
                         withAnimation(.easeOut(duration: 0.15)) { showPicturePanel.toggle() }
                     } label: {
@@ -226,7 +227,8 @@ struct StreamView: View {
                             .background(.ultraThinMaterial)
                             .clipShape(Circle())
                     }
-                    .accessibilityLabel("Bildinställningar")
+                    .accessibilityLabel("Inspelningsinställningar")
+                    }
 
                     // Mute toggle
                     Button {

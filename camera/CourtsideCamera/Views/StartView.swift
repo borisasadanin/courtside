@@ -362,27 +362,6 @@ struct StartView: View {
                 }
                 .padding(.horizontal, horizontalPad)
 
-                // Stabilization. Also changeable during the broadcast, so it
-                // is read again when this screen comes back.
-                Toggle(isOn: $isStabilizationOn) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Bildstabilisering")
-                            .font(.subheadline)
-                            .foregroundColor(.white)
-                        Text("Stäng av om du använder gimbal eller stativ.")
-                            .font(.caption)
-                            .foregroundColor(.white.opacity(0.6))
-                    }
-                }
-                .tint(club.accent)
-                .padding(14)
-                .background(Color(white: 0.12))
-                .cornerRadius(8)
-                .padding(.horizontal, horizontalPad)
-                .onChange(of: isStabilizationOn) { on in
-                    StabilizationSetting.isOn = on
-                }
-
                 if club.supportsRecordings {
                     recordingSection
                         .padding(.horizontal, horizontalPad)
@@ -468,6 +447,7 @@ struct StartView: View {
             }
 
             Menu {
+                Toggle("Bildstabilisering", isOn: $isStabilizationOn)
                 Button(role: .destructive) {
                     showUnpairConfirmation = true
                 } label: {
@@ -485,6 +465,7 @@ struct StartView: View {
             }
             .disabled(isUnpairing)
             .accessibilityLabel("Inställningar")
+            .onChange(of: isStabilizationOn) { StabilizationSetting.isOn = $0 }
         }
         .confirmationDialog(
             "Koppla bort från \(club.name)?",
