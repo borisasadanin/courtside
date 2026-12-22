@@ -16,6 +16,12 @@ describe('camera playback', () => {
     expect(at(3500, events)?.type).toBe('pause');
     expect(at(6000, events)).toBeNull();
   });
+  it('does not restore a manual graphic after advertising alone interrupts it', () => {
+    const events = [event('ad-start', 2000), event('ad-end', 3000)];
+    expect(at(1500, events)?.type).toBe('panel');
+    expect(at(2500, events)).toBeNull();
+    expect(at(3500, events)?.type).not.toBe('panel');
+  });
   it('requires confirmed final and uses the last safe scores at that time', () => {
     expect(at(1000, [event('final', 1000)])).toEqual({ type: 'final', score: { own: 0, opponent: 0 } });
     expect(at(11000, [event('final', 1000)])).toBeNull();

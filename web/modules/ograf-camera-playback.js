@@ -13,7 +13,7 @@ export function cameraGraphicAt({ matchId, timeMs, readings = [], commands = [],
   const interruptions = [];
   for (const e of ordered) {
     switch (e.type) {
-      case 'ad-start': ad = true; break;
+      case 'ad-start': ad = true; interruptions.push(e.timeMs); break;
       case 'ad-end': ad = false; break;
       case 'pause': case 'timeout':
         activeBreak = e; waitingFrame = false; frameTime = null; interruptions.push(e.timeMs); break;
