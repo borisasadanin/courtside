@@ -5,7 +5,10 @@ import XCTest
     func testExpirationAndCloseUseOriginalTarget() async {
         var clock: TimeInterval = 10
         var events: [CameraGraphicEvent] = []
-        let commands = CameraGraphicCommands(matchId: "m", cameraId: "c", now: { clock }, matchTime: { 12000 }) { events.append($0) }
+        let commands = CameraGraphicCommands(matchId: "m", cameraId: "c", now: { clock }, matchTime: { 12000 }) {
+            events.append($0)
+            return .init(id: $0.id, endsAtMs: $0.durationMs.map { 12000 + $0 })
+        }
         await commands.show(.panel, seconds: 5)
         XCTAssertEqual(commands.remainingSeconds, 5)
         let id = commands.activeID
@@ -27,5 +30,23 @@ import XCTest
         await commands.show(.panel, seconds: 5)
         XCTAssertNil(commands.activeID)
         XCTAssertFalse(commands.pending)
+    }
+
+    func testConfirmationUsesServerEndAndElapsedLocalTime() async {
+        var clock: TimeInterval = 10
+        let commands = CameraGraphicCommands(matchId: "m", cameraId: "c", now: { clock }, matchTime: { 12000 }) { event in
+            clock += 1
+            return .init(id: event.id, endsAtMs: 14500)
+        }
+        await commands.show(.panel, seconds: 8)
+        XCTAssertEqual(commands.remainingSeconds, 2)
+        commands.reset()
+        let late = CameraGraphicCommands(matchId: "m", cameraId: "c", now: { clock }, matchTime: { 12000 }) { event in
+            clock += 7
+            return .init(id: event.id, endsAtMs: 17000)
+        }
+        await late.show(.scoreboard, seconds: 5)
+        XCTAssertNil(late.activeID)
+        XCTAssertFalse(late.pending)
     }
 }

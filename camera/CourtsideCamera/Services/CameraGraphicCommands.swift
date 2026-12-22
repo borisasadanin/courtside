@@ -12,9 +12,14 @@ struct CameraGraphicEvent: Encodable {
     var targetId: String? = nil
 }
 
+struct CameraGraphicAcknowledgement: Decodable {
+    let id: String
+    let endsAtMs: Int?
+}
+
 /// Live commands are sent once; they must never enter the recording outbox.
 @MainActor final class CameraGraphicCommands: ObservableObject {
-    typealias Transport = (CameraGraphicEvent) async throws -> Void
+    typealias Transport = (CameraGraphicEvent) async throws -> CameraGraphicAcknowledgement
     @Published private(set) var activeID: String?
     @Published private(set) var remainingSeconds = 0
     @Published private(set) var pending = false
@@ -41,14 +46,17 @@ struct CameraGraphicEvent: Encodable {
         guard !pending, activeID == nil, seconds > 0, let time = matchTime(), time >= 0 else { return }
         generation += 1
         let token = generation, id = UUID().uuidString
-        let end = now() + Double(seconds)
+        let sent = now()
         pending = true
         let event = CameraGraphicEvent(id: id, matchId: matchId, cameraId: cameraId, type: graphic == .panel ? "show-panel" : "show-scoreboard", matchTimeMs: time, durationMs: seconds * 1000)
-        do { try await transport(event) } catch {
+        let reply: CameraGraphicAcknowledgement
+        do { reply = try await transport(event) } catch {
             if generation == token { reset() }; return
         }
         guard generation == token else { return }
         pending = false
+        guard reply.id == id, let confirmedEnd = reply.endsAtMs, confirmedEnd > time else { return }
+        let end = sent + min(Double(seconds), (Double(confirmedEnd) - Double(time)) / 1000)
         guard now() < end else { return }
         deadline = end; activeID = id; refresh()
         timer = Task { [weak self] in
@@ -71,6 +79,6 @@ struct CameraGraphicEvent: Encodable {
         reset()
         guard let time = time, time >= 0 else { return }
         let event = CameraGraphicEvent(id: UUID().uuidString, matchId: match, cameraId: cameraId, type: "close", matchTimeMs: time, targetId: id)
-        try? await transport(event)
+        _ = try? await transport(event)
     }
 }
