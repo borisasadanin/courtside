@@ -94,6 +94,7 @@ struct StreamView: View {
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var club = Club.shared
+    @StateObject private var pi = CameraPiConnection()
 
     private var isCompact: Bool { verticalSizeClass == .compact }
 
@@ -191,6 +192,17 @@ struct StreamView: View {
                     }
 
                     if isLive { recordingBadge }
+
+                    TimelineView(.periodic(from: .now, by: 0.5)) { _ in
+                        Text(pi.label)
+                            .font(.caption2)
+                            .lineLimit(1)
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            .background(.ultraThinMaterial)
+                            .cornerRadius(4)
+                    }
 
                     if isLive && !service.isConnected && !service.isPaused && service.error == nil && service.cameraError == nil && !isStopping {
                         Text("Ansluter...")
@@ -410,6 +422,7 @@ struct StreamView: View {
                     .transition(.opacity.combined(with: .scale(scale: 0.95)))
             }
         }
+        .task { await pi.run() }
         .onAppear {
             Pairing.shared.broadcastStarted()
             elapsedTime = 0
