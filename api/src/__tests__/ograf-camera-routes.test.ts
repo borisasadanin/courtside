@@ -33,7 +33,7 @@ vi.mock('../films.js', () => ({
   appendFilmOgrafEvent: async (_streamId: string, _matchId: string, event: { id: string }) => { fixture.events.push(event); },
 }));
 
-import ografCameraRoutes from '../routes/ograf-camera-routes.js';
+import ografCameraRoutes, { saveConfirmedStopGraphic } from '../routes/ograf-camera-routes.js';
 
 it('binds commands to the proven camera, acknowledges duplicates and accepts only a timed, confirmed end', async () => {
   const app = Fastify();
@@ -75,7 +75,17 @@ it('binds commands to the proven camera, acknowledges duplicates and accepts onl
     const final = { ...show, id: 'final', type: 'final' };
     expect((await send('events', final)).statusCode).toBe(400);
     expect((await send('events', { ...final, reason: 'confirmed', matchTimeMs: 24000 })).statusCode).toBe(409);
-    expect((await send('events', { ...final, reason: 'confirmed' })).json()).toEqual({ id: 'final' });
+    const confirmed = { ...final, reason: 'confirmed' };
+    const meta = fixture.streams.get('primary') as Parameters<typeof saveConfirmedStopGraphic>[2];
+    expect(await saveConfirmedStopGraphic(app, 'primary', meta, 'device:two', confirmed)).toBe(false);
+    expect(await saveConfirmedStopGraphic(app, 'primary', meta, 'device:one', { ...confirmed, timebaseId: 'wrong' })).toBe(false);
+    expect(await saveConfirmedStopGraphic(app, 'primary', meta, 'device:one', { ...confirmed, matchTimeMs: 24000 })).toBe(false);
+    expect(await saveConfirmedStopGraphic(app, 'primary', meta, 'device:one', { ...confirmed, reason: 'automatic' })).toBe(false);
+    fixture.picture.changes = [[0, 'synced', false]];
+    expect(await saveConfirmedStopGraphic(app, 'primary', meta, 'device:one', confirmed)).toBe(true);
+    expect(await saveConfirmedStopGraphic(app, 'primary', meta, 'device:one', confirmed)).toBe(true);
+    expect(await saveConfirmedStopGraphic(app, 'primary', meta, 'device:one', { ...confirmed, id: 'another-final' })).toBe(false);
+    expect((await send('events', confirmed)).json()).toEqual({ id: 'final' });
     expect((await send('events', { ...show, id: 'reopen' })).statusCode).toBe(409);
   } finally {
     await app.close();

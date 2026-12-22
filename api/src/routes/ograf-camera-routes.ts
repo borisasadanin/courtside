@@ -40,12 +40,41 @@ async function observedTransition(id: string, meta: StreamMeta, event: OgrafEven
   return Math.abs(event.matchTimeMs - anchor[1]) <= (beginning ? 1000 : 2000);
 }
 
+type Binding = { matchId: string; cameraId: string; piId: string; timebaseId: string };
+// Fastify plugins share a server, but separate server instances must prove authority again.
+const serverBindings = new WeakMap<object, Map<string, Binding>>();
+function bindingsFor(app: FastifyInstance): Map<string, Binding> {
+  let bindings = serverBindings.get(app.server);
+  if (!bindings) { bindings = new Map(); serverBindings.set(app.server, bindings); }
+  return bindings;
+}
+
+/** Best-effort confirmed end, verified against the same authority and video anchor as events. */
+export async function saveConfirmedStopGraphic(app: FastifyInstance, id: string, meta: StreamMeta, by: string, body: unknown): Promise<boolean> {
+  if (!by.startsWith('device:') || !meta.graphics?.cameraControlled || !meta.matchId || meta.cameraId !== by.slice(7)) return false;
+  const event = validateOgrafEvent(body, meta.matchId);
+  if (!event || event.type !== 'final' || event.cameraId !== by.slice(7)) return false;
+  const binding = bindingsFor(app).get(id);
+  const timebaseId = body && typeof body === 'object' && !Array.isArray(body) ? (body as Record<string, unknown>).timebaseId : undefined;
+  if (!binding || binding.matchId !== meta.matchId || binding.cameraId !== by.slice(7) || timebaseId !== binding.timebaseId) return false;
+  if (!(await matches.summary(meta.matchId))) return false;
+  const raw = await minio.readFileIfExists(ografAuthorityKey(meta.matchId));
+  const authority = raw === null ? null : JSON.parse(raw);
+  if (!authority || authority.matchId !== meta.matchId || authority.cameraId !== binding.cameraId || authority.piId !== binding.piId || authority.timebaseId !== binding.timebaseId) return false;
+  const history = await readFilmOgrafHistory(id, meta.matchId);
+  const existing = history.find(item => item.id === event.id);
+  if (existing) return JSON.stringify(existing) === JSON.stringify(event);
+  if (history.some(item => item.type === 'final') || !(await observedTransition(id, meta, event))) return false;
+  await appendFilmOgrafEvent(id, meta.matchId, event);
+  return true;
+}
+
 export default async function ografCameraRoutes(app: FastifyInstance) {
   const store = new OgrafAuthorityStore(minio);
   const proofs = new OgrafPiProof();
   // Require a fresh proof after a server restart.
   const generations = new Map<string, number>();
-  const bindings = new Map<string, { matchId: string; cameraId: string; piId: string; timebaseId: string }>();
+  const bindings = bindingsFor(app);
   app.post<{ Params: { id: string }; Body: { piId?: unknown } }>('/api/streams/:id/ograf/challenge', async (request, reply) => {
     if (!(await requireBroadcasterAuth(request, reply))) return;
     const by = await broadcasterOf(request);

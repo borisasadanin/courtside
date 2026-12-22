@@ -21,6 +21,7 @@ import { saveStreamMetaSoon } from "../stream-meta-store.js";
 import { forgetLivePicture, recordingStopped, withLivePictures } from "../match-images.js";
 import { matches } from "../state.js";
 import { clubDate, type MatchSummary } from "../matches.js";
+import { saveConfirmedStopGraphic } from "./ograf-camera-routes.js";
 import { checkedTheme, firstGraphics, resolveGraphics, savedGraphics, THEMES, GRAPHIC_VERSION } from "../graphics.js";
 
 /** DVR playlist URL for a stream (relative path — frontend prepends API base). */
@@ -83,7 +84,7 @@ function eventTime(at: unknown, notBefore: string | undefined): string {
   return new Date(Math.min(time, now)).toISOString();
 }
 
-type CameraEvent = { at?: unknown; joinId?: unknown };
+type CameraEvent = { at?: unknown; joinId?: unknown; graphic?: unknown };
 
 /** A camera may be minutes ahead of or behind the server. Compare starts,
  * not clocks. Keep the timestamp fallback for older outboxes after a rejoin. */
@@ -1105,6 +1106,21 @@ export default async function streamRoutes(app: FastifyInstance): Promise<void> 
       }
 
       if (meta) {
+        if (request.body?.graphic !== undefined) {
+          // A slow or unavailable graphics store must not prevent stopping video.
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          try {
+            const saved = await Promise.race([
+              broadcasterOf(request).then(by => saveConfirmedStopGraphic(app, id, meta, by, request.body?.graphic)),
+              new Promise<false>(resolve => { timer = setTimeout(() => resolve(false), 2000); }),
+            ]);
+            if (!saved) request.log.warn({ streamId: id }, "Confirmed stop graphic could not be verified or saved in time");
+          } catch (err) {
+            request.log.warn(err, "Could not save confirmed stop graphic");
+          } finally {
+            if (timer) clearTimeout(timer);
+          }
+        }
         await stopStream(id, meta, request.log, "camera");
       } else {
         oscManager.streamEnded();
