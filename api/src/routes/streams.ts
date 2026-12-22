@@ -522,7 +522,7 @@ export default async function streamRoutes(app: FastifyInstance): Promise<void> 
         resumed: true,
         partNumber: meta.partNumber,
       };
-      return reply.code(200).send(info);
+      return reply.code(200).send({ ...info, cameraControlled: meta.graphics?.cameraControlled === true });
     }
 
     // "Fortsätt matchen" for a stream that has been ended since: a new one, of
@@ -657,7 +657,7 @@ export default async function streamRoutes(app: FastifyInstance): Promise<void> 
         request.log.error(err, "Failed to save VOD entry");
       });
 
-      return reply.code(201).send({ ...info, homeTeam, awayTeam, ...(match && { matchId: match.id }), partNumber: 1 });
+      return reply.code(201).send({ ...info, homeTeam, awayTeam, ...(match && { matchId: match.id }), partNumber: 1, cameraControlled: graphics?.cameraControlled === true });
     } catch (err) {
       request.log.error(err, "Failed to create stream");
       return reply.code(500).send({
