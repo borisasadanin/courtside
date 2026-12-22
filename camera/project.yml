@@ -29,6 +29,7 @@ targets:
     settings:
       base:
         INFOPLIST_KEY_NSCameraUsageDescription: "Kameran används för att sända och spela in matchen och för att skanna klubbens parningskod"
+        INFOPLIST_KEY_NSLocalNetworkUsageDescription: "Appen använder det lokala nätverket för att läsa matchklocka och resultat från din parkopplade Pi"
         INFOPLIST_KEY_NSMicrophoneUsageDescription: "Mikrofonen används för ljudet i sändningen och inspelningen"
         INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription: "Appen sparar en kopia av matchen i Bilder när du ber om det"
         INFOPLIST_KEY_UILaunchScreen_Generation: true
