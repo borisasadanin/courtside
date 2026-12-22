@@ -1,13 +1,18 @@
 import CoreMedia
 import VideoToolbox
 
-/// Isolated, per-frame H.264 experiment. Each call creates a session and therefore
-/// produces an independent frame; this is not intended as a production stream encoder.
-/// Invalid input, encoder errors, cancellation, or a two-second timeout return nil.
+/// Serial H.264 encoder that reuses its session until the image dimensions change.
 final class CameraGraphicEncoder {
     private let bitRate: Int
+    private let queue = DispatchQueue(label: "CameraGraphicEncoder")
+    private var session: VTCompressionSession?
+    private var dimensions: (Int, Int)?
 
     init(bitRate: Int) { self.bitRate = bitRate }
+
+    deinit {
+        if let session { VTCompressionSessionInvalidate(session) }
+    }
 
     func encode(_ input: CMSampleBuffer) async -> CMSampleBuffer? {
         guard bitRate > 0, CMSampleBufferDataIsReady(input),
@@ -21,35 +26,48 @@ final class CameraGraphicEncoder {
                 DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 2) {
                     result.finish(nil)
                 }
-                DispatchQueue.global(qos: .userInitiated).async { [bitRate] in
+                queue.async { [self] in
                     guard !result.finished else { return }
-                    var session: VTCompressionSession?
-                    let status = VTCompressionSessionCreate(
-                        allocator: kCFAllocatorDefault,
-                        width: Int32(CVPixelBufferGetWidth(image)), height: Int32(CVPixelBufferGetHeight(image)),
-                        codecType: kCMVideoCodecType_H264, encoderSpecification: nil,
-                        imageBufferAttributes: nil, compressedDataAllocator: nil,
-                        outputCallback: { refcon, _, status, flags, sample in
-                            guard let refcon else { return }
-                            let gate = Unmanaged<ResultGate>.fromOpaque(refcon).takeUnretainedValue()
-                            gate.finish(status == noErr && !flags.contains(.frameDropped) ? sample : nil)
-                        }, refcon: Unmanaged.passUnretained(result).toOpaque(), compressionSessionOut: &session)
-                    guard status == noErr, let session else { result.finish(nil); return }
-                    defer { VTCompressionSessionInvalidate(session) }
-                    guard VTSessionSetProperty(session, key: kVTCompressionPropertyKey_RealTime, value: kCFBooleanTrue) == noErr,
-                          VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AllowFrameReordering, value: kCFBooleanFalse) == noErr,
-                          VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AverageBitRate, value: bitRate as CFNumber) == noErr,
-                          VTCompressionSessionPrepareToEncodeFrames(session) == noErr,
-                          !result.finished else { result.finish(nil); return }
-                    let encodeStatus = VTCompressionSessionEncodeFrame(session, imageBuffer: image,
+                    let width = CVPixelBufferGetWidth(image), height = CVPixelBufferGetHeight(image)
+                    if dimensions?.0 != width || dimensions?.1 != height {
+                        if let session { VTCompressionSessionInvalidate(session) }
+                        session = nil
+                        dimensions = nil
+                    }
+                    if session == nil {
+                        var created: VTCompressionSession?
+                        let status = VTCompressionSessionCreate(
+                            allocator: kCFAllocatorDefault, width: Int32(width), height: Int32(height),
+                            codecType: kCMVideoCodecType_H264, encoderSpecification: nil,
+                            imageBufferAttributes: nil, compressedDataAllocator: nil,
+                            outputCallback: { _, frameRefcon, status, flags, sample in
+                                guard let frameRefcon else { return }
+                                let gate = Unmanaged<ResultGate>.fromOpaque(frameRefcon).takeUnretainedValue()
+                                gate.finish(status == noErr && !flags.contains(.frameDropped) ? sample : nil)
+                            }, refcon: nil, compressionSessionOut: &created)
+                        guard status == noErr, let created else { result.finish(nil); return }
+                        guard VTSessionSetProperty(created, key: kVTCompressionPropertyKey_RealTime, value: kCFBooleanTrue) == noErr,
+                              VTSessionSetProperty(created, key: kVTCompressionPropertyKey_AllowFrameReordering, value: kCFBooleanFalse) == noErr,
+                              VTSessionSetProperty(created, key: kVTCompressionPropertyKey_AverageBitRate, value: bitRate as CFNumber) == noErr,
+                              VTCompressionSessionPrepareToEncodeFrames(created) == noErr else {
+                            VTCompressionSessionInvalidate(created); result.finish(nil); return
+                        }
+                        session = created
+                        dimensions = (width, height)
+                    }
+                    guard !result.finished, let session else { return }
+                    let status = VTCompressionSessionEncodeFrame(session, imageBuffer: image,
                         presentationTimeStamp: CMSampleBufferGetPresentationTimeStamp(input),
                         duration: CMSampleBufferGetDuration(input), frameProperties: nil,
-                        sourceFrameRefcon: nil, infoFlagsOut: nil)
-                    guard encodeStatus == noErr else { result.finish(nil); return }
-                    guard VTCompressionSessionCompleteFrames(session, untilPresentationTimeStamp: .invalid) == noErr else {
-                        result.finish(nil); return
+                        sourceFrameRefcon: Unmanaged.passUnretained(result).toOpaque(), infoFlagsOut: nil)
+                    let completed = status == noErr ? VTCompressionSessionCompleteFrames(session, untilPresentationTimeStamp: .invalid) : status
+                    if completed != noErr {
+                        VTCompressionSessionInvalidate(session)
+                        self.session = nil
+                        dimensions = nil
                     }
-                    result.finish(nil)
+                    // CompleteFrames (or invalidation on error) drains callbacks before the gate is released.
+                    withExtendedLifetime(result) { result.finish(nil) }
                 }
             }
         } onCancel: { result.finish(nil) }

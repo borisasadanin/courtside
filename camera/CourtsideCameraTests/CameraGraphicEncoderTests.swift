@@ -18,13 +18,23 @@ final class CameraGraphicEncoderTests: XCTestCase {
         var input: CMSampleBuffer?
         XCTAssertEqual(CMSampleBufferCreateReadyWithImageBuffer(allocator: kCFAllocatorDefault, imageBuffer: image, formatDescription: try XCTUnwrap(format), sampleTiming: &timing, sampleBufferOut: &input), noErr)
         let raw = try XCTUnwrap(input)
-        let result = await CameraGraphicEncoder(bitRate: 500_000).encode(raw)
+        let encoder = CameraGraphicEncoder(bitRate: 500_000)
+        let result = await encoder.encode(raw)
         let encoded = try XCTUnwrap(result)
         let encodedFormat = try XCTUnwrap(CMSampleBufferGetFormatDescription(encoded))
         XCTAssertEqual(CMFormatDescriptionGetMediaSubType(encodedFormat), kCMVideoCodecType_H264)
         XCTAssertEqual(CMVideoFormatDescriptionGetDimensions(encodedFormat).width, 128)
         XCTAssertEqual(CMVideoFormatDescriptionGetDimensions(encodedFormat).height, 96)
         XCTAssertEqual(CMTimeCompare(CMSampleBufferGetPresentationTimeStamp(encoded), pts), 0)
+        for index in 1...3 {
+            let nextPTS = CMTimeAdd(pts, CMTime(value: Int64(index * 20), timescale: 600))
+            var nextTiming = CMSampleTimingInfo(duration: timing.duration, presentationTimeStamp: nextPTS, decodeTimeStamp: .invalid)
+            var nextInput: CMSampleBuffer?
+            XCTAssertEqual(CMSampleBufferCreateReadyWithImageBuffer(allocator: kCFAllocatorDefault, imageBuffer: image, formatDescription: try XCTUnwrap(format), sampleTiming: &nextTiming, sampleBufferOut: &nextInput), noErr)
+            let nextResult = await encoder.encode(try XCTUnwrap(nextInput))
+            let next = try XCTUnwrap(nextResult)
+            XCTAssertEqual(CMTimeCompare(CMSampleBufferGetPresentationTimeStamp(next), nextPTS), 0)
+        }
         let state = CameraScoreboardSEI.State(synced: false, away: false, home: nil, visitor: nil, period: nil, clock: nil, anchor: nil)
         let output = CameraScoreboardSample.inserting(state, into: encoded)
         XCTAssertFalse(output === encoded)
