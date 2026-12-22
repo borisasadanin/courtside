@@ -27,7 +27,7 @@ describe("measuring the result sponsor in the player", () => {
     page.hidden = false;
     vi.stubGlobal("document", page);
     vi.stubGlobal("window", { innerWidth: 640, innerHeight: 480, location: { href: "https://courtside.test/live" } });
-    vi.stubGlobal("getComputedStyle", (el) => ({ display: el.hidden ? "none" : "block", visibility: "visible", opacity: "1" }));
+    vi.stubGlobal("getComputedStyle", (el) => ({ display: el.hidden ? "none" : "block", visibility: "visible", opacity: el.opacity ?? "1" }));
     send = vi.fn().mockResolvedValue({ ok: true });
     vi.stubGlobal("fetch", send);
     fetchSurfaces.mockResolvedValue(response);
@@ -79,6 +79,46 @@ describe("measuring the result sponsor in the player", () => {
       await advance(11000);
     }
     expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it("counts across a format change using the same loaded row", async () => {
+    watcher = watchScoreboardSponsor({ stream: "live-1" }, onChange);
+    await advance(5000);
+    expect(send).not.toHaveBeenCalled();
+    await advance(1000);
+    watcher.setRow(row);
+    await advance(4000);
+    expect(send).toHaveBeenCalledTimes(1);
+    await advance(11000);
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["opacity", "display"])("restarts when animation hides the row via %s", async (property) => {
+    watcher = watchScoreboardSponsor({ stream: "live-1" }, onChange);
+    await advance(6000);
+    if (property === "opacity") row.opacity = "0";
+    else row.hidden = true;
+    await advance(250);
+    row.opacity = "1";
+    row.hidden = false;
+    await advance(9000);
+    expect(send).not.toHaveBeenCalled();
+    await advance(1250);
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it("starts a fresh exposure when the sponsor changes", async () => {
+    watcher = watchScoreboardSponsor({ stream: "live-1" }, onChange);
+    await advance(5000);
+    const replacement = { ...selected, id: "other", name: "Other", logoUrl: "/api/sponsor-logos/other" };
+    fetchSurfaces.mockResolvedValue({ surfaces: { scoreboard: [replacement] } });
+    row.hidden = true;
+    await advance(25000);
+    img.src = "https://courtside.test/api/sponsor-logos/other";
+    row.hidden = false;
+    await advance(10250);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(send.mock.calls[0][1].body)).toMatchObject({ sponsorId: "other" });
   });
 
   it.each([
