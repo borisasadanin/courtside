@@ -5,6 +5,7 @@ import { appendFilmOgrafEvent, readFilmOgrafHistory } from '../films.js';
 import { validateOgrafEvent } from '../ograf-events.js';
 import type { SegmentScoreboard } from '../scoreboard.js';
 import { OgrafAuthorityStore } from '../ograf-authority.js';
+import { OgrafPiProof } from '../ograf-pi-proof.js';
 
 export function hasSafeVideoFrame(record: SegmentScoreboard | undefined, time: number, duration: number): boolean {
   const anchor = record?.matchAnchors?.at(-1);
@@ -17,16 +18,30 @@ export function hasSafeVideoFrame(record: SegmentScoreboard | undefined, time: n
 
 export default async function ografCameraRoutes(app: FastifyInstance) {
   const store = new OgrafAuthorityStore(minio);
-  app.post<{ Params: { id: string }; Body: { piId?: unknown } }>('/api/streams/:id/ograf/authority', async (request, reply) => {
+  const proofs = new OgrafPiProof();
+  app.post<{ Params: { id: string }; Body: { piId?: unknown } }>('/api/streams/:id/ograf/challenge', async (request, reply) => {
     if (!(await requireBroadcasterAuth(request, reply))) return;
     const by = await broadcasterOf(request);
     const meta = streamMeta.get(request.params.id);
-    if (!by.startsWith('device:') || !meta || meta.stoppedAt || meta.cameraId !== by.slice(7)) {
+    if (!by.startsWith('device:') || !meta?.graphics?.cameraControlled || meta.stoppedAt || meta.cameraId !== by.slice(7)) return reply.code(403).send({ error: 'forbidden' });
+    const piId = request.body?.piId;
+    if (typeof piId !== 'string' || !piId.trim() || piId.length > 256) return reply.code(400).send({ error: 'invalid_pi_id' });
+    if (!meta.matchId || !(await matches.summary(meta.matchId))) return reply.code(400).send({ error: 'invalid_match' });
+    const nonce = proofs.issue(meta.matchId, by.slice(7), piId);
+    if (!nonce) return reply.code(403).send({ error: 'pi_not_provisioned' });
+    return reply.header('Cache-Control', 'no-store').send({ nonce, expiresInMs: 60000 });
+  });
+  app.post<{ Params: { id: string }; Body: { piId?: unknown; nonce?: unknown; payload?: unknown; signature?: unknown } }>('/api/streams/:id/ograf/authority', async (request, reply) => {
+    if (!(await requireBroadcasterAuth(request, reply))) return;
+    const by = await broadcasterOf(request);
+    const meta = streamMeta.get(request.params.id);
+    if (!by.startsWith('device:') || !meta?.graphics?.cameraControlled || meta.stoppedAt || meta.cameraId !== by.slice(7)) {
       return reply.code(403).send({ error: 'forbidden' });
     }
     const piId = request.body?.piId;
     if (typeof piId !== 'string' || !piId.trim() || piId.length > 256) return reply.code(400).send({ error: 'invalid_pi_id' });
     if (!meta.matchId || !(await matches.summary(meta.matchId))) return reply.code(400).send({ error: 'invalid_match' });
+    if (!proofs.consume(meta.matchId, by.slice(7), piId, request.body?.nonce, request.body?.payload, request.body?.signature)) return reply.code(403).send({ error: 'invalid_pi_proof' });
     const authority = await store.claim(meta.matchId, by.slice(7), piId);
     return reply.header('Cache-Control', 'no-store').send({ ...authority, controlling: authority.cameraId === by.slice(7) && authority.piId === piId });
   });
@@ -34,7 +49,7 @@ export default async function ografCameraRoutes(app: FastifyInstance) {
     if (!(await requireBroadcasterAuth(request, reply))) return;
     const by = await broadcasterOf(request);
     const meta = streamMeta.get(request.params.id);
-    if (!by.startsWith('device:') || !meta || meta.cameraId !== by.slice(7) || !meta.matchId) {
+    if (!by.startsWith('device:') || !meta?.graphics?.cameraControlled || meta.cameraId !== by.slice(7) || !meta.matchId) {
       return reply.code(403).send({ error: 'forbidden' });
     }
     const matchId = meta.matchId;
@@ -54,10 +69,10 @@ export default async function ografCameraRoutes(app: FastifyInstance) {
       if (JSON.stringify(existing) !== JSON.stringify(event)) return reply.code(409).send({ error: 'event_id_conflict' });
       return reply.send({ id: existing.id, ...(existing.type !== 'close' && { endsAtMs: existing.matchTimeMs + (existing.durationMs ?? 5000) }) });
     }
-    if (meta.stoppedAt || meta.pausedAt) return reply.code(409).send({ error: 'match_not_playing' });
+    if (meta.stoppedAt || meta.pausedAt || history.some(item => item.type === 'final')) return reply.code(409).send({ error: 'match_not_playing' });
     if (event.type === 'close') {
       const target = history.find((item) => item.id === event.targetId);
-      if (!target || target.type === 'close' || target.cameraId !== event.cameraId || event.matchTimeMs < target.matchTimeMs) {
+      if (!target || (target.type !== 'show-panel' && target.type !== 'show-scoreboard') || target.cameraId !== event.cameraId || event.matchTimeMs < target.matchTimeMs) {
         return reply.code(400).send({ error: 'invalid_target' });
       }
     } else {
