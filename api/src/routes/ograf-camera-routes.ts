@@ -65,9 +65,11 @@ export default async function ografCameraRoutes(app: FastifyInstance) {
     const piId = request.body?.piId;
     if (typeof piId !== 'string' || !piId.trim() || piId.length > 256) return reply.code(400).send({ error: 'invalid_pi_id' });
     if (!meta.matchId || !(await matches.summary(meta.matchId))) return reply.code(400).send({ error: 'invalid_match' });
-    if (!proofs.consume(meta.matchId, by.slice(7), piId, request.body?.nonce, request.body?.payload, request.body?.signature)) return reply.code(403).send({ error: 'invalid_pi_proof' });
-    const authority = await store.claim(meta.matchId, by.slice(7), piId);
-    return reply.header('Cache-Control', 'no-store').send({ ...authority, controlling: authority.cameraId === by.slice(7) && authority.piId === piId });
+    const sample = proofs.verified(meta.matchId, by.slice(7), piId, request.body?.nonce, request.body?.payload, request.body?.signature);
+    if (!sample || typeof sample.timebaseId !== 'string' || !sample.timebaseId.trim() || sample.timebaseId.length > 256 || !Number.isSafeInteger(sample.sampleTimeMs) || (sample.sampleTimeMs as number) < 0 || !Number.isSafeInteger(sample.replyTimeMs) || (sample.replyTimeMs as number) < (sample.sampleTimeMs as number)) return reply.code(403).send({ error: 'invalid_pi_proof' });
+    const authority = await store.claim(meta.matchId, by.slice(7), piId, { timebaseId: sample.timebaseId, originSampleTimeMs: sample.sampleTimeMs as number });
+    const mapped = authority.piId === piId && authority.timebaseId === sample.timebaseId && Number.isSafeInteger(authority.originSampleTimeMs);
+    return reply.header('Cache-Control', 'no-store').send({ ...authority, controlling: mapped && authority.cameraId === by.slice(7), timeMappingAvailable: mapped });
   });
   app.post<{ Params: { id: string }; Body: unknown }>('/api/streams/:id/ograf/events', async (request, reply) => {
     if (!(await requireBroadcasterAuth(request, reply))) return;

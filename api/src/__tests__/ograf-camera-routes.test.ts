@@ -50,7 +50,7 @@ it('binds commands to the proven camera, acknowledges duplicates and accepts onl
     expect((await send('challenge', { piId: 'board' }, 'primary', null)).statusCode).toBe(401);
     expect((await send('authority', { piId: 'board' })).statusCode).toBe(403);
     const { nonce } = (await send('challenge', { piId: 'board' })).json();
-    const signed = Buffer.from(JSON.stringify({ version: 1, nonce, deviceId: 'board' }));
+    const signed = Buffer.from(JSON.stringify({ version: 1, nonce, deviceId: 'board', timebaseId: 'boot', sampleTimeMs: 1000, replyTimeMs: 1010 }));
     const proof = { piId: 'board', nonce, payload: signed.toString('base64'), signature: sign(null, signed, privateKey).toString('base64') };
     expect((await send('authority', proof, 'secondary', 'two')).statusCode).toBe(403);
     expect((await send('authority', proof)).json().controlling).toBe(true);

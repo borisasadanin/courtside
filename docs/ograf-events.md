@@ -4,6 +4,10 @@ Samordningskontrakt, version 1, valideras och lagras av servern.
 
 Varje händelse har `version: 1`, ett unikt `id`, `matchId`, `cameraId`, `type` och `matchTimeMs`: en ändlig, icke-negativ tid i millisekunder på matchens gemensamma tidslinje. Kameraidentiteten beskriver källan; olika kameror för samma match använder samma matchtidsreferens. Serverns mottagningstid är endast diagnostik och får aldrig ersätta `matchTimeMs`. Utan säker mappning från kameratid till matchtid ska en händelse inte publiceras som synkroniserad.
 
+## Gemensamt tidsankare
+
+Matchens ankare är `piId`, `timebaseId` och `originSampleTimeMs` från det första verifierade, signerade Pi-svaret. Matchtid är Pi:ns monotona tid minus `originSampleTimeMs`; alla kameror måste använda samma ankare. Serverns mottagningstid används aldrig som ersättning. En annan Pi eller tidsbas saknar säker mappning och får inte publicera synkroniserad matchtid.
+
 `type` är `show-panel`, `show-scoreboard` eller `close`. En visning har `durationMs`, en ändlig positiv varaktighet i millisekunder; utelämnad varaktighet betyder 5000 ms. `close` har `targetId`, identiteten på den visning som avslutas. Stopp av en äldre visning får inte påverka en senare aktivering. Paus, timeout och bekräftat matchslut avslutar aktiv manuell visning permanent; återstart återaktiverar den inte. Avslutsorsak kan härledas från matchövergången respektive `close` eller tidsgränsen.
 
 ```json

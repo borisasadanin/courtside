@@ -15,19 +15,23 @@ export class OgrafPiProof {
   }
 
   consume(matchId: string, cameraId: string, piId: string, nonce: unknown, payload: unknown, signature: unknown): boolean {
-    if (typeof nonce !== 'string') return false;
+    return this.verified(matchId, cameraId, piId, nonce, payload, signature) !== null;
+  }
+
+  verified(matchId: string, cameraId: string, piId: string, nonce: unknown, payload: unknown, signature: unknown): Record<string, unknown> | null {
+    if (typeof nonce !== 'string') return null;
     const challenge = this.challenges.get(nonce);
-    if (!challenge || challenge.matchId !== matchId || challenge.cameraId !== cameraId || challenge.piId !== piId) return false;
+    if (!challenge || challenge.matchId !== matchId || challenge.cameraId !== cameraId || challenge.piId !== piId) return null;
     this.challenges.delete(nonce);
-    if (challenge.expires <= Date.now() || typeof payload !== 'string' || typeof signature !== 'string' || payload.length > 16384 || signature.length > 256) return false;
+    if (challenge.expires <= Date.now() || typeof payload !== 'string' || typeof signature !== 'string' || payload.length > 16384 || signature.length > 256) return null;
     try {
       const bytes = Buffer.from(payload, 'base64');
       const sig = Buffer.from(signature, 'base64');
-      if (bytes.toString('base64') !== payload || sig.toString('base64') !== signature || sig.length !== 64) return false;
+      if (bytes.toString('base64') !== payload || sig.toString('base64') !== signature || sig.length !== 64) return null;
       const data = JSON.parse(bytes.toString('utf8'));
       const key = this.key(piId);
-      return !!key && data.version === 1 && data.nonce === nonce && data.deviceId === piId && verify(null, bytes, key, sig);
-    } catch { return false; }
+      return key && data.version === 1 && data.nonce === nonce && data.deviceId === piId && verify(null, bytes, key, sig) ? data : null;
+    } catch { return null; }
   }
 
   private key(piId: string) {
