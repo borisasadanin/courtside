@@ -63,6 +63,28 @@ final class CameraPiPairing {
         if let data = try storage.read() { state = try JSONDecoder().decode(CameraPiPairingState.self, from: data) }
         else { state = CameraPiPairingState() }
     }
+    /// Versioned public provisioning data. Credentials are never accepted from QR.
+    static func parseQR(_ payload: String) throws -> CameraPiDevice {
+        struct Code: Decodable {
+            let version: Int
+            let deviceID: String
+            let name: String
+            let publicKey: Data
+            let wifiURL: URL
+        }
+        guard let data = payload.data(using: .utf8), data.count <= 4096,
+              let code = try? JSONDecoder().decode(Code.self, from: data), code.version == 1,
+              !code.deviceID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              !code.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              code.wifiURL.scheme?.lowercased() == "https", code.wifiURL.host != nil,
+              code.wifiURL.user == nil, code.wifiURL.password == nil,
+              code.wifiURL.query == nil, code.wifiURL.fragment == nil,
+              (try? Curve25519.Signing.PublicKey(rawRepresentation: code.publicKey)) != nil else {
+            throw CameraPiPairingError.invalidDevice
+        }
+        return CameraPiDevice(deviceID: code.deviceID, name: code.name, publicKey: code.publicKey,
+                              wifiURL: code.wifiURL, bluetoothID: nil, credential: nil)
+    }
     var selected: CameraPiDevice? { state.devices.first { $0.deviceID == state.selectedID } }
     private func save(_ next: CameraPiPairingState) throws {
         try storage.write(JSONEncoder().encode(next))

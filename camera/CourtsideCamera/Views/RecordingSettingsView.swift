@@ -114,6 +114,7 @@ struct RecordingSettingsView: View {
                             .font(.caption)
                             .foregroundColor(.white.opacity(0.6))
                     }
+                    NavigationLink("Resultattavlans Pi") { CameraPiSettingsView() }
                     PasscodeNote()
                 }
                 .foregroundColor(.white)
