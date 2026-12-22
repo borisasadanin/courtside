@@ -1,10 +1,10 @@
 import type { FastifyInstance } from 'fastify';
 import { broadcasterOf, requireBroadcasterAuth } from '../auth.js';
-import { collectors, matches, minio, streamMeta } from '../state.js';
+import { collectors, matches, minio, streamMeta, type StreamMeta } from '../state.js';
 import { appendFilmOgrafEvent, readFilmOgrafHistory } from '../films.js';
-import { validateOgrafEvent } from '../ograf-events.js';
-import type { SegmentScoreboard } from '../scoreboard.js';
-import { OgrafAuthorityStore } from '../ograf-authority.js';
+import { validateOgrafEvent, type OgrafEvent } from '../ograf-events.js';
+import { readScoreboard, type SegmentScoreboard } from '../scoreboard.js';
+import { OgrafAuthorityStore, ografAuthorityKey } from '../ograf-authority.js';
 import { OgrafPiProof } from '../ograf-pi-proof.js';
 
 export function hasSafeVideoFrame(record: SegmentScoreboard | undefined, time: number, duration: number): boolean {
@@ -14,6 +14,30 @@ export function hasSafeVideoFrame(record: SegmentScoreboard | undefined, time: n
   const values: Record<string, unknown> = {};
   for (const [at, name, value] of record.changes) if (at <= anchor[0]) values[name] = value;
   return values.synced === true && typeof values.own === 'number' && typeof values.opponent === 'number';
+}
+
+function isShow(event: OgrafEvent): event is OgrafEvent & { type: 'show-panel' | 'show-scoreboard' } {
+  return event.type === 'show-panel' || event.type === 'show-scoreboard';
+}
+
+function acknowledgement(event: OgrafEvent) {
+  return { id: event.id, ...(isShow(event) && { endsAtMs: event.matchTimeMs + (event.durationMs ?? 5000) }) };
+}
+
+/** Tie phase changes to the actual part being paused, resumed or stopped. */
+async function observedTransition(id: string, meta: StreamMeta, event: OgrafEvent): Promise<boolean> {
+  const pause = meta.pauses?.at(-1);
+  const beginning = event.type === 'resume' || event.type === 'first-frame';
+  if (event.type === 'pause' || event.type === 'timeout') {
+    if (!meta.pausedAt || meta.stoppedAt || meta.pauseType !== (event.type === 'pause' ? 'period' : 'timeout')) return false;
+  } else if (beginning) {
+    if (!pause?.resumedAt || meta.pausedAt || meta.stoppedAt || pause.n + 1 !== meta.partNumber) return false;
+  }
+  const current = collectors.get(id)?.getScoreboard();
+  const records = current?.length ? current : await readScoreboard(minio, id, meta.partNumber);
+  const anchor = beginning ? records[0]?.matchAnchors?.[0] : records.at(-1)?.matchAnchors?.at(-1);
+  if (!anchor || anchor[1] === null) return false;
+  return Math.abs(event.matchTimeMs - anchor[1]) <= (beginning ? 1000 : 2000);
 }
 
 export default async function ografCameraRoutes(app: FastifyInstance) {
@@ -54,33 +78,37 @@ export default async function ografCameraRoutes(app: FastifyInstance) {
     }
     const matchId = meta.matchId;
     if (!(await matches.summary(matchId))) return reply.code(400).send({ error: 'invalid_match' });
-    const raw = await minio.readFileIfExists(`config/ograf-authority/${encodeURIComponent(matchId)}.json`);
+    const raw = await minio.readFileIfExists(ografAuthorityKey(matchId));
     const authority = raw === null ? null : JSON.parse(raw);
     if (!authority || authority.matchId !== matchId || authority.cameraId !== by.slice(7)) {
       return reply.code(403).send({ error: 'forbidden' });
     }
     const event = validateOgrafEvent(request.body, matchId);
-    if (!event || !['show-panel', 'show-scoreboard', 'close'].includes(event.type) || event.cameraId !== by.slice(7)) {
+    if (!event || event.cameraId !== by.slice(7)) {
       return reply.code(400).send({ error: 'invalid_event' });
     }
     const history = await readFilmOgrafHistory(request.params.id, matchId);
     const existing = history.find((item) => item.id === event.id);
     if (existing) {
       if (JSON.stringify(existing) !== JSON.stringify(event)) return reply.code(409).send({ error: 'event_id_conflict' });
-      return reply.send({ id: existing.id, ...(existing.type !== 'close' && { endsAtMs: existing.matchTimeMs + (existing.durationMs ?? 5000) }) });
+      return reply.send(acknowledgement(existing));
     }
-    if (meta.stoppedAt || meta.pausedAt || history.some(item => item.type === 'final')) return reply.code(409).send({ error: 'match_not_playing' });
+    if (history.some(item => item.type === 'final') || ((isShow(event) || event.type === 'close') && (meta.stoppedAt || meta.pausedAt))) {
+      return reply.code(409).send({ error: 'match_not_playing' });
+    }
     if (event.type === 'close') {
       const target = history.find((item) => item.id === event.targetId);
-      if (!target || (target.type !== 'show-panel' && target.type !== 'show-scoreboard') || target.cameraId !== event.cameraId || event.matchTimeMs < target.matchTimeMs) {
+      if (!target || !isShow(target) || target.cameraId !== event.cameraId || event.matchTimeMs < target.matchTimeMs) {
         return reply.code(400).send({ error: 'invalid_target' });
       }
-    } else {
+    } else if (isShow(event)) {
       const records = collectors.get(request.params.id)?.getScoreboard() ?? [];
       const record = records.at(-1);
       if (!hasSafeVideoFrame(record, event.matchTimeMs, event.durationMs ?? 5000)) {
         return reply.code(409).send({ error: 'unsynced_or_unsafe_score' });
       }
+    } else if (!await observedTransition(request.params.id, meta, event)) {
+      return reply.code(409).send({ error: 'unverified_transition' });
     }
     try {
       await appendFilmOgrafEvent(request.params.id, matchId, event);
@@ -88,7 +116,7 @@ export default async function ografCameraRoutes(app: FastifyInstance) {
       if (err instanceof Error && err.message === 'OGraf event id already exists') return reply.code(409).send({ error: 'event_id_conflict' });
       throw err;
     }
-    return reply.send({ id: event.id, ...(event.type !== 'close' && { endsAtMs: event.matchTimeMs + (event.durationMs ?? 5000) }) });
+    return reply.send(acknowledgement(event));
   });
 
 }

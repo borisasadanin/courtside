@@ -1,0 +1,73 @@
+import { generateKeyPairSync, sign } from 'node:crypto';
+import Fastify from 'fastify';
+import { expect, it, vi } from 'vitest';
+
+const fixture = vi.hoisted(() => ({
+  objects: new Map<string, string>(),
+  events: [] as { id: string }[],
+  streams: new Map<string, object>(),
+  picture: { file: 'p1_a.ts', last: 1, matchAnchors: [[1, 12000]], changes: [[0, 'own', 0], [0, 'opponent', 8], [0, 'synced', true]] },
+}));
+
+vi.mock('../auth.js', () => ({
+  requireBroadcasterAuth: async (request: { headers: Record<string, unknown> }, reply: { code: (status: number) => { send: () => void } }) => {
+    if (typeof request.headers['x-fixture-camera'] === 'string') return true;
+    reply.code(401).send();
+    return false;
+  },
+  broadcasterOf: async (request: { headers: Record<string, string> }) => `device:${request.headers['x-fixture-camera']}`,
+}));
+
+vi.mock('../state.js', () => ({
+  streamMeta: fixture.streams,
+  collectors: { get: () => ({ getScoreboard: () => [fixture.picture] }) },
+  matches: { summary: async (id: string) => id === 'match' ? { id } : null },
+  minio: {
+    readFileIfExists: async (key: string) => fixture.objects.get(key) ?? null,
+    uploadBuffer: async (key: string, body: string) => { fixture.objects.set(key, body); },
+  },
+}));
+
+vi.mock('../films.js', () => ({
+  readFilmOgrafHistory: async () => [...fixture.events],
+  appendFilmOgrafEvent: async (_streamId: string, _matchId: string, event: { id: string }) => { fixture.events.push(event); },
+}));
+
+import ografCameraRoutes from '../routes/ograf-camera-routes.js';
+
+it('binds commands to the proven camera, acknowledges duplicates and accepts only a timed, confirmed end', async () => {
+  const app = Fastify();
+  const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+  vi.stubEnv('OGRAF_PI_PUBLIC_KEYS', JSON.stringify({ board: publicKey.export({ type: 'spki', format: 'pem' }) }));
+  fixture.streams.set('primary', { matchId: 'match', cameraId: 'one', graphics: { cameraControlled: true }, partNumber: 1 });
+  fixture.streams.set('secondary', { matchId: 'match', cameraId: 'two', graphics: { cameraControlled: true }, partNumber: 1 });
+  await app.register(ografCameraRoutes);
+  const send = (action: string, payload: object, stream = 'primary', camera: string | null = 'one') => app.inject({
+    method: 'POST', url: `/api/streams/${stream}/ograf/${action}`, payload,
+    ...(camera && { headers: { 'x-fixture-camera': camera } }),
+  });
+  try {
+    expect((await send('challenge', { piId: 'board' }, 'primary', null)).statusCode).toBe(401);
+    expect((await send('authority', { piId: 'board' })).statusCode).toBe(403);
+    const { nonce } = (await send('challenge', { piId: 'board' })).json();
+    const signed = Buffer.from(JSON.stringify({ version: 1, nonce, deviceId: 'board' }));
+    const proof = { piId: 'board', nonce, payload: signed.toString('base64'), signature: sign(null, signed, privateKey).toString('base64') };
+    expect((await send('authority', proof, 'secondary', 'two')).statusCode).toBe(403);
+    expect((await send('authority', proof)).json().controlling).toBe(true);
+    expect((await send('authority', proof)).statusCode).toBe(403);
+
+    const show = { version: 1, id: 'show', matchId: 'match', cameraId: 'one', type: 'show-panel', matchTimeMs: 12000 };
+    expect((await send('events', { ...show, cameraId: 'two' }, 'secondary', 'two')).statusCode).toBe(403);
+    expect((await send('events', show)).json()).toEqual({ id: 'show', endsAtMs: 17000 });
+    expect((await send('events', { ...show, unrelated: 'discarded' })).json()).toEqual({ id: 'show', endsAtMs: 17000 });
+    expect(fixture.events).toEqual([show]);
+    const final = { ...show, id: 'final', type: 'final' };
+    expect((await send('events', final)).statusCode).toBe(400);
+    expect((await send('events', { ...final, reason: 'confirmed', matchTimeMs: 24000 })).statusCode).toBe(409);
+    expect((await send('events', { ...final, reason: 'confirmed' })).json()).toEqual({ id: 'final' });
+    expect((await send('events', { ...show, id: 'reopen' })).statusCode).toBe(409);
+  } finally {
+    await app.close();
+    vi.unstubAllEnvs();
+  }
+});

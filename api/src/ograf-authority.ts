@@ -5,13 +5,17 @@ interface Storage {
   uploadBuffer(key: string, body: string, contentType: string): Promise<void>;
 }
 
+export function ografAuthorityKey(matchId: string): string {
+  return `config/ograf-authority/${encodeURIComponent(matchId)}.json`;
+}
+
 export class OgrafAuthorityStore {
   private pending = new Map<string, Promise<unknown>>();
   constructor(private storage: Storage) {}
   async claim(matchId: string, cameraId: string, piId: string): Promise<OgrafAuthority> {
     const previous = this.pending.get(matchId) ?? Promise.resolve();
     const next = previous.catch(() => {}).then(async () => {
-      const key = `config/ograf-authority/${encodeURIComponent(matchId)}.json`;
+      const key = ografAuthorityKey(matchId);
       const raw = await this.storage.readFileIfExists(key);
       if (raw !== null) {
         const saved: OgrafAuthority = JSON.parse(raw);
