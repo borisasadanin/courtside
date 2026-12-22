@@ -56,11 +56,22 @@ it('binds commands to the proven camera, acknowledges duplicates and accepts onl
     expect((await send('authority', proof)).json().controlling).toBe(true);
     expect((await send('authority', proof)).statusCode).toBe(403);
 
-    const show = { version: 1, id: 'show', matchId: 'match', cameraId: 'one', type: 'show-panel', matchTimeMs: 12000 };
+    const secondaryNonce = (await send('challenge', { piId: 'board' }, 'secondary', 'two')).json().nonce;
+    const secondarySigned = Buffer.from(JSON.stringify({ version: 1, nonce: secondaryNonce, deviceId: 'board', timebaseId: 'boot', sampleTimeMs: 1000, replyTimeMs: 1010 }));
+    const secondaryProof = { piId: 'board', nonce: secondaryNonce, payload: secondarySigned.toString('base64'), signature: sign(null, secondarySigned, privateKey).toString('base64') };
+    expect((await send('authority', secondaryProof, 'secondary', 'two')).json().controlling).toBe(false);
+
+    const show = { version: 1, id: 'show', matchId: 'match', cameraId: 'one', type: 'show-panel', matchTimeMs: 12000, timebaseId: 'boot' };
     expect((await send('events', { ...show, cameraId: 'two' }, 'secondary', 'two')).statusCode).toBe(403);
+    expect((await send('events', { ...show, timebaseId: 'wrong' })).statusCode).toBe(403);
+    expect((await send('events', { ...show, timebaseId: undefined })).statusCode).toBe(403);
+    const restarted = Fastify();
+    await restarted.register(ografCameraRoutes);
+    expect((await restarted.inject({ method: 'POST', url: '/api/streams/primary/ograf/events', headers: { 'x-fixture-camera': 'one' }, payload: show })).statusCode).toBe(403);
+    await restarted.close();
     expect((await send('events', show)).json()).toEqual({ id: 'show', endsAtMs: 17000 });
     expect((await send('events', { ...show, unrelated: 'discarded' })).json()).toEqual({ id: 'show', endsAtMs: 17000 });
-    expect(fixture.events).toEqual([show]);
+    expect(fixture.events).toEqual([expect.not.objectContaining({ timebaseId: 'boot' })]);
     const final = { ...show, id: 'final', type: 'final' };
     expect((await send('events', final)).statusCode).toBe(400);
     expect((await send('events', { ...final, reason: 'confirmed', matchTimeMs: 24000 })).statusCode).toBe(409);

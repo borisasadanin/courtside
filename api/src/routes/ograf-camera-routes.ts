@@ -43,6 +43,9 @@ async function observedTransition(id: string, meta: StreamMeta, event: OgrafEven
 export default async function ografCameraRoutes(app: FastifyInstance) {
   const store = new OgrafAuthorityStore(minio);
   const proofs = new OgrafPiProof();
+  // Require a fresh proof after a server restart.
+  const generations = new Map<string, number>();
+  const bindings = new Map<string, { matchId: string; cameraId: string; piId: string; timebaseId: string }>();
   app.post<{ Params: { id: string }; Body: { piId?: unknown } }>('/api/streams/:id/ograf/challenge', async (request, reply) => {
     if (!(await requireBroadcasterAuth(request, reply))) return;
     const by = await broadcasterOf(request);
@@ -67,8 +70,14 @@ export default async function ografCameraRoutes(app: FastifyInstance) {
     if (!meta.matchId || !(await matches.summary(meta.matchId))) return reply.code(400).send({ error: 'invalid_match' });
     const sample = proofs.verified(meta.matchId, by.slice(7), piId, request.body?.nonce, request.body?.payload, request.body?.signature);
     if (!sample || typeof sample.timebaseId !== 'string' || !sample.timebaseId.trim() || sample.timebaseId.length > 256 || !Number.isSafeInteger(sample.sampleTimeMs) || (sample.sampleTimeMs as number) < 0 || !Number.isSafeInteger(sample.replyTimeMs) || (sample.replyTimeMs as number) < (sample.sampleTimeMs as number)) return reply.code(403).send({ error: 'invalid_pi_proof' });
+    const generation = (generations.get(request.params.id) ?? 0) + 1;
+    generations.set(request.params.id, generation);
+    bindings.delete(request.params.id);
     const authority = await store.claim(meta.matchId, by.slice(7), piId, { timebaseId: sample.timebaseId, originSampleTimeMs: sample.sampleTimeMs as number });
     const mapped = authority.piId === piId && authority.timebaseId === sample.timebaseId && Number.isSafeInteger(authority.originSampleTimeMs);
+    if (mapped && authority.cameraId === by.slice(7) && generations.get(request.params.id) === generation) {
+      bindings.set(request.params.id, { matchId: meta.matchId, cameraId: by.slice(7), piId, timebaseId: sample.timebaseId });
+    }
     return reply.header('Cache-Control', 'no-store').send({ ...authority, controlling: mapped && authority.cameraId === by.slice(7), timeMappingAvailable: mapped });
   });
   app.post<{ Params: { id: string }; Body: unknown }>('/api/streams/:id/ograf/events', async (request, reply) => {
@@ -85,6 +94,12 @@ export default async function ografCameraRoutes(app: FastifyInstance) {
     if (!authority || authority.matchId !== matchId || authority.cameraId !== by.slice(7)) {
       return reply.code(403).send({ error: 'forbidden' });
     }
+    const binding = bindings.get(request.params.id);
+    const timebaseId = (request.body && typeof request.body === 'object' && !Array.isArray(request.body))
+      ? (request.body as Record<string, unknown>).timebaseId : undefined;
+    if (!binding || binding.matchId !== matchId || binding.cameraId !== by.slice(7) ||
+        binding.piId !== authority.piId || binding.timebaseId !== authority.timebaseId ||
+        timebaseId !== binding.timebaseId) return reply.code(403).send({ error: 'invalid_timebase' });
     const event = validateOgrafEvent(request.body, matchId);
     if (!event || event.cameraId !== by.slice(7)) {
       return reply.code(400).send({ error: 'invalid_event' });
