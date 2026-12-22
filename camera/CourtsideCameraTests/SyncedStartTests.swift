@@ -109,7 +109,8 @@ final class SyncedStartTests: XCTestCase {
 
         let mixer = MediaMixer(captureSessionMode: .manual)
         await mixer.startRunning()
-        let feeder = Task.detached { try await Self.feed(mixer, videoDelay: delay, audioFrom: audioFrom) }
+        let graphic = environment["GRAF_RTMP"] == nil ? nil : CameraGraphicCapture()
+        let feeder = Task.detached { try await Self.feed(mixer, videoDelay: delay, audioFrom: audioFrom, graphic: graphic) }
         // The camera and the microphone are running before the broadcast starts.
         try await Task.sleep(for: .seconds(delay + 0.5))
 
@@ -117,7 +118,7 @@ final class SyncedStartTests: XCTestCase {
         let stream = RTMPStream(connection: connection)
         try await stream.setVideoSettings(StreamQuality.low.videoCodecSettings)
         try await stream.setAudioSettings(StreamQuality.low.audioCodecSettings)
-        let output = SyncedStreamOutput(stream: stream)
+        let output = SyncedStreamOutput(stream: stream, graphicCapture: graphic, bitrate: 1_000_000)
         if bypass { await mixer.addOutput(stream) } else { await mixer.addOutput(output) }
         _ = try await connection.connect("rtmp://127.0.0.1:\(port)/live")
         if !bypass { await output.prime() }
@@ -131,7 +132,7 @@ final class SyncedStartTests: XCTestCase {
         await mixer.stopRunning()
     }
 
-    private static func feed(_ mixer: MediaMixer, videoDelay: Double, audioFrom: Double) async throws {
+    private static func feed(_ mixer: MediaMixer, videoDelay: Double, audioFrom: Double, graphic: CameraGraphicCapture?) async throws {
         let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1)!
         let origin = CMClockGetTime(CMClockGetHostTimeClock()).seconds
         func now() -> Double { CMClockGetTime(CMClockGetHostTimeClock()).seconds - origin }
@@ -139,7 +140,25 @@ final class SyncedStartTests: XCTestCase {
         let black = makeFrame(luma: 16), white = makeFrame(luma: 235)
 
         var frame = 0, block = 0
+        var receiver = CameraPiReceiver()
+        receiver.select(deviceID: "pi")
+        receiver.use(.wifi)
+        let authority = CameraGraphicAuthority(matchId: "match", cameraId: "camera", piId: "pi", timebaseId: "boot", originSampleTimeMs: 0, controlling: true, timeMappingAvailable: true)
+        var sampleID = 0
+        var lastUpdate = 0.0
         while now() < 12 {
+            let host = CMClockGetTime(CMClockGetHostTimeClock()).seconds
+            if let graphic, host - lastUpdate >= 0.2 {
+                sampleID += 1
+                let ms = Int64((host - origin + 10) * 1000)
+                let json = """
+                {"version":1,"nonce":"n","deviceId":"pi","timebaseId":"boot","sampleId":\(sampleID),"sampleTimeMs":\(ms),"replyTimeMs":\(ms),"home":{"value":0,"sinceMs":0},"away":{"value":8,"sinceMs":0},"period":{"value":2,"sinceMs":0},"clock":{"hundredths":5950,"direction":0,"step":1,"sinceMs":0}}
+                """
+                let sample = try JSONDecoder().decode(CameraPiSample.self, from: Data(json.utf8))
+                _ = receiver.receive(.init(sample: sample, sent: host - 0.002, received: host), via: .wifi)
+                graphic.update(CameraGraphicTiming(authority: authority, receiver: receiver, now: host))
+                lastUpdate = host
+            }
             while (Double(block) + 1) * 1024 / 48_000 <= now() {
                 let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1024)!
                 buffer.frameLength = 1024
