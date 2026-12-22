@@ -42,6 +42,10 @@ Varje inspelning mappar sin egen bildtid till matchtiden. Pi:ns epoch och avläs
 
 Pi:n inventerades via etablerad SSH-anslutning den 22 december. Avläsaren kör och har en befintlig lokal konfigurationssida med kod och sessionskaka. Dess statusgränssnitt är HTTP och skiljer sig från kontraktet ovan. Nytt gränssnitt, BLE och parkoppling testas först med provdata. Fysisk Wi-Fi/BLE-övergång, bildsynk, automatiskt återval och två kamerors behörighet kräver det separata Pi-programmet, två telefoner och en avskild provmiljö.
 
+## Bekräfta rollen i Courtside
+
+En installation kan ge Courtside en map från Pi-id till publika Ed25519-nycklar som PEM genom `OGRAF_PI_PUBLIC_KEYS`. För varje anspråk hämtar den autentiserade kameran `POST /api/streams/:id/ograf/challenge` med valt `piId`. Den frågar Pi:n med exakt serverns `nonce` och skickar `piId`, `nonce`, `payload` och `signature` till `POST /api/streams/:id/ograf/authority`. Utmaningen är giltig i en minut och gäller en kamera, match och Pi. Serverns kvitto med `controlling` avgör vad spelaren får ta emot från kameran och vad kameravyn visar.
+
 ## Föreslaget BLE-GATT-kontrakt (#403)
 
 Detta är ett kontrakt för samordning med det separata Pi-projektet, inte ett påstående om att Pi:n redan stöder det. Tjänsten har UUID `9A82F100-3C20-4D57-AF03-3B9E6C17A001`. Karaktäristiken `9A82F101-3C20-4D57-AF03-3B9E6C17A001` tar emot exakt 16 nya slumpbyte med write-with-response. Därefter läses `9A82F102-3C20-4D57-AF03-3B9E6C17A001`: UTF-8 JSON-envelope med Base64-fälten `payload` och `signature`, identisk med Wi-Fi. Payloadens `nonce` är Base64 av de 16 byten. Läsningen måste stödja hela JSON-svaret, inklusive GATT:s långa läsning. Pi:n måste isolera utmaning och svar per anslutning.

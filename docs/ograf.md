@@ -32,6 +32,8 @@ Vid varje tidpunkt väljer spelaren en tavla. Reklam döljer alla tavlor. Slutre
 
 Fem sekunder är förvalet för varje manuell typ och för väntan efter första återupptagna matchbild. Slutbildens tio sekunder är beslutad tid. Högst två sekunders tolerans vid läsfel och en sekunds stabil återkomst är provvärden som ska mätas i hall. Noll poäng och en stoppad klocka är giltiga värden. Automatisk och exklusiv Platinum-sponsring följer aktuellt avtal även vid repris. Statistiken kräver minst tio sammanhängande synliga sekunder.
 
+Under [verifiering av kamerastyrning](ograf-kamera-verifiering.md) finns status per ärende och kvarvarande prov för #393.
+
 ## Aktivera och återställa
 
 1. Bygg webb och API från samma version. Behåll katalogen `web/modules` vid körning av API:t, som delar temakatalogen med webben.
@@ -77,7 +79,7 @@ Tidpunkten följer filmen vid paus, spolning och ordinarie HLS-repris. En marker
 
 ## Sponsring
 
-Under **Hantera → Sponsring** aktiveras ytan ”Resultatet presenteras av …” och läggs till i önskat paket. Ytan är från början av och ingår inte automatiskt ens i Platinum. Välj en aktiv sponsor med uppladdad logotyp. Prova Klassisk eller Premium, en egen accentfärg och valfritt tema. Profilen kan användas tillsammans med hörnloggan.
+I #393 ingår ”Resultatet presenteras av …” automatiskt i Platinum, med aktiv sponsor och uppladdad logotyp. Under **Hantera → Sponsring** går det att förhandsvisa Klassisk eller Premium, accentfärg och tema. Resultatsponsringen kan tillfälligt slås av under **Ytor**. Profilen kan användas tillsammans med hörnloggan.
 
 En lagsponsor har företräde framför klubbens sponsor. Både live och repris följer det aktuella avtalet i Courtside, det vill säga aktiv sponsor med rätt lag och paket och aktiverad yta. Sponsorn sparas aldrig i den historiska temainställningen. När ett avtal upphör ska klubben inaktivera det. Öppna spelare uppdaterar behörigheten var 30:e sekund. Vid fel tas raden bort. Förhandsvisning ger ingen exponering.
 

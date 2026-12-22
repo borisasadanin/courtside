@@ -14,10 +14,12 @@ Varje händelse har `version: 1`, ett unikt `id`, `matchId`, `cameraId`, `type` 
 {"version":1,"id":"e","matchId":"m1","cameraId":"cam2","type":"show-panel","matchTimeMs":24000,"durationMs":8000}
 ```
 
-Validering måste avvisa okända versioner och typer, fel match, saknade identiteter, icke-ändliga eller negativa tider och icke-positiva varaktigheter. Äldre tiosekundersmarkeringar behåller sitt befintliga format och sin läsning; de ska inte tolkas om som version 1.
+Valideringen avvisar okända versioner och typer, fel match, saknade identiteter, tider som saknar giltig heltalsrepresentation och varaktigheter utanför intervallet 1–300 000 ms. Äldre tiosekundersmarkeringar behåller sitt befintliga format och sin läsning.
+
+Den verifierade huvudfotografen skickar händelsen som JSON till `POST /api/streams/:id/ograf/events`. Kvittot innehåller `id` samt `endsAtMs` för en bekräftad visning. Kommandot skickas en gång under pågående filmning, och en utebliven stängning ändrar inte sluttiden. Vid visning kräver servern ett synkat bildankare med läsbara poäng. Gränsen 10 s mellan bildankare och kommando ska mätas i verkliga sändningar.
 
 ## Matchövergångar (#415)
 
 `pause` anger periodpaus, `timeout` timeout, `resume` återstart och `first-frame` första återupptagna matchbild. Dessa använder `matchTimeMs` utan varaktighet eller mål. `final` kräver `reason: "confirmed"`; 0:00, förlängning, nätbortfall, kamerabyte eller sändningsstopp är inte bevis för matchslut.
 
-Historiken bevarar matchtider utan att hitta på ursprunglig videotid. Koppling till verkliga produktionshändelser och tidsmappning för ersättningsfilm återstår; äldre inspelningar utan bekräftelse får inget automatiskt matchslut.
+Servern stämmer av övergångar mot sändningens del och bevarade bildankare. Kopplingen från kamerans verkliga övergångar behöver provas. Äldre inspelningar utan bekräftelse får inget automatiskt matchslut. Vid ersättningsfilm används metadata som följer med bilden eller en explicit loggad position i telefonens inspelningsdel.
