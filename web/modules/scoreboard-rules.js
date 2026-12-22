@@ -58,6 +58,34 @@ export function matchTimeAt(frags, records, time) {
   return null;
 }
 
+/** Resolve an unanchored synthetic pause only from an adjacent anchored feed. */
+export function pauseTimeAt(frags, records, time, events, matchId) {
+  const here = indexAt(frags, time);
+  if (here < 0 || time > frags[here].start + frags[here].duration + 0.05) return null;
+  const key = segmentKey(frags[here].uri);
+  if (!/(?:^|\/)pause\d+_/.test(key)) return null;
+  const feed = feedOf(key);
+  let first = here;
+  while (first > 0 && feedOf(segmentKey(frags[first - 1].uri)) === feed) first--;
+  if (first === 0) return null;
+  const previous = frags[first - 1];
+  if (Math.abs(previous.start + previous.duration - frags[first].start) > 0.25) return null;
+  const anchors = records.get(segmentKey(previous.uri))?.matchAnchors;
+  if (!Array.isArray(anchors)) return null;
+  const end = anchors.filter(a => Array.isArray(a) && Number.isFinite(a[0]) &&
+    a[0] >= previous.duration - 2 && a[0] <= previous.duration + 0.05 &&
+    Number.isSafeInteger(a[1]) && a[1] >= 0).sort((a, b) => b[0] - a[0])[0];
+  if (!end) return null;
+  const candidates = (events ?? []).filter(e => e?.matchId === matchId && e.type === "pause" &&
+    Number.isFinite(e.timeMs) && e.timeMs >= end[1] && e.timeMs - end[1] <= 2000);
+  if (candidates.length !== 1) return null;
+  const event = candidates[0];
+  // A later interruption makes the frozen timeline ambiguous; suppress it.
+  if ((events ?? []).some(e => e?.matchId === matchId && e.timeMs > event.timeMs &&
+    ["ad-start", "resume", "final", "timeout"].includes(e.type))) return null;
+  return event.timeMs;
+}
+
 /**
  * The scoreboard at `time` seconds into the video, or null when there is
  * nothing to show.

@@ -19,7 +19,7 @@ import { authHeaders } from "./auth.js";
 import { isSponsorReelPlaying } from "./sponsors.js";
 import { loadTeams, teamBadge, teamFor } from "./teams.js";
 import { playlistFragments } from "./replay-markers.js";
-import { clockText, matchTimeAt, resultCards, scoreboardAt, segmentKey, spokenScoreboard } from "./scoreboard-rules.js";
+import { clockText, matchTimeAt, pauseTimeAt, resultCards, scoreboardAt, segmentKey, spokenScoreboard } from "./scoreboard-rules.js";
 import { cameraGraphicAt, liveGraphicDeadline } from "./ograf-camera-playback.js";
 
 /** How often a live match asks for what is new; viewers are some 12 s behind. */
@@ -293,7 +293,7 @@ function breakScoresOf(s, frags) {
 
 function cameraFrame(s, frags, time) {
   if (!frags?.length) return {};
-  const matchMs = matchTimeAt(frags, s.records, time);
+  const matchMs = matchTimeAt(frags, s.records, time) ?? pauseTimeAt(frags, s.records, time, s.transitions, s.matchId);
   if (matchMs === null) return {};
   const bucket = Math.floor(time * 5);
   if (s.frameReadings?.bucket !== bucket || s.frameReadings.frags !== frags) {

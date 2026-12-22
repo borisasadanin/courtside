@@ -13,3 +13,5 @@ export interface ManualCardEvent { version: 1; id: string; matchId: string; type
 export function manualCardAt(events: ManualCardEvent[], matchId: string, timeMs: number, interruptions?: number[]): ManualCardEvent | null;
 export interface CameraReading { matchId: string; timeMs: number; own: number | null; opponent: number | null; period?: number | null; clock: ShownClock | null; synced: boolean }
 export function cameraScoreboardAt(readings: CameraReading[], matchId: string, timeMs: number): { shown: ShownScoreboard | null; safeScore: { own: number; opponent: number } | null };
+
+export function pauseTimeAt(frags: Fragment[], records: Map<string, SegmentRecord>, time: number, events: { matchId: string; type: string; timeMs: number }[], matchId: string): number | null;

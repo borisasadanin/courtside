@@ -4,7 +4,7 @@
  * no requests, so they are run here as they are.
  */
 import { describe, expect, it } from "vitest";
-import { clockText, scoreboardAt, segmentKey, spokenScoreboard, type SegmentRecord } from "../../../web/modules/scoreboard-rules.js";
+import { clockText, pauseTimeAt, scoreboardAt, segmentKey, spokenScoreboard, type SegmentRecord } from "../../../web/modules/scoreboard-rules.js";
 
 /** Segments of 2 s, one after the other. */
 const frags = (...files: string[]) => files.map((file, i) => ({ start: i * 2, duration: 2, uri: `/api/media/${file}?sig=x` }));
@@ -110,5 +110,18 @@ describe("cameraScoreboardAt", () => {
     const incomplete = [reading(0), reading(100, { own: null })];
     expect(cameraScoreboardAt(incomplete, "a", 1500).safeScore).toEqual({ own: 0, opponent: 0 });
     expect(cameraScoreboardAt(incomplete, "a", 3000).safeScore).toBeNull();
+  });
+});
+
+
+describe("unanchored synthetic pause", () => {
+  it("requires an adjacent anchor and an unambiguous same-match pause", () => {
+    const film = frags("s1/p1_a0.ts", "s1/pause1_a0.ts", "s1/pause1_a1.ts");
+    const data = new Map<string, SegmentRecord>([["s1/p1_a0.ts", { file: "p1_a0.ts", last: 1.9, changes: [], matchAnchors: [[1.9, 10000]] }]]);
+    const pause = { matchId: "m", type: "pause", timeMs: 10100 };
+    expect(pauseTimeAt(film, data, 5, [pause], "m")).toBe(10100);
+    expect(pauseTimeAt(film, data, 5, [pause], "other")).toBeNull();
+    expect(pauseTimeAt(film, new Map(), 5, [pause], "m")).toBeNull();
+    expect(pauseTimeAt(film, data, 5, [pause, { matchId: "m", type: "ad-start", timeMs: 10200 }], "m")).toBeNull();
   });
 });
