@@ -57,8 +57,9 @@ Courtside-arbetskopian bygger vidare på `ograf-fas-1-4` vid `d4be684`. Basen in
 
 ## Körda prov
 
+- API-bygget passerade och hela API-sviten gav 1 193 godkända tester. Matchradering och inspelningsbyte ingick. Videons kontrollsegment utan metadata gav ingen resultattavla.
 - Syntetisk HLS i Chrome passerade för frusen livebild, riktat stopp, timeout, spolning, femsekundersspärr och tio sekunders slutbild. De äldre hörn- och panelproven passerade med högst noll bildrutors extra avvikelse vid uppmätta tidpunkter. Webbens OGraf-test passerade i Chromium och WebKit.
-- Simulatorn körde 19 riktade tester med godkänt resultat. Två tester som föll i den fulla iOS-sviten, om nätavbrott respektive misslyckad första sparning, passerade vid riktad omkörning. En parkopplad fysisk iPhone 17 Pro identifierades. Enheten användes inte som sändare i dessa prov.
+- iOS-bygget för enhet passerade. Simulatorn körde 19 riktade tester med godkänt resultat. Två tester som föll i den fulla iOS-sviten, om nätavbrott respektive misslyckad första sparning, passerade vid riktad omkörning. En parkopplad fysisk iPhone 17 Pro identifierades. Enheten användes inte som sändare i dessa prov.
 - På den fysiska Pi:n körde en temporär process ett loopback-prov med TLS och signerad läsning från den befintliga statusfilen. Tidsstämplad status fanns, medan aktiva siffror provades med testdata. Ingen radio- eller tjänstekonfiguration ändrades. Pi-prototypen finns i det separata privata projektområdet.
 
 ## Praktiska prov i ordning
