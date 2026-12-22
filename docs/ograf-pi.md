@@ -41,3 +41,9 @@ Varje inspelning mappar sin egen bildtid till matchtiden. Pi:ns epoch och avläs
 | Omstart | `timebaseId: "test-boot-2"`, `sampleId: 0` och ny monoton tid | Kassera den gamla klockmappningen. Aktiv manuell grafik släcks fortfarande på sin ursprungliga sluttid. |
 
 Pi:n inventerades via etablerad SSH-anslutning den 22 december. Avläsaren kör och har en befintlig lokal konfigurationssida med kod och sessionskaka. Dess statusgränssnitt är HTTP och skiljer sig från kontraktet ovan. Nytt gränssnitt, BLE och parkoppling testas först med provdata. Fysisk Wi-Fi/BLE-övergång, bildsynk, automatiskt återval och två kamerors behörighet kräver det separata Pi-programmet, två telefoner och en avskild provmiljö.
+
+## Föreslaget BLE-GATT-kontrakt (#403)
+
+Detta är ett kontrakt för samordning med det separata Pi-projektet, inte ett påstående om att Pi:n redan stöder det. Tjänsten har UUID `9A82F100-3C20-4D57-AF03-3B9E6C17A001`. Karaktäristiken `9A82F101-3C20-4D57-AF03-3B9E6C17A001` tar emot exakt 16 nya slumpbyte med write-with-response. Därefter läses `9A82F102-3C20-4D57-AF03-3B9E6C17A001`: UTF-8 JSON-envelope med Base64-fälten `payload` och `signature`, identisk med Wi-Fi. Payloadens `nonce` är Base64 av de 16 byten. Läsningen måste stödja hela JSON-svaret, inklusive GATT:s långa läsning. Pi:n måste isolera utmaning och svar per anslutning.
+
+Klienten ansluter endast till vald parkopplings sparade CoreBluetooth-identifierare, verifierar signatur, enhetsidentitet och nonce och lämnar den verifierade avläsningen till samma mottagare som Wi-Fi. Varje anrop stänger anslutningen efter svar eller fem sekunders timeout. Nekad behörighet, avbrott och ogiltiga svar ger ingen avläsning. UUID:erna är offentliga och innehåller inga hemligheter. Fysisk funktion och hantering av långa läsningar kräver separat prov med Pi och iPhone.
