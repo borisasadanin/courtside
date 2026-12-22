@@ -61,8 +61,13 @@ export default async function scoreboardRoutes(app: FastifyInstance): Promise<vo
     if (!meta) return reply.code(404).send({ error: "Stream not found" });
 
     const collector = collectors.get(id);
-    const part = collector?.getPartNumber() ?? 0;
-    const all = collector?.getScoreboard() ?? [];
+    const graphics = savedGraphics(meta.graphics);
+    const heldPart = graphics.cameraControlled && (meta.pausedAt || meta.stoppedAt) ? meta.partNumber : 0;
+    const part = collector?.getPartNumber() ?? heldPart;
+    const all = collector?.getScoreboard() ?? (heldPart ? await readScoreboard(minio, id, heldPart).catch(err => {
+      request.log.warn(err, "Could not read the completed graphics part");
+      return [];
+    }) : []);
     // "<part>.<how many>". Of another part, or more than there is: from the beginning.
     const [, ofPart, count] = /^(\d{1,6})\.(\d{1,9})$/.exec(String(request.query.after ?? "")) ?? [];
     const from = Number(ofPart) === part && Number(count) <= all.length ? Number(count) : 0;
@@ -71,7 +76,6 @@ export default async function scoreboardRoutes(app: FastifyInstance): Promise<vo
       request.log.warn(err, "Could not read camera graphics");
       return undefined;
     }) : undefined;
-    const graphics = savedGraphics(meta.graphics);
     const includeTimeline = graphics.cameraControlled || Boolean(events?.length);
     return send(request, reply, {
       ...(includeTimeline && events && { events }),

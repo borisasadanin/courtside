@@ -13,6 +13,8 @@ import { chromium } from "playwright";
 
 const rail = process.argv.includes("--rail");
 const camera = process.argv.includes("--camera");
+const fixtureFile = process.env.COURTSIDE_OGRAF_TEST_TIMELINE_FILE;
+const fromApi = fixtureFile ? JSON.parse(await readFile(fixtureFile, "utf8")) : null;
 const web = fileURLToPath(new URL("../", import.meta.url));
 const reference = fileURLToPath(new URL("../../docs/ograf-reference.png", import.meta.url));
 const html = (await readFile(join(web, "dist/index.html"), "utf8")).replace(/<script[^>]*><\/script>/g, "");
@@ -49,6 +51,8 @@ const driver = (await build({
       }
       dom.video.requestVideoFrameCallback(sample);
       Object.assign(window, { video: dom.video, levels, errors, frames, oldScore, newScore,
+        pauseLive: () => { state.currentStatus = 'paused'; showScoreboard({ stream: 'fixture' }); },
+        live: () => { state.isVodMode = false; state.currentStatus = 'live'; showScoreboard({ stream: 'fixture' }); },
         replay: () => { state.isVodMode = true; showScoreboard({ vod: 'fixture' }); },
         holdFinalScore,
         stopCapture: () => { capture = false; },
@@ -75,7 +79,7 @@ const entries = Array.from({ length: totalSegments }, (_, index) => ({
   last: segmentLength,
   ...(camera && { matchAnchors: Array.from({ length: 10 }, (_, step) => [step / 5, 1000 * index * segmentLength + step * 200]) }),
 }));
-const cameraEvents = [
+const cameraEvents = fromApi?.events ?? [
   { id: "large", version: 1, matchId: "match", matchTimeMs: 500, type: "show-scoreboard", durationMs: 1800 },
   { id: "panel", version: 1, matchId: "match", matchTimeMs: 3500, type: "show-panel", durationMs: 3000 },
   { id: "stop", version: 1, matchId: "match", matchTimeMs: 4500, type: "close", targetId: "panel" },
@@ -91,6 +95,7 @@ async function probe(browser, directory, ograf) {
   const pageErrors = [];
   const sponsorEvents = [];
   let exposed = initialSegments;
+  let pausedLive = false;
   page.on("pageerror", error => pageErrors.push(error.message));
   await page.route("**/*", route => {
     const path = new URL(route.request().url()).pathname;
@@ -107,7 +112,9 @@ async function probe(browser, directory, ograf) {
     if (path === "/api/teams") return route.fulfill({ json: [own, opponent] });
     if (["/api/streams/fixture/scoreboard", "/api/vod/fixture/scoreboard"].includes(path)) return route.fulfill({
       json: { teams, graphics: { theme: "standard", version: "1", layout: rail ? "right" : "corner", ...(camera && { cameraControlled: true }) },
-        ...(camera && { matchId: "match", events: cameraEvents }), recordings: { fixture: entries } },
+        ...(camera && { matchId: fromApi?.matchId ?? "match",
+          events: pausedLive ? cameraEvents.filter(event => event.matchTimeMs <= 5000) : cameraEvents }),
+        recordings: { fixture: entries } },
     });
     if (path === "/match/fixture.m3u8") {
       const playlist = ["#EXTM3U", "#EXT-X-VERSION:3", "#EXT-X-TARGETDURATION:2", "#EXT-X-MEDIA-SEQUENCE:0", "#EXT-X-PLAYLIST-TYPE:EVENT"];
@@ -158,6 +165,12 @@ async function probe(browser, directory, ograf) {
       await side.waitFor({ state: "hidden" });
       exposed = totalSegments;
       await page.waitForFunction(count => levels.includes(count), totalSegments);
+      pausedLive = true;
+      await page.evaluate(() => pauseLive());
+      await side.locator(".period span:visible").filter({ hasText: "TIMEOUT" }).waitFor();
+      await page.waitForTimeout(5100);
+      assert.equal(await side.locator(".period span:visible").filter({ hasText: "TIMEOUT" }).isVisible(), true);
+      pausedLive = false;
       await page.evaluate(() => replay());
       await seek(1.1);
       await large.waitFor();
@@ -186,6 +199,18 @@ async function probe(browser, directory, ograf) {
       await page.waitForTimeout(9500);
       assert.equal(await page.evaluate(() => finalDone), false);
       assert.equal(await page.evaluate(() => video.currentTime), frozenAt);
+      await page.waitForFunction(() => finalDone);
+      await large.waitFor({ state: "hidden" });
+      await page.evaluate(() => live());
+      await seek(11.5);
+      await small.waitFor();
+      await page.evaluate(async () => {
+        await video.play();
+        window.finalDone = false;
+        holdFinalScore().then(() => { window.finalDone = true; });
+      });
+      await large.locator(".short-label").filter({ hasText: "SLUTRESULTAT" }).waitFor();
+      assert.equal(await page.evaluate(() => video.ended), true);
       await page.waitForFunction(() => finalDone);
       await large.waitFor({ state: "hidden" });
       assert.deepEqual(pageErrors, []);
@@ -244,7 +269,7 @@ try {
   browser = await chromium.launch({ channel: "chrome" });
   if (camera) {
     await probe(browser, directory, true);
-    console.log("Kamerastyrd HLS: frusen livebild, riktat stopp, timeout och slutbild i pausad repris OK.");
+    console.log("Kamerastyrd HLS: frusen livebild, riktat stopp, paus, och slutbild i fördröjd live och repris OK.");
   } else {
     const baseline = await probe(browser, directory, false);
     const pilot = await probe(browser, directory, true);

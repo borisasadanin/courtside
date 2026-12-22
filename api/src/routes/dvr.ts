@@ -7,8 +7,8 @@
  */
 import type { FastifyInstance } from "fastify";
 import { requireViewerAuth } from "../auth.js";
-import { streamMeta, collectors } from "../state.js";
-import { markFeedRestarts } from "../playlist-rewrite.js";
+import { streamMeta, collectors, minio } from "../state.js";
+import { markFeedRestarts, rewriteSegmentUris } from "../playlist-rewrite.js";
 
 export default async function dvrRoutes(app: FastifyInstance): Promise<void> {
   app.get<{ Params: { id: string } }>(
@@ -27,6 +27,20 @@ export default async function dvrRoutes(app: FastifyInstance): Promise<void> {
       const segments = collector?.getSegmentTimeline() ?? [];
 
       if (segments.length === 0) {
+        if (meta.graphics?.cameraControlled && (meta.pausedAt || meta.stoppedAt)) {
+          // The collector is removed before the part is sealed. As soon as the
+          // stored part is ready, keep the same segment URIs for lagging viewers.
+          const part = await minio.readFileIfExists(`${id}/p${meta.partNumber}.m3u8`).catch(err => {
+            request.log.warn(err, "Could not read the completed DVR part");
+            return null;
+          });
+          if (part) {
+            const playlist = rewriteSegmentUris(part, file => `/api/media/${id}/${file}`);
+            return reply.type("application/vnd.apple.mpegurl")
+              .header("Cache-Control", "no-cache, no-store")
+              .send(markFeedRestarts(playlist));
+          }
+        }
         // No segments yet — return a minimal playlist so HLS.js retries
         return reply
           .type("application/vnd.apple.mpegurl")

@@ -66,8 +66,12 @@ export function hideScoreboard() {
   current.resize?.disconnect();
   if (current.fit) dom.video.removeEventListener("resize", current.fit);
   current.ui?.layer.remove();
-  dom.wrapper.classList.remove("has-scoreboard", "has-score-rail", "has-camera-graphics");
+  dom.wrapper.classList.remove("has-scoreboard", "has-score-rail", "has-camera-graphics", "has-camera-pause");
   current = null;
+}
+
+export function usesCameraGraphics() {
+  return current?.cameraMode === true;
 }
 
 /** Hold only a final picture with an explicit end event and a trusted score. */
@@ -90,9 +94,10 @@ export async function holdFinalScore() {
       const at = matchTimeAt(frags, s.records, time);
       // A late viewer must reach the final picture. At the physical end of
       // playback the last frame can precede the recorded stop by a frame.
-      if (at !== null && (at >= final.timeMs || (video.ended && final.timeMs - at <= 100))) {
-        const last = scoreboardAt(frags, s.records, time);
-        if (last?.clock && Number.isInteger(last.own) && Number.isInteger(last.opponent)) shown = last;
+      const atFinal = at !== null && (at >= final.timeMs || (video.ended && final.timeMs - at <= 100));
+      // A playing live viewer drains the completed DVR playlist before the hold.
+      if (atFinal && (!s.live || video.paused || video.ended)) {
+        shown = breakScoresOf(s, frags).get(final.id) ?? null;
         break;
       }
     }
@@ -146,6 +151,7 @@ async function fetchRecords(s) {
   }
   s.frameReadings = null;
   s.breakFrames = null;
+  s.pauseFragments = null;
   if (CONFIG.OGRAF_ENABLED) {
     for (const [recording, files] of Object.entries(answer.cards ?? {})) {
       for (const file of files) s.cards.add(recording + "/" + file);
@@ -295,6 +301,7 @@ function cameraFrame(s, frags, time) {
   if (!frags?.length) return {};
   const matchMs = matchTimeAt(frags, s.records, time) ?? pauseTimeAt(frags, s.records, time, s.transitions, s.matchId);
   if (matchMs === null) return {};
+  s.lastMatchMs = matchMs;
   const bucket = Math.floor(time * 5);
   if (s.frameReadings?.bucket !== bucket || s.frameReadings.frags !== frags) {
     const readings = [];
@@ -308,8 +315,9 @@ function cameraFrame(s, frags, time) {
   }
   const latest = cameraReading(s, frags, time, matchMs);
   const input = { matchId: s.matchId, timeMs: matchMs, readings: [...s.frameReadings.readings, latest],
-    commands: s.commands, events: s.transitions, breakScores: breakScoresOf(s, frags) };
+    commands: s.commands, events: [...(s.transitions ?? []), ...(s.reelInterruptions ?? [])], breakScores: breakScoresOf(s, frags) };
   let selected = cameraGraphicAt(input);
+  if (selected?.type === "final") return {};
   if (selected?.command && s.live) {
     if (liveCommands.matchId !== s.matchId) liveCommands = { matchId: s.matchId, deadline: null };
     const deadline = liveGraphicDeadline(liveCommands.deadline, selected.command, matchMs, performance.now());
@@ -322,9 +330,38 @@ function cameraFrame(s, frags, time) {
   return { shown, type: selected.type, statusLabel: ({ pause: "PAUS", timeout: "TIMEOUT", final: "SLUTRESULTAT" })[selected.type] ?? "" };
 }
 
+function livePauseFrame(s) {
+  const transition = s.transitions?.filter(e => ["pause", "timeout", "resume", "final"].includes(e.type))
+    .reduce((latest, event) => !latest || event.timeMs >= latest.timeMs ? event : latest, null);
+  if (!transition || !["pause", "timeout"].includes(transition.type)) return {};
+  // Late viewers may have only the completed part's sidecars. Give each
+  // segment an independent slot to read the original anchored score.
+  if (!s.pauseFragments) {
+    let next = 0;
+    s.pauseFragments = Array.from(s.records, ([uri, record]) => {
+      const fragment = { uri, start: next, duration: Math.max(0, record.last) + 0.25 };
+      next += fragment.duration;
+      return fragment;
+    });
+  }
+  const score = breakScoresOf(s, s.pauseFragments).get(transition.id);
+  if (!score) return {};
+  return { type: transition.type, shown: { ...score, period: null, clock: null },
+    statusLabel: transition.type === "pause" ? "PAUS" : "TIMEOUT" };
+}
+
 function draw(s) {
   const { ui } = s;
   const match = showsMatch();
+  const ad = isSponsorReelPlaying();
+  if (s.cameraMode && ad && !s.wasInReel && Number.isSafeInteger(s.lastMatchMs)) {
+    // Sponsor playback temporarily takes over the same video element. Use
+    // the last match frame, never the clip's playback time, as interruption.
+    const event = { matchId: s.matchId, timeMs: s.lastMatchMs };
+    s.reelInterruptions ??= [];
+    s.reelInterruptions.push({ ...event, type: "ad-start" }, { ...event, type: "ad-end" });
+  }
+  s.wasInReel = ad;
   // Freeze only the artwork. The score still follows seeks while paused.
   if (s.graphic) {
     const frozen = dom.video.paused || dom.video.seeking || dom.video.readyState < 3;
@@ -337,8 +374,15 @@ function draw(s) {
   if (match && dom.video.seeking) return;
   const time = dom.video.currentTime || 0;
   const frags = match ? fragments(s) : null;
-  const camera = s.cameraMode ? s.finalHold && !isSponsorReelPlaying() ? s.finalHold : cameraFrame(s, frags, time) : null;
+  let camera = null;
+  if (s.cameraMode) {
+    if (ad || state.isPlayingHighlights) camera = {};
+    else if (s.finalHold) camera = s.finalHold;
+    else if (s.live && state.currentStatus === "paused") camera = livePauseFrame(s);
+    else camera = cameraFrame(s, frags, time);
+  }
   const shown = camera ? camera.shown ?? null : frags?.length ? scoreboardAt(frags, s.records, time) : null;
+  dom.wrapper.classList.toggle("has-camera-pause", Boolean(shown) && s.live && state.currentStatus === "paused");
   // Only a point scored while it played lights up, not one that was jumped past
   const played = s.drawnAt !== null && !dom.video.paused && time > s.drawnAt && time - s.drawnAt < 0.5;
   s.drawnAt = time;

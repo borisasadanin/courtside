@@ -1,7 +1,9 @@
 import Fastify from "fastify";
 import { expect, it } from "vitest";
 import scoreboardRoutes from "../routes/scoreboard-routes.js";
+import dvrRoutes from "../routes/dvr.js";
 import { appendOgrafEvent } from "../ograf-history.js";
+import { streamMeta } from "../state.js";
 import { ADMIN, Platform } from "./film-fakes.js";
 import { camera, recordingStorage } from "./recording-fakes.js";
 
@@ -76,6 +78,29 @@ it("reloads shared camera events and replacement picture anchors without changin
       expect.objectContaining({ file: "p1000_new.ts", matchAnchors: [[0.5, 12000]] }),
     ]));
     expect(await get(`/api/vod/${oldId}/scoreboard`)).toEqual(older);
+  } finally {
+    await app.close();
+    await platform.stop();
+  }
+});
+
+it("lets a delayed viewer finish a sealed part after the camera collector has gone", async () => {
+  const platform = new Platform();
+  const storage = recordingStorage();
+  platform.storage = storage as never;
+  await platform.start();
+  const app = Fastify();
+  await app.register(dvrRoutes);
+  try {
+    const matchId = await platform.match();
+    const id = (await platform.open({ name: "Camera", matchId }, camera(storage, "cam-a"))).body.id as string;
+    const meta = streamMeta.get(id)!;
+    meta.graphics = { ...meta.graphics!, cameraControlled: true };
+    await platform.end(id);
+    await storage.uploadBuffer(`${id}/p1.m3u8`, "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2.0,\np1_a.ts\n#EXT-X-ENDLIST\n");
+    const reply = await app.inject({ url: `/api/streams/${id}/dvr.m3u8`, headers: ADMIN });
+    expect(reply.statusCode).toBe(200);
+    expect(reply.body).toContain(`#EXTINF:2.0,\n/api/media/${id}/p1_a.ts\n#EXT-X-ENDLIST`);
   } finally {
     await app.close();
     await platform.stop();

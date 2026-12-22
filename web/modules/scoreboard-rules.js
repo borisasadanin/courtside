@@ -76,14 +76,10 @@ export function pauseTimeAt(frags, records, time, events, matchId) {
     a[0] >= previous.duration - 2 && a[0] <= previous.duration + 0.05 &&
     Number.isSafeInteger(a[1]) && a[1] >= 0).sort((a, b) => b[0] - a[0])[0];
   if (!end) return null;
-  const candidates = (events ?? []).filter(e => e?.matchId === matchId && e.type === "pause" &&
-    Number.isFinite(e.timeMs) && e.timeMs >= end[1] && e.timeMs - end[1] <= 2000);
+  const candidates = (events ?? []).filter(e => e?.matchId === matchId && ["pause", "timeout"].includes(e.type) &&
+    Number.isFinite(e.timeMs) && Math.abs(e.timeMs - end[1]) <= 2000);
   if (candidates.length !== 1) return null;
-  const event = candidates[0];
-  // A later interruption makes the frozen timeline ambiguous; suppress it.
-  if ((events ?? []).some(e => e?.matchId === matchId && e.timeMs > event.timeMs &&
-    ["ad-start", "resume", "final", "timeout"].includes(e.type))) return null;
-  return event.timeMs;
+  return candidates[0].timeMs;
 }
 
 /**

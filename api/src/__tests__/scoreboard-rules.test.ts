@@ -122,6 +122,7 @@ describe("unanchored synthetic pause", () => {
     expect(pauseTimeAt(film, data, 5, [pause], "m")).toBe(10100);
     expect(pauseTimeAt(film, data, 5, [pause], "other")).toBeNull();
     expect(pauseTimeAt(film, new Map(), 5, [pause], "m")).toBeNull();
-    expect(pauseTimeAt(film, data, 5, [pause, { matchId: "m", type: "ad-start", timeMs: 10200 }], "m")).toBeNull();
+    expect(pauseTimeAt(film, data, 5, [pause, { matchId: "m", type: "resume", timeMs: 30000 }], "m")).toBe(10100);
+    expect(pauseTimeAt(film, data, 5, [{ ...pause, type: "timeout" }], "m")).toBe(10100);
   });
 });

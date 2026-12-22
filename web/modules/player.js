@@ -21,7 +21,7 @@ import {
   forgetSponsorSurfaces,
 } from "./sponsors.js";
 import { showCornerLogo, hideCornerLogo } from "./sponsor-corner.js";
-import { showScoreboard, hideScoreboard, holdFinalScore } from "./scoreboard.js";
+import { showScoreboard, hideScoreboard, holdFinalScore, usesCameraGraphics } from "./scoreboard.js";
 import {
   loadReplayMarkers, setReplayFragments, fetchReplayFragments, clearReplayMarkers, initReplayMarkers,
   periodBreakSpans, replayResumesAt,
@@ -126,7 +126,7 @@ function setStatus(status) {
       dom.liveBadge.className = "live-badge paused";
       showOverlay("Sändningen är pausad — återkommer snart", false);
       showPauseBanner(state.pauseType);
-      startHighlightCarousel(); // async, non-blocking — replaces overlay if clips exist
+      if (!usesCameraGraphics()) startHighlightCarousel(); // async, non-blocking
       break;
     case "vod":
       dom.liveBadge.textContent = "REPRIS";
@@ -989,7 +989,7 @@ function scheduleCarouselRetry(delayMs) {
 
 async function startHighlightCarousel() {
   const streamId = state.currentStreamId;
-  if (!streamId) return;
+  if (!streamId || usesCameraGraphics()) return;
   // Sponsor clips first; the carousel starts when they are over (#109)
   if (reelPending || isSponsorReelPlaying()) return;
 
@@ -998,7 +998,7 @@ async function startHighlightCarousel() {
 
   // Guard: status may have changed while fetching (e.g. broadcaster already resumed),
   // or the viewer switched to another match that is paused too (ABL-051)
-  if (state.currentStatus !== "paused" || state.currentStreamId !== streamId) {
+  if (state.currentStatus !== "paused" || state.currentStreamId !== streamId || usesCameraGraphics()) {
     console.info("[carousel] Status or stream changed during fetch — aborting");
     return;
   }
@@ -1228,8 +1228,12 @@ async function pollCurrentStream() {
         const reel = surface && wasWatching() && claimTransition(`${stream.id}:${surface}:${stream.period ?? 0}`);
         if (reel) reelPending = true;
         setStatus("paused");
-        // Destroy current HLS to free resources while paused
-        destroyHls();
+        if (usesCameraGraphics() && !reel) {
+          dom.video.pause();
+          state.hls?.stopLoad();
+        } else {
+          destroyHls();
+        }
         if (reel) playSurface(surface, stream.id);
       } else if ((stream.pauseType || null) !== state.pauseType) {
         // A new pause began between two polls (resume and pause again)
@@ -1493,6 +1497,7 @@ function afterReel(surface, { fromStart, hadClips }) {
 
   // A period break (#109)
   if (status === "paused") {
+    if (usesCameraGraphics()) return;
     startHighlightCarousel();
     if (!state.isPlayingHighlights) showOverlay("Sändningen är pausad — återkommer snart", false);
     return;

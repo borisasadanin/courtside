@@ -1,4 +1,5 @@
 import { generateKeyPairSync, sign } from 'node:crypto';
+import { writeFile } from 'node:fs/promises';
 import Fastify from 'fastify';
 import { expect, it, vi } from 'vitest';
 
@@ -16,11 +17,12 @@ vi.mock('../auth.js', () => ({
     return false;
   },
   broadcasterOf: async (request: { headers: Record<string, string> }) => `device:${request.headers['x-fixture-camera']}`,
+  requireViewerAuth: () => true,
 }));
 
 vi.mock('../state.js', () => ({
   streamMeta: fixture.streams,
-  collectors: { get: () => ({ getScoreboard: () => [fixture.picture] }) },
+  collectors: { get: () => ({ getPartNumber: () => 1, getScoreboard: () => [fixture.picture] }) },
   matches: { summary: async (id: string) => id === 'match' ? { id } : null },
   minio: {
     readFileIfExists: async (key: string) => fixture.objects.get(key) ?? null,
@@ -31,9 +33,11 @@ vi.mock('../state.js', () => ({
 vi.mock('../films.js', () => ({
   readFilmOgrafHistory: async () => [...fixture.events],
   appendFilmOgrafEvent: async (_streamId: string, _matchId: string, event: { id: string }) => { fixture.events.push(event); },
+  recordingsOfFilm: () => [],
 }));
 
 import ografCameraRoutes, { saveConfirmedStopGraphic } from '../routes/ograf-camera-routes.js';
+import scoreboardRoutes from '../routes/scoreboard-routes.js';
 
 it('binds commands to the proven camera, acknowledges duplicates and accepts only a timed, confirmed end', async () => {
   const app = Fastify();
@@ -104,6 +108,57 @@ it('binds commands to the proven camera, acknowledges duplicates and accepts onl
     expect(await saveConfirmedStopGraphic(app, 'primary', meta, 'device:one', { ...confirmed, id: 'another-final' })).toBe(false);
     expect((await send('events', confirmed)).json()).toEqual({ id: 'final' });
     expect((await send('events', { ...show, id: 'reopen' })).statusCode).toBe(409);
+  } finally {
+    await app.close();
+    vi.unstubAllEnvs();
+  }
+});
+
+it('returns the delayed HLS timeline created by accepted camera commands', async () => {
+  const app = Fastify();
+  const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+  vi.stubEnv('OGRAF_PI_PUBLIC_KEYS', JSON.stringify({ hls: publicKey.export({ type: 'spki', format: 'pem' }) }));
+  const stream = { matchId: 'match', cameraId: 'one', graphics: { cameraControlled: true }, partNumber: 1,
+    pausedAt: null as string | null, pauseType: 'timeout', pauses: [] as { n: number; resumedAt: string }[] };
+  fixture.events.length = 0;
+  fixture.objects.clear();
+  fixture.streams.set('browser', stream);
+  fixture.picture.changes = [[0, 'own', 0], [0, 'opponent', 8], [0, 'synced', true]];
+  await app.register(ografCameraRoutes);
+  await app.register(scoreboardRoutes);
+  const path = '/api/streams/browser';
+  const send = (action: string, payload: object) => app.inject({
+    method: 'POST', url: `${path}/ograf/${action}`, headers: { 'x-fixture-camera': 'one' }, payload,
+  });
+  try {
+    const nonce = (await send('challenge', { piId: 'hls' })).json().nonce;
+    const sample = Buffer.from(JSON.stringify({ version: 1, nonce, deviceId: 'hls', timebaseId: 'boot', sampleTimeMs: 1000, replyTimeMs: 1010 }));
+    expect((await send('authority', { piId: 'hls', nonce, payload: sample.toString('base64'),
+      signature: sign(null, sample, privateKey).toString('base64') })).json().controlling).toBe(true);
+    const event = async (id: string, type: string, matchTimeMs: number, payload = {}) => {
+      fixture.picture.matchAnchors = [[1, matchTimeMs]];
+      const response = await send('events', { id, type, matchTimeMs, version: 1, timebaseId: 'boot', matchId: 'match', cameraId: 'one', ...payload });
+      expect(response.statusCode, response.body).toBe(200);
+      return response.json();
+    };
+    expect(await event('large', 'show-scoreboard', 500, { durationMs: 1800 })).toEqual({ id: 'large', endsAtMs: 2300 });
+    const panel = { durationMs: 3000 };
+    expect(await event('panel', 'show-panel', 3500, panel)).toEqual(await event('panel', 'show-panel', 3500, panel));
+    await event('stop', 'close', 4500, { targetId: 'panel' });
+    stream.pausedAt = new Date().toISOString();
+    await event('timeout', 'timeout', 5000);
+    stream.pausedAt = null;
+    stream.partNumber = 2;
+    stream.pauses.push({ n: 1, resumedAt: new Date().toISOString() });
+    await event('resume', 'resume', 5500);
+    await event('picture', 'first-frame', 5800);
+    await event('end', 'final', 12000, { reason: 'confirmed' });
+    const response = await app.inject({ url: `${path}/scoreboard` });
+    expect(response.statusCode).toBe(200);
+    const { matchId, events } = response.json();
+    expect(events).toHaveLength(7);
+    const output = process.env.COURTSIDE_OGRAF_TEST_TIMELINE_FILE;
+    if (output) await writeFile(output, JSON.stringify({ matchId, events }));
   } finally {
     await app.close();
     vi.unstubAllEnvs();
