@@ -9,7 +9,9 @@ import { gzipSync } from "node:zlib";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { requireViewerAuth } from "../auth.js";
 import { savedGraphics, type GraphicChoice } from "../graphics.js";
-import { recordingsOfFilm } from "../films.js";
+import { recordingsOfFilm, readFilmOgrafHistory } from "../films.js";
+import { readOgrafHistory } from "../ograf-history.js";
+import type { OgrafEvent } from "../ograf-events.js";
 import { readScoreboard, type SegmentScoreboard } from "../scoreboard.js";
 import { collectors, minio, streamMeta } from "../state.js";
 
@@ -23,6 +25,8 @@ interface Answer {
   recordings: Record<string, Omit<SegmentScoreboard, "card">[]>;
   /** Every manually marked segment, independently of the live scoreboard cursor. */
   cards?: Record<string, string[]>;
+  matchId?: string;
+  events: Omit<OgrafEvent, "cameraId">[];
   /** Live: send it back as `after` to get only what is new. */
   next?: string;
 }
@@ -43,6 +47,12 @@ function publicScores(records: SegmentScoreboard[]): Answer["recordings"][string
   return records.map(({ file, last, changes }) => ({ file, last, changes }));
 }
 
+function publicEvents(events: OgrafEvent[]): Answer["events"] {
+  return events.map((event) => event.type === "close"
+    ? { version: event.version, id: event.id, matchId: event.matchId, matchTimeMs: event.matchTimeMs, type: event.type, targetId: event.targetId }
+    : { version: event.version, id: event.id, matchId: event.matchId, matchTimeMs: event.matchTimeMs, type: event.type, ...(event.durationMs !== undefined && { durationMs: event.durationMs }) });
+}
+
 export default async function scoreboardRoutes(app: FastifyInstance): Promise<void> {
   // GET /api/streams/:id/scoreboard?after=<next> — the part being filmed, as in the DVR playlist
   app.get<{ Params: { id: string }; Querystring: { after?: string } }>("/api/streams/:id/scoreboard", async (request, reply) => {
@@ -58,7 +68,10 @@ export default async function scoreboardRoutes(app: FastifyInstance): Promise<vo
     const [, ofPart, count] = /^(\d{1,6})\.(\d{1,9})$/.exec(String(request.query.after ?? "")) ?? [];
     const from = Number(ofPart) === part && Number(count) <= all.length ? Number(count) : 0;
     const cards = markedFiles(all);
+    const events = meta.matchId ? publicEvents(await readFilmOgrafHistory(id, meta.matchId)) : [];
     return send(request, reply, {
+      events,
+      ...(meta.matchId && { matchId: meta.matchId }),
       teams: { own: meta.homeTeam ?? null, opponent: meta.awayTeam ?? null },
       graphics: savedGraphics(meta.graphics),
       recordings: { [id]: publicScores(all.slice(from)) },
@@ -84,7 +97,11 @@ export default async function scoreboardRoutes(app: FastifyInstance): Promise<vo
         const marked = markedFiles(all);
         if (marked.length > 0) cards[recording.id] = marked;
       }
+      const matchId = film[0].matchId;
+      const events = matchId ? publicEvents(await readOgrafHistory(minio, film[0].id, matchId)) : [];
       return send(request, reply, {
+        events,
+        ...(matchId && { matchId }),
         teams: { own: film[0].homeTeam || null, opponent: film[0].awayTeam || null },
         graphics: savedGraphics(film[0].graphics),
         recordings,
