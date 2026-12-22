@@ -60,6 +60,8 @@ export interface CreateStreamBody {
   matchId?: string;
   /** "Fortsätt matchen": go back to this stream if it is still on (#261). */
   resumeStreamId?: string;
+  cameraGraphics?: boolean;
+  cameraTheme?: string | null;
 }
 
 export interface RestreamerProcess {

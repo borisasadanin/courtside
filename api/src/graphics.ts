@@ -5,7 +5,7 @@ import { clubDate, isMatchDate } from "./matches.js";
 export { GRAPHIC_VERSION, THEMES };
 
 export type GraphicLayout = "corner" | "right";
-export type GraphicChoice = { theme: string; version: string; periodCard?: true; layout?: "right" };
+export type GraphicChoice = { theme: string; version: string; periodCard?: true; layout?: "right"; cameraControlled?: true };
 export type GraphicSource = "match" | "team-interval" | "team-default" | "club-interval" | "club-default" | "standard";
 export type GraphicInterval = { id: string; theme: string; from: string; to: string };
 export type GraphicOwner = { theme: string | null; intervals: GraphicInterval[] };
@@ -39,6 +39,7 @@ export function checkedDate(date: unknown): string {
 export function savedGraphics(choice?: GraphicChoice): GraphicChoice {
   return choice ? {
     theme: choice.theme, version: choice.version,
+    ...(choice.cameraControlled === true && { cameraControlled: true }),
     ...(choice.periodCard === true && { periodCard: true }),
     ...(choice.layout === "right" && { layout: choice.layout }),
   } : { theme: "standard", version: GRAPHIC_VERSION };

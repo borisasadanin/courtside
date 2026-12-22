@@ -21,7 +21,7 @@ import { saveStreamMetaSoon } from "../stream-meta-store.js";
 import { forgetLivePicture, recordingStopped, withLivePictures } from "../match-images.js";
 import { matches } from "../state.js";
 import { clubDate, type MatchSummary } from "../matches.js";
-import { firstGraphics, resolveGraphics, savedGraphics } from "../graphics.js";
+import { checkedTheme, firstGraphics, resolveGraphics, savedGraphics, THEMES, GRAPHIC_VERSION } from "../graphics.js";
 
 /** DVR playlist URL for a stream (relative path — frontend prepends API base). */
 function dvrUrl(id: string): string {
@@ -358,6 +358,12 @@ async function resumePaused(id: string, meta: StreamMeta, log: FastifyBaseLogger
 }
 
 export default async function streamRoutes(app: FastifyInstance): Promise<void> {
+  app.get("/api/camera/graphics/themes", async (request, reply) => {
+    if (!(await requireBroadcasterAuth(request, reply))) return;
+    if (!(await broadcasterOf(request)).startsWith("device:")) return reply.code(403).send({ error: "camera_required" });
+    return reply.header("Cache-Control", "no-store").send({ themes: THEMES, version: GRAPHIC_VERSION });
+  });
+
   // POST /api/streams — Create a new stream (or resume existing one for same device)
   app.post<{ Body: CreateStreamBody }>("/api/streams", async (request, reply) => {
     if (!(await requireBroadcasterAuth(request, reply))) return;
@@ -377,7 +383,16 @@ export default async function streamRoutes(app: FastifyInstance): Promise<void> 
     broadcaster: string,
     cameraId: string | undefined,
   ): Promise<FastifyReply> {
-    const { name, deviceId, opponent, team, matchId, resumeStreamId } = request.body;
+    const { name, deviceId, opponent, team, matchId, resumeStreamId, cameraGraphics, cameraTheme } = request.body;
+    if (cameraGraphics !== undefined && typeof cameraGraphics !== "boolean") return reply.code(400).send({ error: "invalid_camera_graphics" });
+    if (cameraTheme !== undefined && cameraGraphics !== true) return reply.code(400).send({ error: "camera_graphics_required" });
+    let theme: string | null = null;
+    if (cameraGraphics === true) {
+      if (!broadcaster.startsWith("device:")) return reply.code(403).send({ error: "camera_required" });
+      if (typeof matchId !== "string" || !matchId) return reply.code(400).send({ error: "match_required" });
+      try { theme = checkedTheme(cameraTheme ?? null); }
+      catch { return reply.code(400).send({ error: "invalid_theme" }); }
+    }
 
     // A match picked from the schedule (ABL-048), looked up before anything
     // starts so an unknown one starts nothing. If the schedule cannot be read,
@@ -397,6 +412,13 @@ export default async function streamRoutes(app: FastifyInstance): Promise<void> 
           message: "Matchen finns inte i schemat längre. Välj en annan match, eller Annan match.",
         });
       }
+    }
+
+    if (cameraGraphics === true && !scheduled) return reply.code(503).send({ error: "match_unavailable" });
+
+    if (cameraGraphics === true) {
+      try { await graphicsSettings.read(); }
+      catch { return reply.code(503).send({ error: "graphics_unavailable" }); }
     }
 
     // Ensure Restreamer is available
@@ -510,6 +532,7 @@ export default async function streamRoutes(app: FastifyInstance): Promise<void> 
       earlier = await minio.readVodIndex();
     } catch (err) {
       request.log.warn(err, "Could not read the recordings, so this one starts a film of its own");
+      if (scheduled) return reply.code(503).send({ error: "recordings_unavailable" });
     }
     if (!scheduled && typeof resumeStreamId === "string" && resumeStreamId) {
       const before = earlier.find((v) => v.id === resumeStreamId);
@@ -587,9 +610,9 @@ export default async function streamRoutes(app: FastifyInstance): Promise<void> 
           : [];
         const chosen = filmedBefore
           ? savedGraphics(recordingsOfFilm(earlier, filmedBefore.id)[0]?.graphics)
-          : firstGraphics(previous) ?? savedGraphics(resolveGraphics(settings, {
+          : firstGraphics(previous) ?? savedGraphics({ ...resolveGraphics(settings, {
             match, teamId, at: new Date(info.createdAt),
-          }));
+          }), ...(cameraGraphics === true && { cameraControlled: true as const, ...(theme && { theme }) }) });
         streamMeta.set(streamId, {
           name: displayName,
           createdAt: info.createdAt,
