@@ -20,7 +20,7 @@ const sponsorFields = {
 const emptyTeam = { name: "", shortName: "", color: "#5c718c", logoUrl: null, score: null };
 const emptyState = {
   own: emptyTeam, opponent: emptyTeam, period: null, clock: null,
-  seconds: false, spoken: "", theme: "standard", sponsor: null, animate: false, large: false, rail: false,
+  seconds: false, spoken: "", statusLabel: "", theme: "standard", sponsor: null, animate: false, large: false, rail: false,
 };
 
 const template = `
@@ -71,6 +71,7 @@ const dataFields = {
   clock: nullable(string),
   seconds: boolean,
   spoken: string,
+  statusLabel: (value) => ["", "PAUS", "TIMEOUT", "SLUTRESULTAT"].includes(value),
   theme: string,
   sponsor: (value) => value === null ||
     (fieldsMatch(value, sponsorFields) && Object.keys(sponsorFields).every((key) => key in value)),
@@ -278,16 +279,16 @@ export default class CourtsideScoreboard extends HTMLElement {
     ui.scoreboard.classList.toggle("long-names", data.large && Math.max(data.own.name.length, data.opponent.name.length) > 32);
     renderTeam(ui.own, data.own, previous?.own, "Hem", animate, data.large, rail);
     renderTeam(ui.opponent, data.opponent, previous?.opponent, "Bor", animate, data.large, rail);
-    const period = data.period === null ? "" : data.large ? `Period ${data.period}` : `P${data.period}`;
+    const period = data.statusLabel || (data.period === null ? "" : data.large ? `Period ${data.period}` : `P${data.period}`);
     setText(ui.periodLabel, period, true);
-    setText(ui.railPeriod, rail && period ? `Period ${data.period}` : "", true);
+    setText(ui.railPeriod, rail && period ? (data.statusLabel || `Period ${data.period}`) : "", true);
     ui.period.hidden = !period;
-    setText(ui.clock, data.clock ?? "", true);
-    ui.clock.hidden = !data.clock;
+    setText(ui.clock, data.statusLabel ? "" : data.clock ?? "", true);
+    ui.clock.hidden = !!data.statusLabel || !data.clock;
     ui.clock.classList.toggle("seconds", data.seconds);
     ui.time.hidden = !period && !data.clock;
-    if (!previous || previous.spoken !== data.spoken) {
-      ui.board.setAttribute("aria-label", data.spoken || "Matchställning");
+    if (!previous || previous.spoken !== data.spoken || previous.statusLabel !== data.statusLabel) {
+      ui.board.setAttribute("aria-label", [data.statusLabel, data.spoken || "Matchställning"].filter(Boolean).join(": "));
     }
     if (!previous || previous.sponsor !== data.sponsor) {
       const sponsor = data.sponsor;
