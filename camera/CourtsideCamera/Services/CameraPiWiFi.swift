@@ -24,6 +24,8 @@ final class CameraPiWiFi: NSObject, URLSessionTaskDelegate {
         let sample: CameraPiSample
         let sent: Double
         let received: Double
+        var payload: Data? = nil
+        var signature: Data? = nil
     }
     private struct Envelope: Decodable { let payload: Data; let signature: Data }
     private let pairing: CameraPiPairing
@@ -39,15 +41,21 @@ final class CameraPiWiFi: NSObject, URLSessionTaskDelegate {
         completionHandler(nil)
     }
 
-    func read() async throws -> Reading {
+    func read(challenge: String? = nil) async throws -> Reading {
         guard let device = pairing.selected, let base = device.wifiURL else { throw Failure.unavailable }
         guard let parts = URLComponents(url: base, resolvingAgainstBaseURL: false),
               parts.scheme?.lowercased() == "https", parts.host?.isEmpty == false,
               parts.user == nil, parts.password == nil, parts.query == nil, parts.fragment == nil,
               let url = URL(string: "/api/camera/v1/sample", relativeTo: base)?.absoluteURL else { throw Failure.invalidURL }
-        var bytes = [UInt8](repeating: 0, count: 16)
-        guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else { throw Failure.random }
-        let nonce = Data(bytes).base64EncodedString()
+        let nonce: String
+        if let challenge {
+            guard Data(base64Encoded: challenge)?.count == 16 else { throw Failure.invalidResponse }
+            nonce = challenge
+        } else {
+            var bytes = [UInt8](repeating: 0, count: 16)
+            guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else { throw Failure.random }
+            nonce = Data(bytes).base64EncodedString()
+        }
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 5)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -62,6 +70,7 @@ final class CameraPiWiFi: NSObject, URLSessionTaskDelegate {
         let payload = try pairing.verify(payload: envelope.payload, signature: envelope.signature, nonce: nonce)
         let sample = try JSONDecoder().decode(CameraPiSample.self, from: payload)
         guard sample.sampleId >= 0, sample.sampleTimeMs >= 0, sample.replyTimeMs >= sample.sampleTimeMs else { throw Failure.invalidResponse }
-        return Reading(sample: sample, sent: sent, received: ProcessInfo.processInfo.systemUptime)
+        return Reading(sample: sample, sent: sent, received: ProcessInfo.processInfo.systemUptime,
+                       payload: challenge == nil ? nil : payload, signature: challenge == nil ? nil : envelope.signature)
     }
 }

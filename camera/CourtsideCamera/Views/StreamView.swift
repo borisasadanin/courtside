@@ -95,6 +95,7 @@ struct StreamView: View {
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var club = Club.shared
     @StateObject private var pi = CameraPiConnection()
+    @State private var lastRecordedPiTime: TimeInterval?
 
     private var isCompact: Bool { verticalSizeClass == .compact }
 
@@ -422,7 +423,8 @@ struct StreamView: View {
                     .transition(.opacity.combined(with: .scale(scale: 0.95)))
             }
         }
-        .task { await pi.run() }
+        .task(id: recording.session.stream?.id) { await pi.run(stream: recording.session.stream) }
+        .onReceive(pi.$receiver) { receiver in recordScoreboardReading(receiver) }
         .onAppear {
             Pairing.shared.broadcastStarted()
             elapsedTime = 0
@@ -524,6 +526,24 @@ struct StreamView: View {
             canBeLighter: recording.canBeLighter,
             hasRunOut: recording.hasRunOut
         )
+    }
+
+    private func recordScoreboardReading(_ receiver: CameraPiReceiver) {
+        guard recording.isRecording else { lastRecordedPiTime = nil; return }
+        let now = ProcessInfo.processInfo.systemUptime
+        guard let latest = receiver.latest, let position = receiver.mapping(at: now) else {
+            if lastRecordedPiTime != nil {
+                lastRecordedPiTime = nil
+                recording.recordPiLoss(id: "pi-loss:\(UUID().uuidString)", cameraTime: now)
+            }
+            return
+        }
+        // Keep periodic evidence even while scores stand still. Avoid rewriting
+        // the whole manifest for every radio reading.
+        if let previous = lastRecordedPiTime, position.cameraTime - previous < 1 { return }
+        lastRecordedPiTime = position.cameraTime
+        recording.recordPiReading(latest, cameraTime: position.cameraTime, uncertainty: position.uncertainty,
+                                  at: Date().addingTimeInterval(position.cameraTime - now))
     }
 
     /// A small sign that the phone is saving the match too, or that it cannot.

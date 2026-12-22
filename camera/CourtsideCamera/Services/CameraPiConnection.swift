@@ -7,8 +7,13 @@ final class CameraPiConnection: ObservableObject {
     enum Setup { case loading, noPi, storageError, selected }
     @Published private(set) var setup: Setup = .loading
     @Published private(set) var receiver = CameraPiReceiver()
+    @Published private(set) var controlling: Bool?
+    private var runID = UUID()
 
-    func run() async {
+    func run(stream: StreamInfo? = nil, api: APIService = .shared) async {
+        let id = UUID()
+        runID = id
+        controlling = nil
         let pairing: CameraPiPairing
         do { pairing = try CameraPiPairing() }
         catch { setup = .storageError; return }
@@ -21,26 +26,39 @@ final class CameraPiConnection: ObservableObject {
         let paths: [CameraPiReceiver.Transport] = (device.wifiURL == nil ? [] : [.wifi]) + (ble == nil ? [] : [.ble])
         guard !paths.isEmpty else { return }
         var index = 0
-        defer { ble?.disconnect(); receiver.disconnected() }
-        while !Task.isCancelled {
+        var nextClaim: TimeInterval = 0
+        var nonce: String?
+        var authorityTask: Task<Void, Never>?
+        defer {
+            authorityTask?.cancel()
+            ble?.disconnect()
+            if runID == id { receiver.disconnected() }
+        }
+        while !Task.isCancelled && runID == id {
             let path = paths[index]
             receiver.use(path)
             do {
-                let reading: CameraPiWiFi.Reading
-                switch path {
-                case .wifi: reading = try await wifi.read()
-                case .ble:
-                    guard let ble else { return }
-                    reading = try await withTaskCancellationHandler {
-                        try await withCheckedThrowingContinuation { continuation in
-                            ble.read { continuation.resume(with: $0) }
+                let challenge = nonce
+                nonce = nil
+                let reading = try await read(path, wifi: wifi, ble: ble, challenge: challenge)
+                try Task.checkCancellation()
+                guard runID == id else { break }
+                if !receiver.receive(reading, via: path) { throw CameraPiPairingError.invalidResponse }
+                if let stream, stream.cameraControlled == true, controlling == nil, let club = api.apiUrl {
+                    if let challenge, let payload = reading.payload, let signature = reading.signature {
+                        authorityTask = Task {
+                            let role = try? await submitProof(stream: stream, piID: device.deviceID, api: api, club: club,
+                                                              nonce: challenge, payload: payload, signature: signature)
+                            if !Task.isCancelled, runID == id { controlling = role }
                         }
-                    } onCancel: {
-                        Task { @MainActor in ble.disconnect() }
+                    } else if ProcessInfo.processInfo.systemUptime >= nextClaim {
+                        nextClaim = ProcessInfo.processInfo.systemUptime + 15
+                        authorityTask = Task {
+                            let value = try? await requestChallenge(stream: stream, piID: device.deviceID, api: api, club: club)
+                            if !Task.isCancelled, runID == id { nonce = value }
+                        }
                     }
                 }
-                try Task.checkCancellation()
-                if !receiver.receive(reading, via: path) { throw CameraPiPairingError.invalidResponse }
             } catch {
                 if Task.isCancelled { break }
                 receiver.disconnected()
@@ -49,6 +67,36 @@ final class CameraPiConnection: ObservableObject {
             do { try await Task.sleep(nanoseconds: 300_000_000) }
             catch { break }
         }
+    }
+
+    private func read(_ path: CameraPiReceiver.Transport, wifi: CameraPiWiFi, ble: CameraPiBLE?, challenge: String? = nil) async throws -> CameraPiWiFi.Reading {
+        if path == .wifi { return try await wifi.read(challenge: challenge) }
+        guard let ble else { throw CameraPiBLE.Failure.unavailable }
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                ble.read(challenge: challenge) { continuation.resume(with: $0) }
+            }
+        } onCancel: {
+            Task { @MainActor in ble.disconnect() }
+        }
+    }
+
+    private func requestChallenge(stream: StreamInfo, piID: String, api: APIService, club: String) async throws -> String {
+        struct Challenge: Decodable { let nonce: String }
+        let requested = try await api.call("POST", "/api/streams/\(stream.id)/ograf/challenge",
+                                           body: JSONEncoder().encode(["piId": piID]), to: club, timeout: 5)
+        guard requested.status == 200 else { throw APIService.refusal(requested.data, requested.status) }
+        return try JSONDecoder().decode(Challenge.self, from: requested.data).nonce
+    }
+
+    private func submitProof(stream: StreamInfo, piID: String, api: APIService, club: String,
+                             nonce: String, payload: Data, signature: Data) async throws -> Bool {
+        struct Authority: Decodable { let controlling: Bool }
+        let body = try JSONEncoder().encode(["piId": piID, "nonce": nonce, "payload": payload.base64EncodedString(),
+                                            "signature": signature.base64EncodedString()])
+        let result = try await api.call("POST", "/api/streams/\(stream.id)/ograf/authority", body: body, to: club, timeout: 5)
+        guard result.status == 200 else { throw APIService.refusal(result.data, result.status) }
+        return try JSONDecoder().decode(Authority.self, from: result.data).controlling
     }
 
     var label: String {
@@ -61,7 +109,9 @@ final class CameraPiConnection: ObservableObject {
             case .disconnected: return "Pi: kontakt saknas"
             case .unsynced: return "Pi: osäker synk"
             case .readingError: return "Pi: avläsningsfel"
-            case .connected: return "Pi: ansluten"
+            case .connected:
+                if let controlling { return controlling ? "Pi: huvudfotograf" : "Pi: endast avläsning" }
+                return "Pi: ansluten"
             }
         }
     }

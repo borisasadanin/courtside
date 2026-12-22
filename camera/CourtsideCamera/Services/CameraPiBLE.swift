@@ -17,6 +17,7 @@ final class CameraPiBLE: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
     private var readCharacteristic: CBCharacteristic?
     private var selected: CameraPiDevice?
     private var nonce = ""
+    private var returningProof = false
     private var sent: Double = 0
     private var completion: ((Result<CameraPiWiFi.Reading, Error>) -> Void)?
     private var timeout: DispatchWorkItem?
@@ -28,7 +29,7 @@ final class CameraPiBLE: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         central = CBCentralManager(delegate: self, queue: .main, options: [CBCentralManagerOptionShowPowerAlertKey: false])
     }
 
-    func read(completion: @escaping (Result<CameraPiWiFi.Reading, Error>) -> Void) {
+    func read(challenge: String? = nil, completion: @escaping (Result<CameraPiWiFi.Reading, Error>) -> Void) {
         dispatchPrecondition(condition: .onQueue(.main))
         guard self.completion == nil else { completion(.failure(Failure.busy)); return }
         guard central.state == .poweredOn, let device = pairing.selected,
@@ -36,11 +37,17 @@ final class CameraPiBLE: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
               let found = central.retrievePeripherals(withIdentifiers: [id]).first else {
             status = .unavailable; completion(.failure(Failure.unavailable)); return
         }
-        var bytes = [UInt8](repeating: 0, count: 16)
-        guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else {
-            completion(.failure(Failure.random)); return
+        if let challenge {
+            guard Data(base64Encoded: challenge)?.count == 16 else { completion(.failure(Failure.invalidResponse)); return }
+            nonce = challenge
+        } else {
+            var bytes = [UInt8](repeating: 0, count: 16)
+            guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else {
+                completion(.failure(Failure.random)); return
+            }
+            nonce = Data(bytes).base64EncodedString()
         }
-        nonce = Data(bytes).base64EncodedString()
+        returningProof = challenge != nil
         selected = device
         self.completion = completion
         peripheral = found
@@ -97,7 +104,8 @@ final class CameraPiBLE: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
             let payload = try pairing.verify(payload: envelope.payload, signature: envelope.signature, nonce: nonce)
             let sample = try JSONDecoder().decode(CameraPiSample.self, from: payload)
             guard sample.sampleId >= 0, sample.sampleTimeMs >= 0, sample.replyTimeMs >= sample.sampleTimeMs else { throw Failure.invalidResponse }
-            finish(.success(.init(sample: sample, sent: sent, received: ProcessInfo.processInfo.systemUptime)))
+            finish(.success(.init(sample: sample, sent: sent, received: ProcessInfo.processInfo.systemUptime,
+                                  payload: returningProof ? payload : nil, signature: returningProof ? envelope.signature : nil)))
         } catch { finish(.failure(error)) }
     }
 }
