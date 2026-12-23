@@ -6,7 +6,7 @@ import { RestreamerClient } from "./restreamer.js";
 import { OscInstanceManager } from "./osc-manager.js";
 import { MinioClient } from "./minio.js";
 import { DeviceRegistry } from "./devices.js";
-import { TeamRegistry } from "./teams.js";
+import { TeamRegistry, type ViewerSharing } from "./teams.js";
 import { MatchSchedule } from "./matches.js";
 import { GuestSpaces } from "./guest-spaces.js";
 import { SponsorRegistry } from "./sponsors.js";
@@ -17,6 +17,9 @@ import { CouponStore } from "./coupons.js";
 import { PendingClips } from "./pending-clips.js";
 import { DeletedMarks } from "./deleted-marks.js";
 import { Recordings } from "./recordings.js";
+import { defaultAwayTeam, defaultHomeTeam } from "./club-config.js";
+import { isPrivateRecording, refuseOnAir } from "./viewer-app/privacy.js";
+import type { SecretNames } from "./viewer-app/secret-names.js";
 import type { SegmentCollector } from "./segment-collector.js";
 import type { HighlightClip, RecordedPause } from "./types.js";
 
@@ -75,6 +78,16 @@ export interface StreamMeta {
   joinId?: string;
   /** When the Restreamer process was last seen running (ms since epoch). */
   lastRunningAt?: number;
+  /**
+   * A private team's match (viewer-app/privacy.ts): it can be watched live and
+   * nothing of it is kept. Decided when the stream starts, and stands until it ends.
+   */
+  liveOnly?: true;
+  /** What a private match is called at Restreamer (viewer-app/secret-names.ts). Never sent to anyone. */
+  secret?: SecretNames;
+  /** What is decided about showing it in the viewer app, when it is of no match in the schedule. */
+  viewerSharing?: ViewerSharing;
+  viewerSharingBy?: Record<string, ViewerSharing>;
 }
 
 /** In-memory stream metadata */
@@ -124,7 +137,7 @@ export function initServices(r: RestreamerClient, m: MinioClient, o: OscInstance
   oscManager = o;
   devices = new DeviceRegistry(m);
   teams = new TeamRegistry(m);
-  matches = new MatchSchedule(m, teams, () => streamMeta);
+  matches = new MatchSchedule(m, teams, () => streamMeta, refuseOnAir);
   guestSpaces = new GuestSpaces(m);
   sponsors = new SponsorRegistry(m, { teams, scaleLogo });
   sponsorQueue = new SponsorTranscodeQueue(sponsors, m, {
@@ -141,9 +154,11 @@ export function initServices(r: RestreamerClient, m: MinioClient, o: OscInstance
   deletedMarks = new DeletedMarks(m);
   recordings = new Recordings({
     storage: m, pendingClips, deletedMarks, guestSpaces, matches,
+    isPrivate: ({ streamIds, matchId, team, opponent }) =>
+      isPrivateRecording({ streamIds, matchId, homeTeam: team || defaultHomeTeam, awayTeam: opponent || defaultAwayTeam }),
     streams: streamMeta, liveClips: clipsByStream, log: console, now: () => Date.now(),
     // A broadcast that is on, or a machine with more to do than it can: sponsor
     // films, highlights being cut, or whatever else runs beside the platform.
-    busy: () => collectors.size > 0 || loadavg()[0] > availableParallelism(),
+    busy: () => collectors.size > 0 || [...streamMeta.values()].some((m) => m.liveOnly && !m.stoppedAt && !m.pausedAt) || loadavg()[0] > availableParallelism(),
   });
 }

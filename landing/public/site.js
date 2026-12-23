@@ -27,6 +27,8 @@ var T = ({
     version: function (v) { return v ? "Version " + v : "Utan fast version"; },
     upgradeNote: function (v) { return "Version " + v + " finns."; }, whatsNew: "Vad är nytt",
     upgrade: function (v) { return "Uppdatera till " + v; }, upgrading: "Startar…",
+    repairSportalong: "Använder klubben SportAlong behöver ni sedan dela lagens inbjudningar på nytt och ge lagledarna nya koder.",
+    sportalong: "Plattformen anmäls till tittarappen SportAlong. Klubbens namn, adress, kontakt, version och funktioner skickas dit. Inga lag, matcher eller filmer. Inget syns i appen förrän ni själva väljer det och SportAlong har godkänt klubben.",
     upgradeConfirm: function (v) { return "Courtside uppdateras till " + v + ". Sidan är nere några minuter medan den byggs om, så gör det inte under en match. Inspelningar, koder och inställningar finns kvar."; },
     upgradeStarted: function (v) { return "Uppdateringen till " + v + " är igång. Sidan är tillbaka om några minuter."; },
     auth: {
@@ -101,6 +103,8 @@ var T = ({
     version: function (v) { return v ? "Version " + v : "No fixed version"; },
     upgradeNote: function (v) { return "Version " + v + " is out."; }, whatsNew: "What's new",
     upgrade: function (v) { return "Update to " + v; }, upgrading: "Starting…",
+    repairSportalong: "If your club uses SportAlong, you then need to share the team invitations again and give team leaders new codes.",
+    sportalong: "The platform registers with the viewer app SportAlong. Your club's name, address, contact, version and features are sent there. No teams, matches or videos. Nothing shows in the app until you choose it and SportAlong has approved your club.",
     upgradeConfirm: function (v) { return "Courtside is updated to " + v + ". The site is down for a few minutes while it is rebuilt, so don't do it during a match. Recordings, codes and settings stay."; },
     upgradeStarted: function (v) { return "The update to " + v + " has started. The site is back in a few minutes."; },
     auth: {
@@ -336,6 +340,8 @@ var T = ({
       api("GET", "/api/account").then(function (a) {
         $("acc-plan").textContent = a.plan ? T.plan + a.plan.charAt(0) + a.plan.slice(1).toLowerCase() : "";
         $("acc-tokens").textContent = a.tokensLeft != null ? Math.round(a.tokensLeft).toLocaleString(T.locale) + T.tokensLeft : "";
+        $("inst-sportalong").hidden = !a.sportalong;
+        $("inst-sportalong").textContent = T.sportalong;
       }).catch(function () {});
     }
 
@@ -382,7 +388,7 @@ var T = ({
             up.appendChild(el("a", { href: CHANGELOG, target: "_blank", rel: "noopener" }, T.whatsNew));
             var upBtn = el("button", { type: "button", "class": "btn btn-primary btn-sm" }, T.upgrade(i.upgradeTo));
             upBtn.addEventListener("click", function () {
-              if (!confirm(T.upgradeConfirm(i.upgradeTo))) return;
+              if (!confirm(T.upgradeConfirm(i.upgradeTo) + (i.sportalong ? "\n\n" + T.sportalong : ""))) return;
               upBtn.disabled = true; upBtn.textContent = T.upgrading;
               api("POST", "/api/installations/" + i.club + "/upgrade").then(function (d) {
                 alert(T.upgradeStarted(d.version));
@@ -420,7 +426,7 @@ var T = ({
             var fix = el("button", { type: "button", "class": "btn btn-secondary btn-sm" }, T.repair);
             fix.title = T.repairTitle;
             fix.addEventListener("click", function () {
-              if (!confirm(T.repairConfirm)) return;
+              if (!confirm(T.repairConfirm + (i.sportalong ? "\n\n" + T.repairSportalong + "\n\n" + T.sportalong : ""))) return;
               fix.disabled = true; fix.textContent = T.repairing;
               api("POST", "/api/installations/" + i.club + "/repair").then(function (d) {
                 fix.textContent = T.repairDone;

@@ -24,6 +24,7 @@
 import type { FastifyInstance } from "fastify";
 import { requireViewerAuth } from "../auth.js";
 import { minio } from "../state.js";
+import { hiddenFrom } from "../viewer-app/sight.js";
 
 /** Reject keys that try to escape their prefix or reach outside the bucket. */
 export function isSafeKey(key: string): boolean {
@@ -72,6 +73,11 @@ export default async function mediaRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(400).send({ error: "invalid_key" });
     }
 
+    // A file lies under its recording's id: <id>/… or clips/<id>/…. A sponsor's is of no match.
+    if (!key.startsWith("sponsors/") && (await hiddenFrom(request, { pieces: true })).stream(key.replace(/^clips\//, "").split("/")[0])) {
+      return reply.code(404).send({ error: "not_found" });
+    }
+
     const url = await minio.presignGet(key);
     return reply.redirect(url, 302);
   });
@@ -87,7 +93,7 @@ export default async function mediaRoutes(app: FastifyInstance): Promise<void> {
 
       const clips = await minio.readClipsIndex();
       const clip = clips.find((c) => c.id === id);
-      if (!clip) {
+      if (!clip || (await hiddenFrom(request, { pieces: true })).stream(clip.streamId)) {
         return reply.code(404).send({ error: "clip_not_found" });
       }
 

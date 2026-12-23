@@ -122,6 +122,12 @@ const isStreamId = (id: string | null | undefined): id is string => typeof id ==
 
 const futureDate = () => new RecordingError(400, "invalid_manifest", "Matchens datum ligger i framtiden. Kontrollera telefonens klocka.");
 const unknown = () => new RecordingError(404, "not_found", "Inspelningen finns inte på plattformen.");
+/**
+ * A private team's match is only shown live. A refusal and nothing else: on
+ * `not_needed` or `deleted` the phone would delete the only film there is.
+ */
+const LIVE_ONLY = "Laget visas bara live. Därför tas inspelningen inte emot. Filmen finns kvar i telefonen.";
+const liveOnly = () => new RecordingError(409, "live_only", LIVE_ONLY);
 const settled = (state: RecordingState) => state === "done" || state === "not_needed" || state === "deleted";
 
 export class Recordings {
@@ -211,6 +217,7 @@ export class Recordings {
       // Decided already, or being worked on: only which match it was and the result can still change.
       if (settled(before.state) || before.state === "processing") return this.retold(owner, before, manifest, told, filmed, answer);
     }
+    if (await this.services.isPrivate?.(manifest)) throw liveOnly();
     if (!before && all.filter((r) => r.owner === owner && !settled(r.state)).length >= MAX_OPEN_PER_CAMERA) {
       throw new RecordingError(429, "too_many", "Kameran har för många inspelningar som inte är klara.");
     }
@@ -466,7 +473,9 @@ export class Recordings {
     if (record.state !== "waiting" && record.state !== "failed") {
       throw new RecordingError(409, "not_waiting", "Inspelningen behöver inte laddas upp.");
     }
-    const files = filesOf(await this.manifest(recordingId));
+    const manifest = await this.manifest(recordingId);
+    if (await this.services.isPrivate?.(withTold(manifest, record.told))) throw liveOnly();
+    const files = filesOf(manifest);
     const urls: Record<string, string> = {};
     for (const name of names) {
       // Only names the manifest gives are ever made into a key.
@@ -492,6 +501,7 @@ export class Recordings {
     if (record.state !== "waiting" && record.state !== "failed") return { accepted: true, status: await this.statusOf(record) };
     const manifest = await this.manifest(recordingId);
     if (!manifest.final) throw new RecordingError(409, "not_final", "Matchen filmas fortfarande.");
+    if (await this.services.isPrivate?.(withTold(manifest, record.told))) throw liveOnly();
     const status = await this.statusOf(record, manifest);
     const wanted = scope === "all" ? status.missing : highlightFiles(manifest).filter((name) => status.missing.includes(name));
     if (wanted.length > 0) return { accepted: false, status: { ...status, missing: wanted } };
@@ -653,6 +663,14 @@ export class Recordings {
     const stopped = (update: Partial<RecordingRecord>) => (r: RecordingRecord) =>
       (r.wants !== scope ? null : { wants: undefined, ...(scope === "all" && update) });
     try {
+      // The team was made private after the files came: they are not used, and not kept.
+      const sent = await this.manifest(recordingId);
+      if (await services.isPrivate?.(withTold(sent, record.told))) {
+        await this.storage.deleteKeys([...filesOf(sent).keys()].map((file) => uploadPrefix(recordingId) + file));
+        await this.patch(recordingId, (r) => (r.state === "deleted" ? null : { state: "failed", wants: undefined, receivedBytes: 0, error: LIVE_ONLY }));
+        services.log.info(`Recording ${recordingId}: the team is only shown live, so nothing is made of it`);
+        return;
+      }
       const { unusableSeconds } = await processRecording(
         services,
         {

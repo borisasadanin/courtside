@@ -32,6 +32,12 @@ interface OscManagerOptions {
   s3Config?: S3StorageConfig;
   /** Called with the instance's real address whenever it is started or found. */
   onInstanceReady?: (info: InstanceInfo) => void;
+  /**
+   * A Restreamer that is run by someone else, at a known address: nothing is
+   * started, removed or asked of OSC. For a test installation, or a club with
+   * a receiver of its own.
+   */
+  fixed?: InstanceInfo;
 }
 
 export class OscInstanceManager {
@@ -53,6 +59,7 @@ export class OscInstanceManager {
   private onInstanceReady?: (info: InstanceInfo) => void;
   private bgPollTimer: ReturnType<typeof setInterval> | null = null;
   private bgPollRunning = false;
+  private fixed?: InstanceInfo;
 
   constructor(opts: OscManagerOptions) {
     this.ctx = opts.personalAccessToken
@@ -65,6 +72,11 @@ export class OscInstanceManager {
     this.log = opts.logger ?? { info: console.log, error: console.error };
     this.s3Config = opts.s3Config;
     this.onInstanceReady = opts.onInstanceReady;
+    this.fixed = opts.fixed;
+    if (this.fixed) {
+      this.setInfo(this.fixed);
+      this.state = "running";
+    }
   }
 
   getState(): InstanceState {
@@ -97,6 +109,7 @@ export class OscInstanceManager {
 
   /** Start background health polling (every 15s). Call once at server startup. */
   startBackgroundPolling(): void {
+    if (this.fixed) return;
     if (this.bgPollTimer) return;
     this.bgPollTimer = setInterval(() => {
       if (this.bgPollRunning) return; // Skip if previous poll still running
@@ -122,7 +135,7 @@ export class OscInstanceManager {
     try {
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 3000);
-      const sat = await this.ctx.getServiceAccessToken(SERVICE_ID);
+      const sat = this.fixed ? "" : await this.ctx.getServiceAccessToken(SERVICE_ID);
       const res = await fetch(`${this.cachedInfo.url}/api/v3/process`, {
         headers: { Authorization: `Bearer ${sat}` },
         signal: controller.signal,
@@ -139,6 +152,7 @@ export class OscInstanceManager {
    * Use when the instance exists but is broken/unresponsive.
    */
   async forceRecreate(): Promise<InstanceInfo> {
+    if (this.fixed) return this.fixed;
     this.cancelGracePeriod();
     this.log.info("Force-recreating Restreamer instance...");
 
@@ -178,6 +192,7 @@ export class OscInstanceManager {
    * means it is shut down, also when it was started by hand.
    */
   async ensureRunning(): Promise<InstanceInfo> {
+    if (this.fixed) return this.fixed;
     const info = await this.startOrKeepRunning();
     this.cancelGracePeriod();
     this.shutDownIfUnused();
@@ -303,6 +318,7 @@ export class OscInstanceManager {
    * health poll found it again.
    */
   async forceStop(): Promise<void> {
+    if (this.fixed) return;
     this.cancelGracePeriod();
     if (this.state === "stopped") return;
 
@@ -616,6 +632,7 @@ export class OscInstanceManager {
 
   /** Start the grace period if the instance is up and nobody is streaming. */
   private shutDownIfUnused(): void {
+    if (this.fixed) return;
     if (this.activeStreamCount === 0 && this.pausedStreamCount === 0 && this.state === "running") {
       this.startGracePeriod();
     }

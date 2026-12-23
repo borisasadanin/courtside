@@ -62,6 +62,13 @@ export default async function webRoutes(
     app.get(path, async (_request, reply) => reply.sendFile("guest.html"));
   }
 
+  // The club's own page for the viewer app: teams, invitations and pictures
+  if (existsSync(join(opts.root, "lag.html"))) {
+    for (const path of ["/lag", "/lag/"]) {
+      app.get(path, async (_request, reply) => reply.header("Cache-Control", "no-cache").sendFile("lag.html"));
+    }
+  }
+
   // Coupons and sponsor pages (#202): their own small page, outside the
   // viewer PIN, so the phone that scans the QR code on the TV can open it.
   if (existsSync(join(opts.root, "offer.html"))) {

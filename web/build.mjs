@@ -39,8 +39,9 @@ await esbuild.build({
 });
 
 // 2b. Guest page and shared guest clip (#54) — their own bundles, so they
-// carry nothing of the club's site.
-for (const [entry, out] of [["guest.js", "guest-bundle.js"], ["guest-clip.js", "guest-clip-bundle.js"], ["offer.js", "offer-bundle.js"]]) {
+// carry nothing of the club's site. Likewise the coupon pages, and the page where
+// a team leader handles the viewers in SportAlong (/lag).
+for (const [entry, out] of [["guest.js", "guest-bundle.js"], ["guest-clip.js", "guest-clip-bundle.js"], ["offer.js", "offer-bundle.js"], ["lag.js", "lag-bundle.js"]]) {
   await esbuild.build({
     entryPoints: [entry],
     bundle: true,
@@ -55,6 +56,7 @@ for (const [entry, out] of [["guest.js", "guest-bundle.js"], ["guest-clip.js", "
 
 // 3. Copy static assets
 cpSync("style.css", "dist/assets/style.css");
+cpSync("lag.css", "dist/assets/lag.css");
 cpSync("icon.png", "dist/assets/icon.png");
 cpSync("courtside.png", "dist/assets/courtside.png");
 // Self-hosted, so viewers' browsers never call a third-party font service.
@@ -71,6 +73,8 @@ const clipHash = hash("dist/assets/clip-bundle.js");
 const guestHash = hash("dist/assets/guest-bundle.js");
 const guestClipHash = hash("dist/assets/guest-clip-bundle.js");
 const offerHash = hash("dist/assets/offer-bundle.js");
+const lagHash = hash("dist/assets/lag-bundle.js");
+const lagCssHash = hash("dist/assets/lag.css");
 const cssHash = hash("dist/assets/style.css");
 const iconHash = hash("dist/assets/icon.png");
 const courtsideHash = hash("dist/assets/courtside.png");
@@ -80,6 +84,8 @@ cpSync("dist/assets/clip-bundle.js", `dist/assets/clip-${clipHash}.js`);
 cpSync("dist/assets/guest-bundle.js", `dist/assets/guest-${guestHash}.js`);
 cpSync("dist/assets/guest-clip-bundle.js", `dist/assets/guest-clip-${guestClipHash}.js`);
 cpSync("dist/assets/offer-bundle.js", `dist/assets/offer-${offerHash}.js`);
+cpSync("dist/assets/lag-bundle.js", `dist/assets/lag-${lagHash}.js`);
+cpSync("dist/assets/lag.css", `dist/assets/lag-${lagCssHash}.css`);
 cpSync("dist/assets/style.css", `dist/assets/style-${cssHash}.css`);
 cpSync("dist/assets/icon.png", `dist/assets/icon-${iconHash}.png`);
 cpSync("dist/assets/courtside.png", `dist/assets/courtside-${courtsideHash}.png`);
@@ -114,6 +120,11 @@ function processHtml(src, dest, scriptFile) {
     `<link rel="stylesheet" href="/assets/style-${cssHash}.css">`
   );
 
+  html = html.replace(
+    /<link rel="stylesheet" href="lag\.css">/,
+    `<link rel="stylesheet" href="/assets/lag-${lagCssHash}.css">`
+  );
+
   // Replace script tag — use plain <script> (no type="module")
   html = html.replace(
     /<script type="module" src="[^"]*"><\/script>/,
@@ -128,6 +139,7 @@ processHtml("clip.html", "dist/clip.html", `clip-${clipHash}.js`);
 processHtml("guest.html", "dist/guest.html", `guest-${guestHash}.js`);
 processHtml("guest-clip.html", "dist/guest-clip.html", `guest-clip-${guestClipHash}.js`);
 processHtml("offer.html", "dist/offer.html", `offer-${offerHash}.js`);
+processHtml("lag.html", "dist/lag.html", `lag-${lagHash}.js`);
 
 // 6. Fix background image reference in CSS
 {
@@ -147,6 +159,7 @@ console.log(`  dist/clip.html`);
 console.log(`  dist/guest.html`);
 console.log(`  dist/guest-clip.html`);
 console.log(`  dist/offer.html`);
+console.log(`  dist/lag.html`);
 console.log(`  dist/assets/bundle-${bundleHash}.js`);
 console.log(`  dist/assets/clip-${clipHash}.js`);
 console.log(`  dist/assets/style-${cssHash}.css`);

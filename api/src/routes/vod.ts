@@ -12,6 +12,9 @@ import { filmPlaylist, finished, groupFilms, presentFilm, recordingsOfFilm } fro
 import { deleteFilm, logDeletion } from "../erasure.js";
 import { matchCover } from "../match-images.js";
 import type { MatchResult, VodEntry } from "../types.js";
+import { isLiveOnly } from "../viewer-app/live-only.js";
+import { decided, TRY_AGAIN } from "../viewer-app/privacy.js";
+import { hiddenFrom } from "../viewer-app/sight.js";
 
 /** How long after a match the camera may still report its result. After that, only the admin. */
 export const CAMERA_RESULT_WINDOW_MS = 24 * 60 * 60 * 1000;
@@ -46,6 +49,10 @@ export default async function vodRoutes(app: FastifyInstance): Promise<void> {
         return reply.code(400).send({ error: "invalid_id" });
       }
 
+      if ((await hiddenFrom(request)).stream(id)) {
+        return reply.code(404).send({ error: "Recording not found" });
+      }
+
       // Without the index the recording itself still plays, as it always has
       const vods = await minio.readVodIndex().catch((err): VodEntry[] => {
         request.log.warn(err, "Could not read the recordings");
@@ -72,7 +79,9 @@ export default async function vodRoutes(app: FastifyInstance): Promise<void> {
       const [entries, clips] = await Promise.all([minio.readVodIndex(), minio.readClipsIndex()]);
       // Sort by date descending (newest first), only return completed recordings
       // Filter out entries shorter than 10s (likely no actual recording data)
+      const hidden = await hiddenFrom(request);
       const sorted = groupFilms(entries)
+        .filter((recordings) => !recordings.some((r) => hidden.stream(r.id)))
         .map((recordings) => ({ recordings, film: presentFilm(recordings) }))
         .filter(({ film }) => film.stoppedAt && (film.durationSeconds === undefined || film.durationSeconds >= 10))
         .sort((a, b) => new Date(b.film.createdAt).getTime() - new Date(a.film.createdAt).getTime());
@@ -91,7 +100,7 @@ export default async function vodRoutes(app: FastifyInstance): Promise<void> {
     try {
       const [entries, clips] = await Promise.all([minio.readVodIndex(), minio.readClipsIndex()]);
       const recordings = recordingsOfFilm(entries, id);
-      if (recordings.length === 0) {
+      if (recordings.length === 0 || (await hiddenFrom(request)).stream(id)) {
         return reply.code(404).send({ error: "Recording not found" });
       }
       const film = presentFilm(recordings);
@@ -150,6 +159,11 @@ export default async function vodRoutes(app: FastifyInstance): Promise<void> {
       try {
         const recordings = recordingsOfFilm(await minio.readVodIndex(), id);
         if (recordings.length === 0) {
+          const liveOnly = await decided(isLiveOnly(id));
+          if (liveOnly === "unknown") return reply.code(503).send(TRY_AGAIN);
+          if (liveOnly) {
+            return reply.code(409).send({ error: "live_only", message: "Laget visas bara live. Matchen sparas inte, så resultatet kan inte sparas här." });
+          }
           return reply.code(404).send({ error: "not_found", message: "Inspelningen hittades inte" });
         }
         const film = presentFilm(recordings);

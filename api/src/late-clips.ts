@@ -18,6 +18,7 @@ import { GUEST_RETENTION_MS, type GuestClip, type GuestMatchInfo, type GuestSpac
 import { defaultAwayTeam, defaultHomeTeam } from "./club-config.js";
 import type { PendingClip } from "./pending-clips.js";
 import type { HighlightClip, VodEntry } from "./types.js";
+import { isPrivateStream } from "./viewer-app/privacy.js";
 
 /** Two presses closer than this are one highlight. Counted between presses, not arrivals. */
 export const MIN_PRESS_INTERVAL_MS = 5_000;
@@ -245,6 +246,11 @@ async function retry(pending: PendingClip, log: FastifyBaseLogger): Promise<void
   await pressLock(clientId, async () => {
     // Resolved while this one waited for its turn
     if (!(await pendingClips.find(clientId))) return;
+    // Its team is only shown live now
+    if (await isPrivateStream(streamId)) {
+      await pendingClips.remove((c) => c.clientId === clientId);
+      return;
+    }
     const done = (await isGone(press)) || (await clipOf(clientId)) || (await cut(press, log, false));
     if (!done) return;
     await pendingClips.remove((c) => c.clientId === clientId);

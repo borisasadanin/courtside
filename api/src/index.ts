@@ -26,6 +26,7 @@ import clubRoutes from "./routes/club-routes.js";
 import mediaRoutes from "./routes/media.js";
 import deviceRoutes from "./routes/device-routes.js";
 import dvrRoutes from "./routes/dvr.js";
+import liveRoutes from "./routes/live.js";
 import webRoutes, { webDistDir } from "./routes/web.js";
 import setupRoutes from "./routes/setup-routes.js";
 import teamRoutes from "./routes/team-routes.js";
@@ -37,6 +38,10 @@ import guestRoutes from "./routes/guest-routes.js";
 import offerRoutes from "./routes/offer-routes.js";
 import recordingRoutes from "./routes/recording-routes.js";
 import sponsorRoutes from "./routes/sponsor-routes.js";
+import viewerRoutes from "./routes/viewer-routes.js";
+import viewerAdminRoutes from "./routes/viewer-admin-routes.js";
+import { healthStreamCount } from "./viewer-app/privacy.js";
+import { viewerApp } from "./viewer-app/viewer-app.js";
 import { Setup } from "./setup.js";
 import { Branding } from "./club-branding.js";
 import { VERSION } from "./version.js";
@@ -60,6 +65,7 @@ const oscManager = new OscInstanceManager({
   instanceName: config.OSC_INSTANCE_NAME,
   personalAccessToken: config.OSC_RESTREAMER_TOKEN,
   gracePeriodMs: config.RESTREAMER_GRACE_PERIOD_MS,
+  ...(config.RESTREAMER_FIXED && { fixed: { url: config.RESTREAMER_URL, rtmpHost: config.RESTREAMER_FIXED_RTMP_HOST } }),
   logger: undefined as unknown as { info: (...args: unknown[]) => void; error: (...args: unknown[]) => void },
   s3Config: {
     endpoint: config.MINIO_ENDPOINT.replace(/^https?:\/\//, ""),
@@ -114,6 +120,7 @@ await app.register(clubRoutes, { branding });
 await app.register(mediaRoutes);
 await app.register(deviceRoutes);
 await app.register(dvrRoutes);
+await app.register(liveRoutes);
 await app.register(setupRoutes, { setup });
 await app.register(teamRoutes);
 await app.register(matchRoutes);
@@ -122,6 +129,8 @@ await app.register(guestRoutes);
 await app.register(sponsorRoutes);
 await app.register(offerRoutes);
 await app.register(recordingRoutes);
+await app.register(viewerRoutes, { prefix: "/api/viewer/v1", logLevel: "warn" });
+await app.register(viewerAdminRoutes, { prefix: "/api/viewer-admin" });
 
 const webRoot = webDistDir();
 await app.register(shareRoutes, { branding, webRoot });
@@ -135,7 +144,7 @@ if (webRoot) {
 }
 
 // --- Health check ---
-app.get("/health", async () => {
+app.get("/health", async (request) => {
   const restreamerState = oscManager.getState();
   const minioReachable = await minio
     .readVodIndex()
@@ -156,7 +165,8 @@ app.get("/health", async () => {
       restreamer: restreamerState,
       minio: minioReachable ? "ok" : "unreachable",
     },
-    activeStreams: oscManager.getActiveStreamCount(),
+    // Open to anyone, so without the matches that are only for the invited
+    activeStreams: healthStreamCount(oscManager.getActiveStreamCount(), request.headers["x-api-key"]),
     // Resident memory of this process, for the capacity test (ABL-051)
     memoryMb: Math.round(process.memoryUsage().rss / 1024 / 1024),
     uptime: process.uptime(),
@@ -285,6 +295,8 @@ process.once("SIGTERM", () => {
 try {
   await app.listen({ port: config.PORT, host: "0.0.0.0" });
   console.log(`Courtside API running on port ${config.PORT}`);
+  // Only now: the central looks the address up when it hears of it
+  if (config.SPORTALONG_URL) viewerApp().start(app.log);
 } catch (err) {
   app.log.error(err);
   process.exit(1);

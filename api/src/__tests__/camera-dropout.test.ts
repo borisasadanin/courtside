@@ -175,7 +175,7 @@ describe("a camera that drops out mid-match", () => {
 
     expect(res.statusCode).toBe(200);
     expect(res.json().id).toBe(streamId);
-    expect(restreamer.switchPart).toHaveBeenCalledWith(streamId, 2);
+    expect(restreamer.switchPart).toHaveBeenCalledWith(streamId, 2, undefined);
     expect(osc.streamResumed).toHaveBeenCalled();
     expect(osc.streamStarted).toHaveBeenCalledTimes(1); // only when it was created
     expect(streamMeta.get(streamId)).toMatchObject({ partNumber: 2, periodNumber: 2 });

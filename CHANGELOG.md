@@ -10,6 +10,10 @@ match is being broadcast, since the site is down for a few minutes during the re
 (`api_git_ref` with Terraform, or the app's source ref in OSC) and it is rebuilt
 from that. Recordings and settings stay in the club's storage and are not touched.
 
+**Never go back past the first release with SportAlong once a team has chosen who
+may watch it.** An older version does not know of private teams: it shows them on
+the website and records their matches. Release a corrected version instead.
+
 ## Making a release
 
 1. Set `version` in the root `package.json` to the new number. `/health` reports it.
@@ -17,6 +21,23 @@ from that. Recordings and settings stay in the club's storage and are not touche
 3. Commit, then tag that commit `vX.Y.Z` and push both: `git push origin master vX.Y.Z`.
 
 From the moment the tag is pushed, new platforms get it (within five minutes).
+
+## v0.15.0 — 2026-12-24
+
+Privata lag och tittarappen SportAlong. Appen provas i liten skala och finns inte i App Store än.
+Använder klubben inte SportAlong fungerar allt som tidigare.
+
+- **Välj vem som får se laget.** På den nya sidan *Lag och tittare* väljer administratören eller lagledaren
+  "Endast inbjudan" eller "Stängt" för ett lag. Laget döljs då på klubbens webb, även äldre filmer, och nya
+  matcher spelas inte in. Valet går inte att ta tillbaka.
+- **Bjud in tittare.** En länk eller QR-kod öppnar laget i SportAlong utan konto. Den har ett slutdatum och kan
+  spärras.
+- **Motståndaren ska ha sagt ja.** En match visas i SportAlong först när den är godkänd.
+- **Lagledare får en egen kod** och når bara sina egna lag.
+- **SportAlong godkänner klubben** innan någon kan titta i appen. Klubbens namn, adress, kontakt, version och
+  funktioner skickas dit. Inga lag, matcher eller filmer.
+- **Säkrare sändningar.** Privata sändningar får egna slumpade adresser. Uppdatera plattformen innan ni sänder
+  ett privat lag.
 
 ## v0.14.0 — 2026-12-17
 

@@ -84,6 +84,8 @@ export interface RecordingServices {
   liveClips: Map<string, HighlightClip[]>;
   log: Log;
   now: () => number;
+  /** Whether it is a private team's match (viewer-app/privacy.ts): then nothing of it may be kept. Throws when it cannot be told. */
+  isPrivate?: (of: Pick<Manifest, "streamIds" | "matchId" | "team" | "opponent">) => Promise<boolean>;
   /** Whether something else needs the machine: a broadcast that is on, above all. */
   busy?: () => boolean;
   repack?: typeof repackPiece;

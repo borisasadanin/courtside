@@ -84,7 +84,7 @@ export function streamMatchState(meta: StreamStatusSource): MatchState | null {
  * Streams of one match give that match one status: live if any camera is
  * live, else paused if any is paused, else ended.
  */
-export function matchStates(streams: Iterable<StreamStatusSource>): MatchState[] {
+export function matchStates(streams: Iterable<StreamStatusSource>, shown: (announced: MatchState) => boolean = () => true): MatchState[] {
   const now = Date.now();
   for (const [caller, state] of announcements) {
     if (isExpired(state, now)) announcements.delete(caller);
@@ -100,12 +100,12 @@ export function matchStates(streams: Iterable<StreamStatusSource>): MatchState[]
     const other = byMatch.get(state.matchId);
     if (!other || PRECEDENCE.indexOf(state.status) < PRECEDENCE.indexOf(other.status)) byMatch.set(state.matchId, state);
   }
-  return [...fromStreams, ...byMatch.values(), ...announcements.values()];
+  return [...fromStreams, ...byMatch.values(), ...[...announcements.values()].filter(shown)];
 }
 
-/** The installation's status, derived from every match. */
-export function getBroadcastState(streams: Iterable<StreamStatusSource>): BroadcastState {
-  const matches = matchStates(streams);
+/** The installation's status, derived from every match. `shown`: which announcements the asker may know of. */
+export function getBroadcastState(streams: Iterable<StreamStatusSource>, shown?: (announced: MatchState) => boolean): BroadcastState {
+  const matches = matchStates(streams, shown);
   // Two cameras announcing the same match show it once, as the first one did.
   const announced = new Set<string>();
   const upcoming = matches
@@ -170,6 +170,11 @@ export function streamStartedBy(caller: string, matchId?: string): void {
     }
   }
   if (changed) lastChange = new Date().toISOString();
+}
+
+/** Whether a camera has said that it will broadcast this match. */
+export function isAnnounced(matchId: string): boolean {
+  return matchStates([]).some((m) => m.status === "upcoming" && m.matchId === matchId);
 }
 
 /** Forget every announcement and dismissal (tests). */

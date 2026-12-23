@@ -6,10 +6,13 @@
  * logos are public, like the club logo: they show no people, and a shared
  * match image (ABL-050) must be able to show them to anyone.
  */
-import type { FastifyInstance, FastifyReply } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { config } from "../config.js";
 import { isValidAdminToken, requireAdminAuth, requireViewerOrBroadcasterAuth } from "../auth.js";
 import { sponsors, teams } from "../state.js";
-import { TeamError, type TeamInput } from "../teams.js";
+import { TeamError, teamLogoPass, type TeamInput } from "../teams.js";
+import { hiddenFrom } from "../viewer-app/sight.js";
+import { viewerApp } from "../viewer-app/viewer-app.js";
 
 /** Answer a refused change with its message; anything else is a server error. */
 function refuse(reply: FastifyReply, err: unknown) {
@@ -19,22 +22,44 @@ function refuse(reply: FastifyReply, err: unknown) {
   throw err;
 }
 
+/** Its invitations and pictures go with a team that is no more. Best effort: without the team they open nothing. */
+async function goneFromViewerApp(request: FastifyRequest, teamId: string): Promise<void> {
+  if (!config.SPORTALONG_URL) return;
+  await viewerApp().teamGone(teamId).catch((err) => request.log.error(err, `Could not clear team ${teamId} from the viewer app`));
+}
+
+/** What a team has chosen cannot change while it is on air, and merging two that have chosen differently does that. */
+async function refuseMergeOnAir(ids: string[]): Promise<void> {
+  const access = await Promise.all(ids.map(async (id) => (await teams.viewerSettings(id))?.viewerAccess));
+  if (access[0] === access[1]) return;
+  for (const id of ids) {
+    if (await viewerApp().isOnAir(id)) throw new TeamError("Ett av lagen sänder nu, och de har olika val för vem som får se. Slå ihop dem när sändningen är slut.", 409);
+  }
+}
+
 export default async function teamRoutes(app: FastifyInstance): Promise<void> {
   // GET /api/teams — every team, own teams first
   app.get("/api/teams", async (request, reply) => {
     const adminToken = request.headers["x-admin-token"];
     const isAdmin = typeof adminToken === "string" && isValidAdminToken(adminToken);
     if (!isAdmin && !(await requireViewerOrBroadcasterAuth(request, reply))) return;
-    return reply.header("Cache-Control", "no-cache").send(await teams.list());
+    const hidden = await hiddenFrom(request);
+    return reply.header("Cache-Control", "no-cache").send((await teams.list()).filter((t) => !hidden.team(t.id)));
   });
 
   // GET /api/teams/:id/logo — public; the URL carries a version, so it can be cached hard
-  app.get<{ Params: { id: string } }>("/api/teams/:id/logo", async (request, reply) => {
-    const logo = await teams.logo(request.params.id);
+  // … but not a private team's: its address, which only those who see the team get, carries a pass
+  app.get<{ Params: { id: string }; Querystring: { k?: string } }>("/api/teams/:id/logo", async (request, reply) => {
+    const { id } = request.params;
+    const isPrivate = !!(await teams.viewerSettings(id).catch(() => null))?.viewerAccess;
+    if (isPrivate && request.query.k !== teamLogoPass(id) && (await hiddenFrom(request)).team(id)) {
+      return reply.code(404).send({ error: "no_logo" });
+    }
+    const logo = await teams.logo(id);
     if (!logo) return reply.code(404).send({ error: "no_logo" });
     return reply
       .header("Content-Type", logo.type)
-      .header("Cache-Control", "public, max-age=31536000, immutable")
+      .header("Cache-Control", isPrivate ? "private, no-cache" : "public, max-age=31536000, immutable")
       .send(logo.bytes);
   });
 
@@ -52,7 +77,7 @@ export default async function teamRoutes(app: FastifyInstance): Promise<void> {
   app.put<{ Params: { id: string }; Body: TeamInput }>("/api/admin/teams/:id", async (request, reply) => {
     if (!requireAdminAuth(request, reply)) return;
     try {
-      return reply.send(await teams.update(request.params.id, request.body || {}));
+      return reply.send(await teams.update(request.params.id, request.body || {}, (id) => viewerApp().isOnAir(id)));
     } catch (err) {
       return refuse(reply, err);
     }
@@ -65,6 +90,7 @@ export default async function teamRoutes(app: FastifyInstance): Promise<void> {
       await teams.remove(request.params.id);
       // Its sponsors no longer apply to it (#127).
       await sponsors.teamRemoved(request.params.id);
+      await goneFromViewerApp(request, request.params.id);
       return reply.code(204).send();
     } catch (err) {
       return refuse(reply, err);
@@ -100,9 +126,11 @@ export default async function teamRoutes(app: FastifyInstance): Promise<void> {
     if (!requireAdminAuth(request, reply)) return;
     try {
       const from = String(request.body?.from ?? "");
+      await refuseMergeOnAir([request.params.id, from]);
       const kept = await teams.merge(request.params.id, from);
       // The merged team's sponsors follow it to the team that stayed (#127).
       await sponsors.teamMerged(from, kept.id);
+      await goneFromViewerApp(request, from);
       return reply.send(kept);
     } catch (err) {
       return refuse(reply, err);

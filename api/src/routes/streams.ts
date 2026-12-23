@@ -2,6 +2,7 @@
  * Stream CRUD routes: create, list, get, delete streams.
  * Also includes viewer heartbeat and auto-cleanup.
  */
+import { newSecretNames } from "../viewer-app/secret-names.js";
 import type { FastifyBaseLogger, FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { config } from "../config.js";
 import { broadcasterOf, requireBroadcasterAuth, requireViewerAuth, requireViewerOrBroadcasterAuth } from "../auth.js";
@@ -19,12 +20,21 @@ import { streamStartedBy } from "../broadcast-state.js";
 import { clubManifest, defaultHomeTeam, defaultAwayTeam } from "../club-config.js";
 import { saveStreamMetaSoon } from "../stream-meta-store.js";
 import { forgetLivePicture, recordingStopped, withLivePictures } from "../match-images.js";
-import { matches } from "../state.js";
+import { matches, teams } from "../state.js";
 import { clubDate, type MatchSummary } from "../matches.js";
+import { noteLiveOnly } from "../viewer-app/live-only.js";
+import { decided, isPrivateToFilm, mayHavePrivate } from "../viewer-app/privacy.js";
+import { hiddenFrom } from "../viewer-app/sight.js";
 
-/** DVR playlist URL for a stream (relative path — frontend prepends API base). */
-function dvrUrl(id: string): string {
-  return `/api/streams/${id}/dvr.m3u8`;
+/** DVR playlist of a stream (relative path — frontend prepends API base). */
+function dvr(id: string, meta: StreamMeta | undefined): Pick<StreamPublicInfo, "dvrUrl"> {
+  // Nothing is kept of a private match, so there is nothing to go back to
+  return meta?.liveOnly ? {} : { dvrUrl: `/api/streams/${id}/dvr.m3u8` };
+}
+
+/** Where the picture is played. A private one goes through the server, which asks who it is for (live.ts). */
+function hlsUrl(id: string, meta: Pick<StreamMeta, "liveOnly" | "partNumber"> | undefined): string {
+  return meta?.liveOnly ? `/api/streams/${id}/live.m3u8` : restreamer.hlsUrl(id, meta?.partNumber);
 }
 
 /**
@@ -55,6 +65,16 @@ function ofMatch(meta: StreamMeta | undefined): Pick<StreamPublicInfo, "matchId"
     ...(meta?.matchId && { matchId: meta.matchId }),
     ...(meta?.homeTeam && meta.awayTeam && { homeTeam: meta.homeTeam, awayTeam: meta.awayTeam }),
   };
+}
+
+/** Remember a stream that is only live after its metadata is gone. Nothing waits for it. */
+function rememberLiveOnly(id: string, meta: StreamMeta, log: FastifyBaseLogger): void {
+  noteLiveOnly({
+    id,
+    at: meta.createdAt,
+    ...(meta.matchId && { matchId: meta.matchId }),
+    ...(meta.endedBy === "camera" && { endedAt: meta.stoppedAt }),
+  }).catch((err) => log.error(err, `Could not note that ${id} is only live`));
 }
 
 /** A typed team name, trimmed, or "" when none was typed. */
@@ -205,6 +225,13 @@ export async function endStream(
   const stoppedAt = new Date().toISOString();
   meta.stoppedAt = stoppedAt;
   meta.endedBy = endedBy;
+  if (meta.liveOnly) {
+    // Nothing of it was kept, so there is nothing to finish
+    saveStreamMetaSoon(minio, log);
+    viewers.delete(id);
+    rememberLiveOnly(id, meta, log);
+    return;
+  }
   // The guest space's 14 days count from here (#52).
   guestSpaces.streamEnded(id, stoppedAt).catch((err) => log.error(err, "Could not note the guest space's end"));
 
@@ -262,6 +289,7 @@ function deleteProcessSoon(id: string, log: FastifyBaseLogger): void {
 /** Recover only the part we started reading. A stop, pause or another
  * recovery can win while storage is answering. */
 async function recoverCollector(id: string, meta: StreamMeta, log: FastifyBaseLogger): Promise<SegmentCollector | undefined> {
+  if (meta.liveOnly) return;
   const part = meta.partNumber;
   const timeline = await SegmentCollector.readCheckpoint(minio, id, part);
   if (!timeline.length && (await minio.listKeys(`${id}/p${part}_`)).some((key) => key.endsWith(".ts"))) {
@@ -279,7 +307,7 @@ async function recoverCollector(id: string, meta: StreamMeta, log: FastifyBaseLo
 /** One unreadable part must not prevent other cameras resuming after a restart.
  * Retry even if the camera stays connected and never asks to rejoin. */
 export async function recoverAfterRestart(id: string, meta: StreamMeta, log: FastifyBaseLogger, delay = 2000): Promise<void> {
-  if (streamMeta.get(id) !== meta || meta.stoppedAt || meta.pausedAt || collectors.has(id)) return;
+  if (streamMeta.get(id) !== meta || meta.stoppedAt || meta.pausedAt || meta.liveOnly || collectors.has(id)) return;
   try {
     await recoverCollector(id, meta, log);
   } catch (err) {
@@ -298,12 +326,12 @@ async function restoreReceiver(id: string, meta: StreamMeta, log: FastifyBaseLog
     if (meta.stoppedAt) return;
     const collector = collectors.get(id) ?? await recoverCollector(id, meta, log);
     if (meta.stoppedAt) return;
-    if (!collector) throw new Error(`Stream changed while restoring ${id}`);
-    collector.start();
+    if (!collector && !meta.liveOnly) throw new Error(`Stream changed while restoring ${id}`);
+    collector?.start();
     if (!processes.some((p) => p.config.id === config.PROCESS_PREFIX + id)) {
-      await restreamer.createProcess(id, { recording: false, partNumber: meta.partNumber });
+      await restreamer.createProcess(id, { recording: false, partNumber: meta.partNumber, secret: meta.secret });
       if (meta.stoppedAt) return;
-      collector.receiverReplaced();
+      collector?.receiverReplaced();
       meta.wasLive = false;
     }
     // This stream was already counted. Cancel any idle countdown without
@@ -324,7 +352,7 @@ async function resumePaused(id: string, meta: StreamMeta, log: FastifyBaseLogger
   const resumeStarted = Date.now();
   switching.add(meta);
   try {
-    const how = await restreamer.switchPart(id, next);
+    const how = await restreamer.switchPart(id, next, meta.secret);
     log.info(`Resume ${id}: process ${how} for part ${next} in ${Date.now() - resumeStarted} ms`);
   } finally {
     switching.delete(meta);
@@ -344,15 +372,17 @@ async function resumePaused(id: string, meta: StreamMeta, log: FastifyBaseLogger
   const last = meta.pauses?.at(-1);
   if (last && last.n === meta.partNumber - 1) {
     meta.pauses = [...meta.pauses!.slice(0, -1), { ...last, resumedAt: eventTime(at, last.at ?? pausedAt) }];
-    minio.updateVodEntry(id, { pauses: meta.pauses }).catch((err) => {
+    if (!meta.liveOnly) minio.updateVodEntry(id, { pauses: meta.pauses }).catch((err) => {
       log.error(err, `Failed to save when the pause ended for ${id}`);
     });
   }
 
   // Start collecting segments for the new part
-  const collector = new SegmentCollector(id, () => restreamer.baseUrlValue, minio, log, meta.partNumber);
-  collector.start();
-  collectors.set(id, collector);
+  if (!meta.liveOnly) {
+    const collector = new SegmentCollector(id, () => restreamer.baseUrlValue, minio, log, meta.partNumber);
+    collector.start();
+    collectors.set(id, collector);
+  }
   saveStreamMetaSoon(minio, log);
 }
 
@@ -389,6 +419,8 @@ export default async function streamRoutes(app: FastifyInstance): Promise<void> 
       } catch (err) {
         lookedUp = false;
         request.log.warn(err, `Could not read the schedule for match ${String(matchId)}`);
+        // It may be a private team's, and must then not be recorded
+        if (await mayHavePrivate()) return retryStart(reply);
       }
       if (!scheduled && lookedUp) {
         return reply.code(404).send({
@@ -396,6 +428,18 @@ export default async function streamRoutes(app: FastifyInstance): Promise<void> 
           message: "Matchen finns inte i schemat längre. Välj en annan match, eller Annan match.",
         });
       }
+    }
+
+    // Whether the match may be recorded has to be known before it starts, and
+    // before a team nobody knows is added to the registry and so becomes known
+    const asPrivate = await decided(isPrivateToFilm({
+      matchId: scheduled?.id,
+      homeTeam: scheduled?.ownTeam.name ?? (typed(team) || defaultHomeTeam),
+      awayTeam: scheduled?.opponent.name ?? (typed(opponent) || defaultAwayTeam),
+    }));
+    if (asPrivate === "unknown") {
+      request.log.error("Could not read which teams are private");
+      return retryStart(reply);
     }
 
     // Ensure Restreamer is available
@@ -489,8 +533,8 @@ export default async function streamRoutes(app: FastifyInstance): Promise<void> 
         id: existingId,
         joinId: meta.joinId,
         name: meta.name,
-        rtmpUrl: restreamer.rtmpUrl(existingId),
-        hlsUrl: restreamer.hlsUrl(existingId, meta.partNumber),
+        rtmpUrl: restreamer.rtmpUrl(existingId, meta.secret),
+        hlsUrl: hlsUrl(existingId, meta),
         createdAt: meta.createdAt,
         ...ofMatch(meta),
         // The recording follows a change to its match; the stream's own copy does not
@@ -522,20 +566,16 @@ export default async function streamRoutes(app: FastifyInstance): Promise<void> 
 
     try {
       // Restreamer recording disabled — SegmentCollector handles recording via HTTP polling
-      await restreamer.createProcess(streamId, { recording: false, partNumber: 1 });
+      let secret = asPrivate ? newSecretNames() : undefined;
+      await restreamer.createProcess(streamId, { recording: false, partNumber: 1, secret });
 
       oscManager.streamStarted();
-
-      // Start collecting HLS segments for VOD recording
-      const collector = new SegmentCollector(streamId, () => restreamer.baseUrlValue, minio, request.log, 1);
-      collector.start();
-      collectors.set(streamId, collector);
 
       const info: StreamInfo = {
         id: streamId,
         joinId: crypto.randomUUID(),
         name: displayName,
-        rtmpUrl: restreamer.rtmpUrl(streamId),
+        rtmpUrl: restreamer.rtmpUrl(streamId, secret),
         hlsUrl: restreamer.hlsUrl(streamId),
         createdAt: new Date().toISOString(),
       };
@@ -551,7 +591,8 @@ export default async function streamRoutes(app: FastifyInstance): Promise<void> 
             clubDate(),
             typedTeam || defaultHomeTeam,
             typedOpponent || defaultAwayTeam,
-            { own: !!typedTeam, opponent: !!typedOpponent },
+            // A private match's team is known, or shall not become so by being typed
+            { own: !!typedTeam && !asPrivate, opponent: !!typedOpponent },
           );
         } catch (err) {
           request.log.warn(err, "Could not put the recording on a match");
@@ -562,9 +603,27 @@ export default async function streamRoutes(app: FastifyInstance): Promise<void> 
       const homeTeam = match?.ownTeam.name ?? (typedTeam || defaultHomeTeam);
       const awayTeam = match?.opponent.name ?? (typedOpponent || defaultAwayTeam);
 
+      // A team may have become private meanwhile
+      const liveOnly = asPrivate || (await decided(isPrivateToFilm({ matchId: match?.id, homeTeam, awayTeam }))) !== false;
+      if (liveOnly) {
+        if (!secret) {
+          // The camera has not been told where to send yet, so the names can still change
+          secret = newSecretNames();
+          await restreamer.deleteProcess(streamId);
+          await restreamer.createProcess(streamId, { recording: false, partNumber: 1, secret });
+          info.rtmpUrl = restreamer.rtmpUrl(streamId, secret);
+        }
+        info.hlsUrl = hlsUrl(streamId, { liveOnly, partNumber: 1 });
+      } else {
+        // Start collecting HLS segments for VOD recording
+        const collector = new SegmentCollector(streamId, () => restreamer.baseUrlValue, minio, request.log, 1);
+        collector.start();
+        collectors.set(streamId, collector);
+      }
+
       // One film with what this camera has already filmed of the match (#264)
       const since = Date.now() - CHAIN_WINDOW_MS;
-      const filmedBefore = match && cameraId
+      const filmedBefore = match && cameraId && !liveOnly
         ? earlier
             .filter((v) => v.matchId === match.id && v.cameraId === cameraId && Date.parse(v.createdAt) >= since)
             .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
@@ -589,8 +648,13 @@ export default async function streamRoutes(app: FastifyInstance): Promise<void> 
         cameraSeenAt: Date.now(),
         joinedAt: info.createdAt,
         joinId: info.joinId,
+        ...(liveOnly && { liveOnly, secret }),
       });
       saveStreamMetaSoon(minio, request.log);
+      if (liveOnly) {
+        rememberLiveOnly(streamId, streamMeta.get(streamId)!, request.log);
+        request.log.info(`Stream ${streamId} is only live: nothing of it is kept`);
+      }
 
       // The camera's announced match has started. Every status after this
       // follows the stream itself (ABL-051).
@@ -611,7 +675,7 @@ export default async function streamRoutes(app: FastifyInstance): Promise<void> 
         ...chain,
       };
 
-      minio.addVodEntry(vodEntry).catch((err) => {
+      if (!liveOnly) minio.addVodEntry(vodEntry).catch((err) => {
         request.log.error(err, "Failed to save VOD entry");
       });
 
@@ -667,15 +731,17 @@ export default async function streamRoutes(app: FastifyInstance): Promise<void> 
     // The pause segments only say "pause N"; the replay needs to know which kind it was.
     meta.pauses = [...(meta.pauses ?? []), { n: meta.partNumber, type: pauseType, at: meta.pausedAt }];
     saveStreamMetaSoon(minio, request.log);
-    minio.updateVodEntry(id, { pauses: meta.pauses }).catch((err) => {
-      request.log.error(err, `Failed to save pause type for ${id}`);
-    });
-
-    // Upload pause marker segments (fire-and-forget, with logging)
     const pauseNumber = meta.partNumber;
-    uploadPauseSegments(minio, id, pauseNumber).catch((err) => {
-      request.log.error(err, `Failed to upload pause segments for ${id}`);
-    });
+    if (!meta.liveOnly) {
+      minio.updateVodEntry(id, { pauses: meta.pauses }).catch((err) => {
+        request.log.error(err, `Failed to save pause type for ${id}`);
+      });
+
+      // Upload pause marker segments (fire-and-forget, with logging)
+      uploadPauseSegments(minio, id, pauseNumber).catch((err) => {
+        request.log.error(err, `Failed to upload pause segments for ${id}`);
+      });
+    }
 
     // The Restreamer process is kept through the pause (ABL-005). The camera
     // disconnects, the process waits for it, and resuming only has to point it
@@ -742,7 +808,7 @@ export default async function streamRoutes(app: FastifyInstance): Promise<void> 
       if (meta.stoppedAt) return reply.code(409).send({ error: "already_stopped", message: "Strömmen är redan stoppad" });
       return reply.code(200).send({
         status: "resumed",
-        rtmpUrl: restreamer.rtmpUrl(id),
+        rtmpUrl: restreamer.rtmpUrl(id, meta.secret),
         partNumber: meta.partNumber,
         period: meta.periodNumber,
       });
@@ -759,6 +825,8 @@ export default async function streamRoutes(app: FastifyInstance): Promise<void> 
   app.get("/api/streams", async (_request, reply) => {
     if (!requireViewerAuth(_request, reply)) return;
 
+    const hidden = await hiddenFrom(_request);
+    const shown = (streams: StreamPublicInfo[]) => withLivePictures(streams.filter((s) => !hidden.stream(s.id)));
     const restreamerState = oscManager.getState();
     const restreamerAvailable = restreamerState === "running" || restreamerState === "stopping";
 
@@ -772,7 +840,7 @@ export default async function streamRoutes(app: FastifyInstance): Promise<void> 
           streams.push({
             id: streamId,
             name: meta.name,
-            hlsUrl: restreamer.hlsUrl(streamId, meta.partNumber),
+            hlsUrl: hlsUrl(streamId, meta),
             createdAt: meta.createdAt,
             status: "stopped",
             ...ofStopped(meta),
@@ -782,8 +850,8 @@ export default async function streamRoutes(app: FastifyInstance): Promise<void> 
           streams.push({
             id: streamId,
             name: meta.name,
-            hlsUrl: restreamer.hlsUrl(streamId, meta.partNumber),
-            dvrUrl: dvrUrl(streamId),
+            hlsUrl: hlsUrl(streamId, meta),
+            ...dvr(streamId, meta),
             createdAt: meta.createdAt,
             status: "paused",
             ...matchInfo(meta, "paused"),
@@ -794,8 +862,8 @@ export default async function streamRoutes(app: FastifyInstance): Promise<void> 
           streams.push({
             id: streamId,
             name: meta.name,
-            hlsUrl: restreamer.hlsUrl(streamId, meta.partNumber),
-            dvrUrl: dvrUrl(streamId),
+            hlsUrl: hlsUrl(streamId, meta),
+            ...dvr(streamId, meta),
             createdAt: meta.createdAt,
             status: "waiting",
             ...matchInfo(meta, "waiting"),
@@ -808,7 +876,7 @@ export default async function streamRoutes(app: FastifyInstance): Promise<void> 
 
     // If Restreamer is not running, return metadata-only list
     if (!restreamerAvailable) {
-      return reply.send(withLivePictures(metadataOnlyStreams()));
+      return reply.send(shown(metadataOnlyStreams()));
     }
 
     try {
@@ -830,7 +898,7 @@ export default async function streamRoutes(app: FastifyInstance): Promise<void> 
           const processExec = p.state?.exec;
           const processIsHealthy = processExec === "running";
           const partNum = meta?.partNumber ?? 1;
-          const hlsLive = processIsHealthy ? await restreamer.isHlsLive(streamId, partNum) : false;
+          const hlsLive = processIsHealthy ? await restreamer.isHlsLive(streamId, partNum, meta?.secret) : false;
 
           // Track whether stream was ever live
           if (hlsLive && meta) markLive(streamId, meta, _request.log);
@@ -851,8 +919,8 @@ export default async function streamRoutes(app: FastifyInstance): Promise<void> 
           return {
             id: streamId,
             name: meta?.name || streamId,
-            hlsUrl: restreamer.hlsUrl(streamId, partNum),
-            dvrUrl: dvrUrl(streamId),
+            hlsUrl: hlsUrl(streamId, meta),
+            ...dvr(streamId, meta),
             createdAt: meta?.createdAt || "",
             status,
             ...matchInfo(meta, status),
@@ -869,7 +937,7 @@ export default async function streamRoutes(app: FastifyInstance): Promise<void> 
         streams.push({
           id: streamId,
           name: meta.name,
-          hlsUrl: restreamer.hlsUrl(streamId, meta.partNumber),
+          hlsUrl: hlsUrl(streamId, meta),
           createdAt: meta.createdAt,
           status: "stopped",
           ...ofStopped(meta),
@@ -883,8 +951,8 @@ export default async function streamRoutes(app: FastifyInstance): Promise<void> 
         streams.push({
           id: streamId,
           name: meta.name,
-          hlsUrl: restreamer.hlsUrl(streamId, meta.partNumber),
-          dvrUrl: dvrUrl(streamId),
+          hlsUrl: hlsUrl(streamId, meta),
+          ...dvr(streamId, meta),
           createdAt: meta.createdAt,
           status: "paused",
           ...matchInfo(meta, "paused"),
@@ -901,8 +969,8 @@ export default async function streamRoutes(app: FastifyInstance): Promise<void> 
         streams.push({
           id: streamId,
           name: meta.name,
-          hlsUrl: restreamer.hlsUrl(streamId, meta.partNumber),
-          dvrUrl: dvrUrl(streamId),
+          hlsUrl: hlsUrl(streamId, meta),
+          ...dvr(streamId, meta),
           createdAt: meta.createdAt,
           status: "waiting",
           ...matchInfo(meta, "waiting"),
@@ -910,11 +978,11 @@ export default async function streamRoutes(app: FastifyInstance): Promise<void> 
         });
       }
 
-      return reply.send(withLivePictures(streams));
+      return reply.send(shown(streams));
     } catch (err) {
       // Restreamer API failed (crashed/503/504) — fall back to metadata
       _request.log.error(err, "Restreamer API unavailable, falling back to cached metadata");
-      return reply.send(withLivePictures(metadataOnlyStreams()));
+      return reply.send(shown(metadataOnlyStreams()));
     }
   });
 
@@ -925,6 +993,7 @@ export default async function streamRoutes(app: FastifyInstance): Promise<void> 
       if (!(await requireViewerOrBroadcasterAuth(request, reply))) return;
 
       const { id } = request.params;
+      if ((await hiddenFrom(request)).stream(id)) return reply.code(404).send({ error: "Stream not found" });
       const meta = streamMeta.get(id);
 
       // The camera polls its own stream: that is how cleanup knows it is
@@ -940,7 +1009,7 @@ export default async function streamRoutes(app: FastifyInstance): Promise<void> 
           return reply.send({
             id,
             name: meta.name,
-            hlsUrl: restreamer.hlsUrl(id, partNum),
+            hlsUrl: hlsUrl(id, meta),
             createdAt: meta.createdAt,
             status: "stopped",
             ...ofStopped(meta),
@@ -955,8 +1024,8 @@ export default async function streamRoutes(app: FastifyInstance): Promise<void> 
         return reply.send({
           id,
           name: meta.name,
-          hlsUrl: restreamer.hlsUrl(id, partNum),
-          dvrUrl: dvrUrl(id),
+          hlsUrl: hlsUrl(id, meta),
+          ...dvr(id, meta),
           createdAt: meta.createdAt,
           status: "paused",
           ...matchInfo(meta, "paused"),
@@ -976,8 +1045,8 @@ export default async function streamRoutes(app: FastifyInstance): Promise<void> 
             return reply.send({
               id,
               name: meta.name,
-              hlsUrl: restreamer.hlsUrl(id, partNum),
-              dvrUrl: dvrUrl(id),
+              hlsUrl: hlsUrl(id, meta),
+              ...dvr(id, meta),
               createdAt: meta.createdAt,
               status: "waiting",
               ...matchInfo(meta, "waiting"),
@@ -990,7 +1059,7 @@ export default async function streamRoutes(app: FastifyInstance): Promise<void> 
         // Check BOTH process state AND HLS manifest
         const processExec = process.state?.exec;
         const processIsHealthy = processExec === "running";
-        const hlsLive = processIsHealthy ? await restreamer.isHlsLive(id, partNum) : false;
+        const hlsLive = processIsHealthy ? await restreamer.isHlsLive(id, partNum, meta?.secret) : false;
 
         // Track wasLive for accurate status
         if (hlsLive && meta) markLive(id, meta, request.log);
@@ -1009,8 +1078,8 @@ export default async function streamRoutes(app: FastifyInstance): Promise<void> 
         const info: StreamPublicInfo = {
           id,
           name: meta?.name || id,
-          hlsUrl: restreamer.hlsUrl(id, partNum),
-          dvrUrl: dvrUrl(id),
+          hlsUrl: hlsUrl(id, meta),
+          ...dvr(id, meta),
           createdAt: meta?.createdAt || "",
           status,
           ...matchInfo(meta, status),
@@ -1029,8 +1098,8 @@ export default async function streamRoutes(app: FastifyInstance): Promise<void> 
           return reply.send({
             id,
             name: meta.name,
-            hlsUrl: restreamer.hlsUrl(id, partNum),
-            dvrUrl: dvrUrl(id),
+            hlsUrl: hlsUrl(id, meta),
+            ...dvr(id, meta),
             createdAt: meta.createdAt,
             status: fallbackStatus,
             ...matchInfo(meta, fallbackStatus),
@@ -1084,7 +1153,7 @@ export default async function streamRoutes(app: FastifyInstance): Promise<void> 
       const { id } = request.params;
       const viewerId = request.query.v;
       const meta = streamMeta.get(id);
-      if (isValidViewerId(viewerId) && meta && !meta.stoppedAt) {
+      if (isValidViewerId(viewerId) && meta && !meta.stoppedAt && !(await hiddenFrom(request)).stream(id)) {
         registerViewer(id, viewerId);
       }
       return reply.code(204).send();

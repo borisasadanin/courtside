@@ -23,6 +23,11 @@ type Logger = { info: (...args: unknown[]) => void; warn: (...args: unknown[]) =
  */
 let storageRead = false;
 
+/** Whether every unfinished stream is known here: before that, "nothing is on" is a guess. */
+export function streamsKnown(): boolean {
+  return storageRead;
+}
+
 /** Persist the current set of unfinished streams. */
 export async function saveStreamMeta(minio: MinioClient, logger?: Logger): Promise<void> {
   if (!storageRead) {

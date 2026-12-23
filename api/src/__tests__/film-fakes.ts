@@ -3,6 +3,7 @@
  * tests can film a match through the real routes (#261–#267). Only the clock
  * is faked (`Date`), not the timers: a match is filmed two seconds at a time.
  */
+import { inputName, outputName, type SecretNames } from "../viewer-app/secret-names.js";
 import { vi } from "vitest";
 import Fastify, { type FastifyInstance } from "fastify";
 import { collectors, clipsByStream, initServices, matches, streamMeta } from "../state.js";
@@ -21,7 +22,7 @@ import { config } from "../config.js";
 import type { HighlightClip, VodEntry } from "../types.js";
 
 export const ADMIN = { "x-api-key": config.API_KEY };
-const BASE = "http://restreamer.invalid";
+export const BASE = "http://restreamer.invalid";
 
 const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 
@@ -114,7 +115,7 @@ export class Platform {
     collectors.clear();
     clipsByStream.clear();
     resetStreamMetaRestore();
-    vi.stubGlobal("fetch", vi.fn(async (url: string) => this.serve(String(url))));
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => this.serve(String(url), init)));
 
     const restreamer = {
       rtmpHost: "rtmp.example.com",
@@ -125,8 +126,8 @@ export class Platform {
       listManagedProcesses: vi.fn(async () =>
         [...this.processes].map((id) => ({ config: { id: `${config.PROCESS_PREFIX}${id}` }, state: { exec: "running" } }))),
       isHlsLive: vi.fn(async () => true),
-      rtmpUrl: (id: string) => `rtmp://rtmp.example.com/live/${id}`,
-      hlsUrl: (id: string) => `${BASE}/memfs/${id}.m3u8`,
+      rtmpUrl: (id: string, secret?: SecretNames) => `rtmp://rtmp.example.com/live/${inputName(id, secret)}`,
+      hlsUrl: (id: string, part = 1, secret?: SecretNames) => `${BASE}/memfs/${outputName(id, part, secret)}.m3u8`,
     };
     const osc = {
       getState: () => "running",
@@ -147,8 +148,12 @@ export class Platform {
       await this.app.register(routes);
     }
     await this.app.register(clipRoutes);
+    await this.addRoutes();
     await this.app.ready();
   }
+
+  /** For a test that needs more of the platform. */
+  protected async addRoutes(): Promise<void> {}
 
   async stop(): Promise<void> {
     await this.settle();
@@ -165,7 +170,7 @@ export class Platform {
     return `picture ${file}`;
   }
 
-  private serve(url: string): Response {
+  protected serve(url: string, _init?: RequestInit): Response {
     const file = url.replace(`${BASE}/memfs/`, "");
     if (file.endsWith(".ts")) return new Response(this.picture(file));
     const feed = this.feeds.get(file.replace(".m3u8", ""));

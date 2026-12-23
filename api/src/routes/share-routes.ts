@@ -14,10 +14,21 @@ import { sponsorsFor } from "../sponsor-surfaces.js";
 import { clubManifest } from "../club-config.js";
 import type { Branding } from "../club-branding.js";
 import type { Match } from "../matches.js";
+import { hiddenFromPublic } from "../viewer-app/privacy.js";
 import { SHARE_HEIGHT, SHARE_WIDTH, ShareImages, shareTitle, shareWhen } from "../share-image.js";
 
 /** Match ids are eight hex characters; anything far from that is not looked up. */
 const MATCH_ID = /^[A-Za-z0-9_-]{1,64}$/;
+
+/**
+ * The match, unless it is a private team's. The same for everyone, the admin
+ * too: a chat app keeps the preview it once got and shows it to others.
+ */
+async function sharedMatch(id: string): Promise<Match | null> {
+  if (!MATCH_ID.test(id)) return null;
+  const match = await matches.get(id);
+  return match && !(await hiddenFromPublic()).match(match) ? match : null;
+}
 
 /** What the preview says under the title, by the match's status. */
 const INVITE: Record<Match["status"], string> = {
@@ -108,7 +119,7 @@ export default async function shareRoutes(
     "/api/matches/:id/share.png",
     async (request, reply) => {
       const { id } = request.params;
-      const match = MATCH_ID.test(id) ? await matches.get(id) : null;
+      const match = await sharedMatch(id);
       if (!match) return reply.code(404).send({ error: "match_not_found", message: "Matchen finns inte." });
       const { version, png } = await images.image(match);
       // The URL in the page's tags carries the version, so it can be cached
@@ -130,12 +141,10 @@ export default async function shareRoutes(
     reply.type("text/html; charset=utf-8").header("Cache-Control", "no-cache");
 
     const { id } = request.params;
-    const match = MATCH_ID.test(id)
-      ? await matches.get(id).catch((err) => {
-          request.log.error(err, "Could not read the match for its link preview");
-          return null;
-        })
-      : null;
+    const match = await sharedMatch(id).catch((err) => {
+      request.log.error(err, "Could not read the match for its link preview");
+      return null;
+    });
     // An unknown match gets the website as it is: nothing tells it apart
     // from any other page that has no preview of its own.
     if (!match) return reply.send(html);

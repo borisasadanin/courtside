@@ -10,11 +10,17 @@ import { matches, streamMeta } from "../state.js";
 import { isRecordingId } from "../recording-manifest.js";
 import { clubDate, isMatchDate, matchTitle } from "../matches.js";
 import { defaultAwayTeam, defaultHomeTeam } from "../club-config.js";
+import { decided, isPrivateToFilm, TRY_AGAIN } from "../viewer-app/privacy.js";
+import { hiddenFrom } from "../viewer-app/sight.js";
 
 export default async function broadcastRoutes(app: FastifyInstance): Promise<void> {
   // GET /api/broadcast — Public (no auth), the installation's status derived from every match
-  app.get("/api/broadcast", async (_request, reply) => {
-    return reply.send(getBroadcastState(streamMeta.values()));
+  app.get("/api/broadcast", async (request, reply) => {
+    const hidden = await hiddenFrom(request);
+    return reply.send(getBroadcastState(
+      [...streamMeta].filter(([id]) => !hidden.stream(id)).map(([, meta]) => meta),
+      (m) => !(m.matchId && hidden.matchId(m.matchId)) && !(m.message && hidden.text(m.message)),
+    ));
   });
 
   // PATCH /api/broadcast — A paired camera (or the API key) reports on its own match.
@@ -75,6 +81,11 @@ export default async function broadcastRoutes(app: FastifyInstance): Promise<voi
       const [own, other] = [text(team), text(opponent)];
 
       const by = await broadcasterOf(request);
+      const isPrivate = on && (await decided(isPrivateToFilm({ matchId: text(matchId) || undefined, homeTeam: own || defaultHomeTeam, awayTeam: other || defaultAwayTeam })));
+      if (isPrivate === "unknown") return reply.code(503).send(TRY_AGAIN);
+      if (isPrivate) {
+        return reply.code(409).send({ error: "live_only", message: "Laget visas bara live, så matchen kan inte läggas upp efteråt. Inspelningen finns kvar i telefonen." });
+      }
       const announced = !on && recordingId ? await matches.noticeMatch(by, recordingId) : undefined;
       let id: string | null = announced || text(matchId) || null;
       if (!id) {

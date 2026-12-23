@@ -25,6 +25,8 @@ import { clubManifest, absoluteLogoUrl } from "../club-config.js";
 import { markFeedRestarts, rewriteSegmentUris } from "../playlist-rewrite.js";
 import { keysReferencedBy } from "./media.js";
 import { deleteClip, logDeletion } from "../erasure.js";
+import { decided, isPrivateStream, TRY_AGAIN } from "../viewer-app/privacy.js";
+import { hiddenFrom } from "../viewer-app/sight.js";
 
 /** Track last clip time per stream to prevent spam */
 const lastClipTime = new Map<string, number>();
@@ -36,6 +38,12 @@ export const MAX_SEEN_PER_CLIP = 5_000;
 /** The clip's stream while it is held, else its recording: a clip's stream id is its recording's id too. */
 function clipContext(clip: HighlightClip): SponsorContext {
   return streamMeta.has(clip.streamId) ? { streamId: clip.streamId } : { vodId: clip.streamId };
+}
+
+/** A clip by its id, unless it is of a private team's match and the request may not know. */
+async function shownClip(request: FastifyRequest, id: string): Promise<HighlightClip | undefined> {
+  const clip = (await minio.readClipsIndex()).find((c) => c.id === id);
+  return clip && !(await hiddenFrom(request)).stream(clip.streamId) ? clip : undefined;
 }
 
 /** The match a clip was made in: from its stream while that is held, else from its recording. */
@@ -107,6 +115,13 @@ export default async function clipRoutes(app: FastifyInstance, opts: { maxSeenPe
       if (!(await requireBroadcasterAuth(request, reply))) return;
 
       const { id } = request.params;
+
+      // A refusal the camera shows and does not send again
+      const isPrivate = await decided(isPrivateStream(id));
+      if (isPrivate === "unknown") return reply.code(503).send(TRY_AGAIN);
+      if (isPrivate) {
+        return reply.code(409).send({ error: "live_only", message: "Laget visas bara live. Höjdpunkter sparas inte." });
+      }
 
       if (request.body?.clientId !== undefined && request.body.clientId !== null) {
         const { clientId, timestamp, team, label } = request.body;
@@ -233,7 +248,7 @@ export default async function clipRoutes(app: FastifyInstance, opts: { maxSeenPe
       if (!requireViewerAuth(request, reply)) return;
 
       const { id } = request.params;
-      const clips = clipsByStream.get(id) || [];
+      const clips = (await hiddenFrom(request)).stream(id) ? [] : clipsByStream.get(id) || [];
 
       // Return newest first
       return reply.send([...clips].reverse());
@@ -254,8 +269,7 @@ export default async function clipRoutes(app: FastifyInstance, opts: { maxSeenPe
         return reply.code(400).send({ error: "invalid_id" });
       }
 
-      const clips = await minio.readClipsIndex();
-      const clip = clips.find((c) => c.id === id);
+      const clip = await shownClip(request, id);
       if (!clip) {
         return reply.code(404).send({ error: "clip_not_found" });
       }
@@ -283,8 +297,7 @@ export default async function clipRoutes(app: FastifyInstance, opts: { maxSeenPe
     async (request, reply) => {
       const { id } = request.params;
       try {
-        const clips = await minio.readClipsIndex();
-        const clip = clips.find((c) => c.id === id);
+        const clip = await shownClip(request, id);
         if (!clip) {
           return reply.code(404).send({ error: "clip_not_found", message: "Klippet hittades inte" });
         }
@@ -321,7 +334,7 @@ export default async function clipRoutes(app: FastifyInstance, opts: { maxSeenPe
       const viewerId = request.body?.viewerId;
       if (!isValidViewerId(viewerId)) return reply.code(400).send({ error: "invalid_viewer" });
 
-      const clip = (await minio.readClipsIndex()).find((c) => c.id === id);
+      const clip = await shownClip(request, id);
       if (!clip) return reply.code(404).send({ error: "clip_not_found" });
       const sponsor = await sharedClipSponsor(clip);
       if (!sponsor) return reply.code(404).send({ error: "no_sponsor" });
@@ -344,7 +357,7 @@ export default async function clipRoutes(app: FastifyInstance, opts: { maxSeenPe
   app.get<{ Params: { id: string }; Querystring: { v?: string } }>("/api/clips/:id/share.jpg", async (request, reply) => {
     const { id } = request.params;
     if (!/^[A-Za-z0-9_-]+$/.test(id)) return reply.code(400).send({ error: "invalid_id" });
-    const clip = (await minio.readClipsIndex()).find((c) => c.id === id);
+    const clip = await shownClip(request, id);
     if (!clip?.thumbnailUrl) return reply.code(404).send({ error: "clip_not_found" });
     try {
       const { version, jpg } = await previews.image(await previewOf({ ...clip, thumbnailUrl: clip.thumbnailUrl }));
@@ -367,8 +380,7 @@ export default async function clipRoutes(app: FastifyInstance, opts: { maxSeenPe
   ) => {
     const { id } = request.params;
     try {
-      const clips = await minio.readClipsIndex();
-      const clip = clips.find((c) => c.id === id);
+      const clip = await shownClip(request, id);
       if (!clip) {
         return reply.code(404).type("text/html").send("<h1>Klippet hittades inte</h1>");
       }
@@ -451,8 +463,7 @@ ${redirectTag}
 
       const { id } = request.params;
       try {
-        const clips = await minio.readClipsIndex();
-        const clip = clips.find((c) => c.id === id);
+        const clip = await shownClip(request, id);
         if (!clip) {
           return reply.code(404).send({ error: "clip_not_found", message: "Klippet hittades inte" });
         }
@@ -504,7 +515,8 @@ ${redirectTag}
     async (request, reply) => {
       if (!requireViewerAuth(request, reply)) return;
 
-      const clips = await minio.readClipsIndex();
+      const hidden = await hiddenFrom(request);
+      const clips = (await minio.readClipsIndex()).filter((c) => !hidden.stream(c.streamId));
 
       // Return newest first
       return reply.send([...clips].reverse());

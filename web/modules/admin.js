@@ -19,6 +19,7 @@ import { renderSponsorReport } from "./sponsor-report.js";
 import { renderMatchesAdmin } from "./match-admin.js";
 import { renderGuestSpacesAdmin } from "./guest-admin.js";
 import { renderUploads, initUploads } from "./upload-admin.js";
+import { showLagLink } from "./lag-link.js";
 
 // Callback injected by the orchestrator
 let onSwitchTab = null;
@@ -108,6 +109,7 @@ export async function loadAdminStorage() {
   // Before Matcher, whose matches link to their guest spaces once these are in.
   renderGuestSpacesAdmin();
   renderMatchesAdmin();
+  showLagLink();
 
   try {
     const res = await fetch(`${CONFIG.API_URL}/api/admin/storage`, {

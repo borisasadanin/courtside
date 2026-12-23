@@ -9,6 +9,7 @@ import type { FastifyInstance } from "fastify";
 import { requireViewerAuth } from "../auth.js";
 import { streamMeta, collectors } from "../state.js";
 import { markFeedRestarts } from "../playlist-rewrite.js";
+import { hiddenFrom } from "../viewer-app/sight.js";
 
 export default async function dvrRoutes(app: FastifyInstance): Promise<void> {
   app.get<{ Params: { id: string } }>(
@@ -19,7 +20,7 @@ export default async function dvrRoutes(app: FastifyInstance): Promise<void> {
       const { id } = request.params;
       const meta = streamMeta.get(id);
 
-      if (!meta) {
+      if (!meta || (await hiddenFrom(request, { pieces: true })).stream(id)) {
         return reply.code(404).send({ error: "Stream not found" });
       }
 

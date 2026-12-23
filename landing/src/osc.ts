@@ -57,6 +57,8 @@ export interface Osc {
   parameterStoreKey(name: string): Promise<string | undefined>;
   removeParameterStore(name: string): Promise<void>;
   writeParameters(store: string, apiKey: string, params: Parameter[]): Promise<void>;
+  /** One value, or undefined when there is none. Asks once. */
+  readParameter(store: string, apiKey: string, key: string): Promise<string | undefined>;
   listApps(): Promise<App[]>;
   createApp(app: NewApp): Promise<App>;
   getApp(id: string): Promise<App | undefined>;
@@ -287,6 +289,18 @@ export function oscFor(token: string, environment = "prod"): Osc {
         }
         if (!res.ok) throw new OscError(`Writing ${p.key} to ${store} → ${res.status}`, res.status);
       }
+    },
+
+    async readParameter(store, apiKey, key) {
+      const url = await address(CONFIG_SERVICE, store);
+      if (!url) return undefined;
+      const res = await fetch(`${url.replace(/\/$/, "")}/api/v1/config/${encodeURIComponent(key)}`, {
+        headers: { "x-jwt": `Bearer ${await ctx.getServiceAccessToken(CONFIG_SERVICE)}`, "x-config-api-key": apiKey },
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!res.ok) return undefined;
+      const { value } = (await res.json()) as { value?: unknown };
+      return typeof value === "string" && value ? value : undefined;
     },
 
     async listApps() {

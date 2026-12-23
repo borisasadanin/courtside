@@ -5,11 +5,13 @@
 // at any club without being rebuilt — which is what lets a club run the system
 // without Xcode and an Apple Developer account.
 
-import QRCode from "qrcode";
 import { CONFIG } from "./config.js";
 import { state } from "./state.js";
 import { escapeHtml, formatDate } from "./utils.js";
 import { loadInvites } from "./invites.js";
+import { qrSvg } from "./qr.js";
+
+export { qrSvg } from "./qr.js";
 
 function adminHeaders() {
   return { "X-Admin-Token": state.adminToken };
@@ -63,15 +65,6 @@ export async function requestPairingCode({ allowCopies = false } = {}) {
   });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return res.json();
-}
-
-/** A QR code as SVG, dark on white so it scans against the dark theme. */
-export function qrSvg(text) {
-  return QRCode.toString(text, {
-    type: "svg",
-    margin: 1,
-    color: { dark: "#0a0a0a", light: "#ffffff" },
-  });
 }
 
 /**

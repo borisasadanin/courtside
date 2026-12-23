@@ -5,6 +5,7 @@ import type { FastifyInstance } from "fastify";
 import { config, mutableConfig } from "../config.js";
 import {
   requireApiKey,
+  createAdminViewerToken,
   createViewerToken,
   createAdminToken,
 } from "../auth.js";
@@ -24,7 +25,7 @@ export default async function authRoutes(app: FastifyInstance): Promise<void> {
     // Check admin PIN first — also when watching needs no code, or the admin
     // of an open platform could never get in.
     if (pin && mutableConfig.ADMIN_PIN && pin === mutableConfig.ADMIN_PIN) {
-      const viewerTok = createViewerToken();
+      const viewerTok = createAdminViewerToken();
       const adminTok = createAdminToken();
       return reply.send({ token: viewerTok, role: "admin", adminToken: adminTok });
     }

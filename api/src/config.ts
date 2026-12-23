@@ -65,6 +65,14 @@ const RESTREAMER_URL = optional(
 );
 
 /**
+ * RTMP host:port of a Restreamer that is run by someone else, together with
+ * RESTREAMER_URL. Set: OSC is never asked about it, and nothing is started or
+ * removed. Unset, as in every club's installation: OSC runs it on demand.
+ */
+const RESTREAMER_FIXED_RTMP_HOST = optional("RESTREAMER_FIXED_RTMP_HOST", "");
+const RESTREAMER_FIXED = !!RESTREAMER_FIXED_RTMP_HOST;
+
+/**
  * Prefix for Restreamer process IDs.  Scopes this installation's processes so
  * listManagedProcesses() never picks up anything else running on the instance.
  */
@@ -99,6 +107,18 @@ const CORS_ORIGINS = optional("CORS_ORIGINS", "")
   .split(",")
   .map((o) => o.trim().replace(/\/$/, ""))
   .filter(Boolean);
+
+// --- SportAlong, the viewer app ---
+
+/**
+ * Address of the viewer app's central, e.g. "https://sportalong.se". No
+ * trailing slash. Unset, as before the app existed: there is no viewer app
+ * here, and nothing is ever sent to the central.
+ */
+const SPORTALONG_URL = optional("SPORTALONG_URL", "").replace(/\/$/, "");
+
+/** The address the installer gave the platform. Told to the central when PUBLIC_SITE_URL is not set. */
+const SITE_ADDRESS = optional("SITE_ADDRESS", "").replace(/\/$/, "");
 
 // --- Sessions ---
 
@@ -139,6 +159,8 @@ export const config = {
   OSC_INSTANCE_NAME,
   OSC_REGION,
   RESTREAMER_URL,
+  RESTREAMER_FIXED,
+  RESTREAMER_FIXED_RTMP_HOST,
   PROCESS_PREFIX,
   RESTREAMER_GRACE_PERIOD_MS,
   MINIO_ENDPOINT,
@@ -148,6 +170,8 @@ export const config = {
   MINIO_STORAGE_CAPACITY_GB,
   PUBLIC_SITE_URL,
   CORS_ORIGINS,
+  SPORTALONG_URL,
+  SITE_ADDRESS,
   VIEWER_TOKEN_TTL_MS,
   ADMIN_TOKEN_TTL_MS,
   STOPPED_TTL_MS,
