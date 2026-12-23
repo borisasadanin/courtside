@@ -40,6 +40,31 @@ export function createViewerToken(): string {
   return createToken("viewer", config.VIEWER_TOKEN_TTL_MS);
 }
 
+/**
+ * The viewer token the admin is given at login. The website sends only that
+ * one for lists and video, and the admin is to see what is private too
+ * (viewer-app/sight.ts). A viewer token like any other, but for a mark in its
+ * nonce that ends with the admin session and with the admin PIN.
+ */
+export function createAdminViewerToken(): string {
+  const exp = Date.now() + config.VIEWER_TOKEN_TTL_MS;
+  const nonce = randomBytes(9).toString("base64url");
+  const payload = `viewer.${exp}.${nonce}${adminMark(exp, nonce)}`;
+  return `${payload}.${sign(payload, "viewer")}`;
+}
+
+function adminMark(exp: number, nonce: string): string {
+  return createHmac("sha256", `${config.API_KEY}\0${mutableConfig.ADMIN_PIN}\0admin-viewer`).update(`${exp}.${nonce}`).digest("base64url").slice(0, 32);
+}
+
+export function isAdminViewerToken(token: string): boolean {
+  if (!isValidViewerToken(token)) return false;
+  const [, expText, nonce] = token.split(".");
+  const exp = Number(expText);
+  if (nonce.length !== 44 || Date.now() > exp - config.VIEWER_TOKEN_TTL_MS + config.ADMIN_TOKEN_TTL_MS) return false;
+  return timingSafeEqual(Buffer.from(nonce.slice(12)), Buffer.from(adminMark(exp, nonce.slice(0, 12))));
+}
+
 export function createAdminToken(): string {
   return createToken("admin", config.ADMIN_TOKEN_TTL_MS);
 }

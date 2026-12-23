@@ -3,7 +3,7 @@
  * view — see setup.ts.
  */
 import type { FastifyInstance } from "fastify";
-import { createAdminToken, createViewerToken, requireAdminAuth } from "../auth.js";
+import { createAdminToken, createAdminViewerToken, requireAdminAuth } from "../auth.js";
 import { mutableConfig } from "../config.js";
 import type { Setup } from "../setup.js";
 
@@ -37,7 +37,7 @@ export default async function setupRoutes(
       app.log.info("First-run setup completed");
 
       return reply.send({
-        token: createViewerToken(),
+        token: createAdminViewerToken(),
         role: "admin",
         adminToken: createAdminToken(),
       });
@@ -79,7 +79,7 @@ export default async function setupRoutes(
       // invalid, the admin's own included: hand the admin fresh ones.
       app.log.info("PINs changed from the admin view");
       return reply.send({
-        token: createViewerToken(),
+        token: createAdminViewerToken(),
         adminToken: createAdminToken(),
         viewerPin: mutableConfig.VIEWER_PIN,
       });

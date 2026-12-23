@@ -1,0 +1,14 @@
+[
+  {
+    "id": "basket-1",
+    "file": "basket-1.jpg",
+    "sport": "basketball",
+    "label": "ai",
+    "description": {
+      "sv": "Basketspelare i blå linnen samlade i en ring, skrattande",
+      "en": "Basketball players in blue jerseys gathered in a huddle, laughing"
+    },
+    "source": "AI-illustration av fiktiva vuxna, framtagen för SportAlong",
+    "reviewed": "2026-12-23"
+  }
+]

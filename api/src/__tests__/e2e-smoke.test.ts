@@ -349,7 +349,7 @@ describe("E2E Smoke Tests: Recording → VOD flow", () => {
       expect(meta.partNumber).toBe(2);
 
       // Verify the kept Restreamer process was pointed at part 2
-      expect(mockRestreamer.switchPart).toHaveBeenLastCalledWith(streamId, 2);
+      expect(mockRestreamer.switchPart).toHaveBeenLastCalledWith(streamId, 2, undefined);
 
       // --- Stop ---
       const stopRes = await app.inject({

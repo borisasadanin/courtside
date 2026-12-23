@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#0a0a0a">
+  <meta name="robots" content="noindex">
+  <meta name="referrer" content="no-referrer">
+  <meta name="courtside:api-url" content="">
+  <title>Lag och tittare</title>
+  <link rel="icon" href="icon.png" type="image/png">
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="lag.css">
+  <script src="runtime-config.js"></script>
+</head>
+<body class="lag-body" data-title-suffix="Lag och tittare">
+  <header class="lag-header">
+    <div class="header-inner">
+      <img src="icon.png" alt="" data-club-logo class="logo">
+      <div class="header-text">
+        <h1 data-club-name>Courtside</h1>
+        <p class="lag-header-sub">Lag och tittare i SportAlong</p>
+      </div>
+      <button type="button" class="lag-btn lag-btn-quiet hidden" id="lagLogout">Logga ut</button>
+    </div>
+  </header>
+
+  <main class="lag-main">
+    <div id="lagRoot"><p class="lag-muted">Hämtar…</p></div>
+  </main>
+
+  <!-- Every result and every error is said here, also to a screen reader -->
+  <div class="lag-toast" id="lagSay" role="status" aria-live="polite"></div>
+
+  <script type="module" src="lag.js"></script>
+</body>
+</html>

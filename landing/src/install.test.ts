@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { install, invalidClub, maxClubLength, Job, NotNow, renewToken, repair, resetAdmin, setupCode, uninstall, upgrade } from "./install.js";
+import { describe, expect, it, vi } from "vitest";
+import { broadcasting, centralFromEnv, install, invalidClub, maxClubLength, Job, NotNow, renewToken, repair, resetAdmin, setupCode, uninstall, upgrade } from "./install.js";
 import { App, CONFIG_SERVICE, NewApp, Osc, Parameter, RESTREAMER_SERVICE, STORAGE_SERVICE } from "./osc.js";
 
 /** An OSC tenant in memory. */
@@ -53,6 +53,10 @@ function fakeTenant(opts: { failAt?: string; buildStatus?: string; takenDomain?:
       fail("writeParameters");
       if (apiKey !== "store-key") throw new Error("wrong key");
       for (const p of params) stores.get(store)!.set(p.key, p);
+    },
+    async readParameter(store, apiKey, key) {
+      fail("readParameter");
+      return apiKey === "store-key" ? stores.get(store)?.get(key)?.value : undefined;
     },
     async listApps() {
       return [...apps.values()];
@@ -370,6 +374,34 @@ describe("upgrade", () => {
     expect(t.calls.some((c) => c.startsWith("ref "))).toBe(false);
   });
 
+  it("asks with the platform's key, so that a match only for the invited counts too", async () => {
+    const t = await installed();
+    const key = t.stores.get("altaconfig")!.get("API_KEY")!.value;
+    let asked: string | undefined;
+    await expect(upgrade(t.osc, "alta", "v0.3.0", async (_url, k) => ((asked = k), true))).rejects.toBeInstanceOf(NotNow);
+    expect(asked).toBe(key);
+
+    const seen: RequestInit[] = [];
+    vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+      seen.push(init);
+      return Response.json({ activeStreams: (init.headers as Record<string, string> | undefined)?.["x-api-key"] === key ? 1 : 0 });
+    });
+    try {
+      expect(await broadcasting("https://alta.example", key)).toBe(true);
+      expect(await broadcasting("https://alta.example")).toBe(false);
+      expect(seen[0].redirect).toBe("error");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("goes on without the key when it cannot be read", async () => {
+    const t = await installed();
+    t.osc.readParameter = async () => { throw new Error("down"); };
+    await upgrade(t.osc, "alta", "v0.3.0", idle);
+    expect(t.calls).toContain("ref altaapi v0.3.0");
+  });
+
   it("waits while the app is building", async () => {
     const t = await installed({ buildStatus: "building" });
     await expect(upgrade(t.osc, "alta", "v0.3.0", idle)).rejects.toBeInstanceOf(NotNow);
@@ -448,5 +480,66 @@ describe("repair", () => {
     store.clear();
     await expect(repair(t.osc, "alta", "t1")).rejects.toThrow(/Lagringen/);
     expect(store.size).toBe(0);
+  });
+});
+
+describe("the viewer app's central", () => {
+  const central = { url: "https://central.example", except: ["altabasket", "altaif"] };
+  const told = (t: ReturnType<typeof fakeTenant>, club = "alta") =>
+    ["SPORTALONG_URL", "SITE_ADDRESS"].map((k) => t.stores.get(`${club}config`)?.get(k)?.value);
+  const yes = async () => true;
+  const idle = async () => false;
+
+  it("is told to a new installation, with the address it got", async () => {
+    const t = fakeTenant();
+    await install(t.osc, req, { ...source, central }, newJob(), fast, yes);
+    expect(told(t)).toEqual(["https://central.example", "https://alta.apps.osaas.io"]);
+    expect(t.calls).not.toContain("restart altaapi");
+
+    const other = fakeTenant({ failAt: "addDomain" });
+    await install(other.osc, req, { ...source, central }, newJob(), fast, yes);
+    expect(told(other)).toEqual(["https://central.example", "https://abc123.apps.osaas.io"]);
+    expect(other.calls).toContain("restart altaapi");
+  });
+
+  it("is told at an update and a repair, the same every time", async () => {
+    const t = fakeTenant();
+    await install(t.osc, req, { ...source, ref: "v0.2.0" }, newJob(), fast, yes);
+    expect(told(t)).toEqual([undefined, undefined]);
+    Object.assign(t.apps.get("altaapi")!, { url: "abc123.apps.osaas.io", buildStatus: "running" });
+    await upgrade(t.osc, "alta", "v0.3.0", idle, central);
+    const after = told(t);
+    expect(after).toEqual(["https://central.example", "https://alta.apps.osaas.io"]);
+    await upgrade(t.osc, "alta", "v0.4.0", idle, central);
+    t.stores.get("altaconfig")!.clear();
+    await repair(t.osc, "alta", "t1", central);
+    expect(told(t)).toEqual(after);
+  });
+
+  it("never stops an update", async () => {
+    const t = fakeTenant();
+    await install(t.osc, req, { ...source, ref: "v0.2.0" }, newJob(), fast, yes);
+    t.apps.get("altaapi")!.buildStatus = "running";
+    t.osc.listDomains = async () => { throw new Error("down"); };
+    await upgrade(t.osc, "alta", "v0.3.0", idle, central);
+    expect(t.calls).toContain("ref altaapi v0.3.0");
+    expect(told(t)).toEqual([undefined, undefined]);
+  });
+
+  it("leaves those in production alone", async () => {
+    for (const club of ["altabasket", "altaif"]) {
+      const t = fakeTenant();
+      await install(t.osc, { ...req, club }, { ...source, ref: "v0.2.0" }, newJob(), fast, yes);
+      t.apps.get(`${club}api`)!.buildStatus = "running";
+      await upgrade(t.osc, club, "v0.3.0", idle, central);
+      await repair(t.osc, club, "t1", central);
+      expect(told(t, club)).toEqual([undefined, undefined]);
+    }
+  });
+
+  it("is only ever https, and none unless set", () => {
+    expect(centralFromEnv({})).toBeUndefined();
+    expect(() => centralFromEnv({ SPORTALONG_URL: "http://central.example" })).toThrow();
+    expect(centralFromEnv({ SPORTALONG_URL: "https://central.example/", SPORTALONG_EXCEPT: "a, b" })).toEqual({ url: "https://central.example", except: ["altabasket", "altaif", "a", "b"] });
   });
 });

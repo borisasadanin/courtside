@@ -62,6 +62,7 @@ import { offerAllowed } from "../offers.js";
 import { isPageClip, publicOffersFor } from "./offer-routes.js";
 import { isValidViewerId } from "../viewer-tracking.js";
 import { clubDate } from "../matches.js";
+import { hiddenFrom } from "../viewer-app/sight.js";
 import {
   MAX_UPLOAD_BYTES,
   SPONSOR_SLOTS,
@@ -158,6 +159,16 @@ function contextOf(q: { match?: string; stream?: string; vod?: string }): Sponso
     ...(typeof q.stream === "string" && q.stream && { streamId: q.stream }),
     ...(typeof q.vod === "string" && q.vod && { vodId: q.vod }),
   };
+}
+
+/** Whether the request may not know of the match it asks about: then it is answered as for one that does not exist. */
+export async function isHiddenContext(request: FastifyRequest, ctx: SponsorContext): Promise<boolean> {
+  const hidden = await hiddenFrom(request);
+  return !!(ctx.matchId && hidden.matchId(ctx.matchId)) || !!(ctx.streamId && hidden.stream(ctx.streamId)) || !!(ctx.vodId && hidden.stream(ctx.vodId));
+}
+
+async function shownContext(request: FastifyRequest, ctx: SponsorContext): Promise<SponsorContext> {
+  return (await isHiddenContext(request, ctx)) ? {} : ctx;
 }
 
 /**
@@ -535,7 +546,7 @@ export default async function sponsorRoutes(app: FastifyInstance): Promise<void>
   // match's team and the club's. Never the registry itself.
   app.get<{ Querystring: { match?: string; stream?: string; vod?: string } }>("/api/sponsors", async (request, reply) => {
     if (!requireViewerAuth(request, reply)) return;
-    const ctx = contextOf(request.query);
+    const ctx = await shownContext(request, contextOf(request.query));
     const [teamId, settings, teamName] = await Promise.all([ownTeamOf(ctx), sponsors.readAll(), teamNameOf(ctx)]);
     const surfaces: Record<string, ReturnType<typeof publicSponsor>[]> = {};
     for (const def of SURFACES) {
@@ -560,8 +571,9 @@ export default async function sponsorRoutes(app: FastifyInstance): Promise<void>
       return first ? publicSponsor(first, "logo") : null;
     };
     const byTeam: Record<string, ReturnType<typeof publicSponsor>> = {};
+    const hidden = await hiddenFrom(request);
     for (const team of all) {
-      if (!team.own) continue;
+      if (!team.own || hidden.team(team.id)) continue;
       const sponsor = pick(team.id);
       if (sponsor) byTeam[team.id] = sponsor;
     }
@@ -578,7 +590,7 @@ export default async function sponsorRoutes(app: FastifyInstance): Promise<void>
       return reply.code(400).send({ error: "invalid_surface" });
     }
     // A replay (vod=) plays today's clips for its own team, like live (#168).
-    const ctx = contextOf(request.query);
+    const ctx = await shownContext(request, contextOf(request.query));
     const [picks, teamName] = await Promise.all([sponsorsForContext(ctx, surface!), teamNameOf(ctx)]);
     const clips = picks.flatMap(({ sponsor, clips: own }) => own.map((c) => ({
       id: c.id,
@@ -614,7 +626,7 @@ export default async function sponsorRoutes(app: FastifyInstance): Promise<void>
       // A clip starts, ends and plays with sound; a logo is seen.
       if ((def.kind === "logo") !== (kind === "seen")) return reply.code(400).send({ error: "invalid_kind" });
 
-      const ctx = contextOf(body as { match?: string; stream?: string; vod?: string });
+      const ctx = await shownContext(request, contextOf(body as { match?: string; stream?: string; vod?: string }));
       const info = await statsMatchOf(ctx);
       if (!info) return reply.code(404).send({ error: "unknown_match" });
       const picks = await sponsorsForContext(ctx, def.id);

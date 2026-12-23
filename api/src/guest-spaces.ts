@@ -26,7 +26,7 @@ export const GUEST_RETENTION_MS = 14 * 24 * 60 * 60 * 1000;
 export const GUEST_INDEX_KEY = "guest-spaces.json";
 
 /** Letters and digits that cannot be mistaken for each other (no 0/O, 1/I/L). */
-const CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+export const CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 const CODE_LENGTH = 8;
 
 export interface GuestClip {

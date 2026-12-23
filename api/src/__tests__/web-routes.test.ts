@@ -86,3 +86,16 @@ describe("webDistDir", () => {
     delete process.env.WEB_DIST_DIR;
   });
 });
+
+it("serves the club's page for the viewer app at /lag when the bundle has it", async () => {
+  expect((await app.inject({ url: "/lag" })).statusCode).toBe(404);
+  writeFileSync(join(root, "lag.html"), "<!doctype html><title>Lag</title>");
+  const withPage = Fastify();
+  await withPage.register(webRoutes, { root });
+  for (const url of ["/lag", "/lag/"]) {
+    const res = await withPage.inject({ url });
+    expect(res.body).toContain("<title>Lag</title>");
+    expect(res.headers["cache-control"]).toBe("no-cache");
+  }
+  await withPage.close();
+});

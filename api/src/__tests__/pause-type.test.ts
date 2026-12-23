@@ -271,7 +271,7 @@ describe("standby through a pause", () => {
     await app.inject({ method: "PATCH", url: `/api/streams/${streamId}/pause`, headers: auth });
     await app.inject({ method: "PATCH", url: `/api/streams/${streamId}/resume`, headers: auth });
 
-    expect(restreamer.switchPart).toHaveBeenCalledWith(streamId, 2);
+    expect(restreamer.switchPart).toHaveBeenCalledWith(streamId, 2, undefined);
     expect(restreamer.createProcess).toHaveBeenCalledTimes(1); // only when the stream was created
     expect(restreamer.deleteProcess).not.toHaveBeenCalled();
   });

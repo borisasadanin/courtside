@@ -28,7 +28,7 @@ import * as oauth from "./oauth.js";
 import { oscFor } from "./osc.js";
 import { contact, smtpFromEnv } from "./contact.js";
 import { isNewer, latestRelease } from "./release.js";
-import { install, invalidClub, Job, maxClubLength, names, NotNow, renewToken, repair, resetAdmin, sameRepo, siteDomain, Source, uninstall, upgrade } from "./install.js";
+import { centralFromEnv, connects, install, invalidClub, Job, maxClubLength, names, NotNow, renewToken, repair, resetAdmin, sameRepo, siteDomain, Source, uninstall, upgrade } from "./install.js";
 
 const PORT = Number(process.env.PORT ?? 8080);
 const PUBLIC_URL = process.env.PUBLIC_URL?.replace(/\/$/, "");
@@ -37,6 +37,7 @@ const SOURCE: Source = {
   ref: process.env.COURTSIDE_GIT_REF || undefined,
   token: process.env.COURTSIDE_GIT_TOKEN || undefined,
   tokenTenants: (process.env.COURTSIDE_GIT_TOKEN_TENANTS ?? "").split(",").map((s) => s.trim()).filter(Boolean),
+  central: centralFromEnv(process.env),
 };
 
 // --------------------------------------------------------------- sessions
@@ -266,7 +267,7 @@ app.get("/api/account", async (req, reply) => {
   const who = await signedIn(req, reply);
   if (!who) return;
   const [tokensLeft, plan] = await Promise.all([who.osc.tokensLeft(), who.osc.plan()]);
-  return { tenant: who.tenant, tokensLeft, plan };
+  return { tenant: who.tenant, tokensLeft, plan, sportalong: !!SOURCE.central };
 });
 
 app.get("/api/installations", async (req, reply) => {
@@ -289,7 +290,7 @@ app.get("/api/installations", async (req, reply) => {
       // The club's own address when it has one, else the platform's.
       const own = domains.get(a.name)?.find((d) => d === siteDomain(club, who.osc.environment));
       const url = own ? `https://${own}` : a.url ? (a.url.startsWith("http") ? a.url : `https://${a.url}`) : undefined;
-      return { club, url, own: !!own, address: siteDomain(club, who.osc.environment), status: a.buildStatus, version: a.sourceRef };
+      return { club, url, own: !!own, address: siteDomain(club, who.osc.environment), status: a.buildStatus, version: a.sourceRef, sportalong: connects(SOURCE.central, club) };
     });
   const offer = await latest;
   for (const i of installed) Object.assign(i, { upgradeTo: offer && i.version !== offer && isNewer(offer, i.version) ? offer : undefined });
@@ -342,7 +343,7 @@ app.post("/api/installations/:club/upgrade", async (req, reply) => {
   }
   if (!to) return reply.code(409).send({ error: "Det finns ingen version att uppdatera till." });
   try {
-    await upgrade(who.osc, club, to);
+    await upgrade(who.osc, club, to, undefined, SOURCE.central);
     req.log.info({ club, tenant: who.tenant, to }, "upgrade started");
     return reply.code(202).send({ version: to });
   } catch (err) {
@@ -456,7 +457,7 @@ app.post("/api/installations/:club/repair", async (req, reply) => {
   const { club } = req.params as { club: string };
   if (invalidClub(club)) return reply.code(400).send({ error: "Okänt namn." });
   try {
-    const setupCode = await repair(who.osc, club, who.tenant);
+    const setupCode = await repair(who.osc, club, who.tenant, SOURCE.central);
     req.log.info({ club, tenant: who.tenant }, "platform repaired");
     return { setupCode };
   } catch (err) {

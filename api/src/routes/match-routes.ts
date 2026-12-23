@@ -16,6 +16,7 @@ import { removeScheduledMatch } from "../erasure.js";
 import { MatchError, isMatchDate, type Match, type MatchInput } from "../matches.js";
 import { publicSponsorOf, sponsorsFor, type PublicSponsor } from "../sponsor-surfaces.js";
 import type { SponsorSettings } from "../sponsors.js";
+import { hiddenFrom } from "../viewer-app/sight.js";
 
 /** A match as viewers get it: its MVP with the sponsor of "mvp", when it has one. */
 type ShownMatch = Omit<Match, "mvp"> & { mvp?: Match["mvp"] & { sponsor?: PublicSponsor } };
@@ -54,7 +55,8 @@ export default async function matchRoutes(app: FastifyInstance): Promise<void> {
         return reply.code(400).send({ error: "invalid_date", message: "Datum ska anges som ÅÅÅÅ-MM-DD." });
       }
     }
-    const list = await matches.list({ from, to });
+    const hidden = await hiddenFrom(request);
+    const list = (await matches.list({ from, to })).filter((m) => !hidden.match(m));
     const settings = await settingsFor(list);
     return reply.header("Cache-Control", "no-cache").send(list.map((m) => withMvpSponsor(m, settings)));
   });
@@ -62,7 +64,8 @@ export default async function matchRoutes(app: FastifyInstance): Promise<void> {
   // GET /api/matches/:id — one match, with its recordings and result
   app.get<{ Params: { id: string } }>("/api/matches/:id", async (request, reply) => {
     if (!(await viewerAccess(request, reply))) return;
-    const match = await matches.get(request.params.id);
+    // Asked first: what is hidden is no different from what is not there, also when storage is away
+    const match = (await hiddenFrom(request)).matchId(request.params.id) ? null : await matches.get(request.params.id);
     if (!match) return reply.code(404).send({ error: "match_not_found", message: "Matchen finns inte." });
     return reply.header("Cache-Control", "no-cache").send(withMvpSponsor(match, await settingsFor([match])));
   });

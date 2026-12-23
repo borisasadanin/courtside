@@ -10,6 +10,7 @@ import { orphanClips, readDeletionLog } from "../erasure.js";
 import { runPreflight, overallStatus } from "../preflight.js";
 import { plan, removeData, removeSelf } from "../teardown.js";
 import { NotNow, startUpdate, updateInfo } from "../update.js";
+import { viewerApp } from "../viewer-app/viewer-app.js";
 
 export default async function adminRoutes(app: FastifyInstance): Promise<void> {
   // GET /api/admin/storage — Get storage usage info (admin)
@@ -92,6 +93,8 @@ export default async function adminRoutes(app: FastifyInstance): Promise<void> {
     if (request.body?.confirm !== p.club) return reply.code(400).send({ error: `Skriv ${p.club} för att bekräfta.` });
 
     request.log.warn({ club: p.club }, "removing the whole installation on the admin's request");
+    // While storage still knows who we are to the central
+    if (config.SPORTALONG_URL) await viewerApp().central.withdraw();
     const removed = await removeData(p, minio);
     removed.push({ what: `Webbplatsen och servern (${p.app.name})`, ok: true, detail: "tas bort nu" });
     removed.push({ what: `Adressen ${p.domain}`, ok: true, detail: "frigörs nu" });

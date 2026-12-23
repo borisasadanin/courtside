@@ -52,7 +52,7 @@ export async function scalePageImage(bytes: Buffer): Promise<Buffer> {
   return runFfmpeg(bytes, "out.jpg", (i, o) => pageImageArgs(i, o));
 }
 
-async function runFfmpeg(bytes: Buffer, outName: string, args: (input: string, output: string) => string[]): Promise<Buffer> {
+export async function runFfmpeg(bytes: Buffer, outName: string, args: (input: string, output: string) => string[]): Promise<Buffer> {
   const dir = join(tmpdir(), `sponsor-logo-${crypto.randomUUID().slice(0, 8)}`);
   await mkdir(dir, { recursive: true });
   try {

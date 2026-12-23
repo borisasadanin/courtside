@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { ADMIN, Platform } from "./film-fakes.js";
 import { camera, phoneRecording, recordingStorage, type FakeStorage, type PhonePart } from "./recording-fakes.js";
-import { clipsByStream, deletedMarks, guestSpaces, initServices, matches, minio, oscManager, pendingClips, recordings, restreamer } from "../state.js";
+import { clipsByStream, deletedMarks, guestSpaces, initServices, matches, minio, oscManager, pendingClips, recordings, restreamer, teams } from "../state.js";
 import { sweepStreams } from "../routes/streams.js";
 import { BadPiece, type repackPiece } from "../recording-repack.js";
 import { ABANDONED_MS, KEEP_AFTER_SWAP_MS } from "../recordings.js";
@@ -1384,4 +1384,26 @@ it("the admin sees what is on its way", async () => {
     "awayTeam", "cameraName", "error", "homeTeam", "matchDate", "matchId", "mode", "need", "receivedBytes", "recordingId", "state", "streamId", "totalBytes", "updatedAt",
   ]);
   expect(row).toMatchObject({ recordingId: rec.manifest.recordingId, streamId: id, state: "waiting", need: "all", receivedBytes: 0 });
+});
+
+describe("a team that becomes private (SportAlong)", () => {
+  it("makes nothing of what was already sent, and keeps none of it", async () => {
+    const id = await broadcast();
+    const rec = recordingOf(id, { liveQuality: "low" });
+    expect((await send(rec)).body.need).toBe("all");
+    upload(rec);
+    const team = (await teams.ensure("Hemmalaget", { own: true }))!;
+    // Between the last look and the work itself
+    const { services } = recordings as unknown as { services: { isPrivate: (of: unknown) => Promise<boolean> } };
+    const { isPrivate } = services;
+    let looks = 0;
+    services.isPrivate = async (of) => (looks++ > 0 ? isPrivate(of) : false);
+    await teams.setViewerAccess(team.id, "closed");
+    await complete(rec);
+    await recordings.idle();
+    expect((await status(rec)).body).toMatchObject({ state: "failed" });
+    expect([...real.files.keys()].filter((k) => /^uploads\/.*\/p\d/.test(k))).toEqual([]);
+    // The phone is never told that it may delete its film
+    expect(await send(rec)).toMatchObject({ status: 409, body: { error: "live_only" } });
+  });
 });

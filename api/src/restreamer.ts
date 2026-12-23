@@ -1,5 +1,6 @@
 import type { RestreamerProcess } from "./types.js";
 import { config } from "./config.js";
+import { inputName, outputName, type SecretNames } from "./viewer-app/secret-names.js";
 
 /** Scopes this installation's processes on a shared Restreamer instance. */
 const PROCESS_PREFIX = config.PROCESS_PREFIX;
@@ -22,6 +23,8 @@ export class RestreamerClient {
   // --- OSC Service Access Token ---
 
   private async getServiceToken(): Promise<string> {
+    // A Restreamer of the club's own is not behind OSC's gateway
+    if (config.RESTREAMER_FIXED) return "";
     if (this.sat && Date.now() / 1000 < this.satExpiry - 60) {
       return this.sat;
     }
@@ -89,14 +92,15 @@ export class RestreamerClient {
   // --- Process management ---
 
   /** The process definition for one recording part of a stream. */
-  private processConfig(streamId: string, options?: { recording?: boolean; partNumber?: number }) {
+  private processConfig(streamId: string, options?: { recording?: boolean; partNumber?: number; secret?: SecretNames }) {
     const processId = `${PROCESS_PREFIX}${streamId}`;
     const part = options?.partNumber ?? 1;
+    const name = outputName(streamId, part, options?.secret);
 
-    const outputs: { id: string; address: string; options: string[] }[] = [
+    const outputs: { id: string; address: string; options: string[]; cleanup?: object[] }[] = [
       {
         id: "output",
-        address: `{memfs}/${this.memfsName(streamId, part)}.m3u8`,
+        address: `{memfs}/${name}.m3u8`,
         options: [
           "-codec",
           "copy",
@@ -109,6 +113,8 @@ export class RestreamerClient {
           "-hls_flags",
           "delete_segments",
         ],
+        // Restreamer otherwise keeps the last seconds after the broadcast is over
+        ...(options?.secret && { cleanup: [{ pattern: `memfs:/${name}*`, max_files: 0, max_file_age_seconds: 0, purge_on_delete: true }] }),
       },
     ];
 
@@ -147,7 +153,7 @@ export class RestreamerClient {
       input: [
         {
           id: "input",
-          address: `{rtmp,name=live/${streamId}}`,
+          address: `{rtmp,name=live/${inputName(streamId, options?.secret)}}`,
           options: ["-f", "live_flv"],
         },
       ],
@@ -157,7 +163,7 @@ export class RestreamerClient {
 
   async createProcess(
     streamId: string,
-    options?: { recording?: boolean; partNumber?: number }
+    options?: { recording?: boolean; partNumber?: number; secret?: SecretNames }
   ): Promise<RestreamerProcess> {
     return this.request<RestreamerProcess>(
       "POST",
@@ -173,9 +179,9 @@ export class RestreamerClient {
    * the new part's playlist. If the process is gone — the instance restarted
    * during the pause — it is created again instead.
    */
-  async switchPart(streamId: string, partNumber: number): Promise<"switched" | "created"> {
+  async switchPart(streamId: string, partNumber: number, secret?: SecretNames): Promise<"switched" | "created"> {
     const processId = `${PROCESS_PREFIX}${streamId}`;
-    const processConfig = this.processConfig(streamId, { recording: false, partNumber });
+    const processConfig = this.processConfig(streamId, { recording: false, partNumber, secret });
     try {
       await this.request("PUT", `/api/v3/process/${processId}`, processConfig);
       return "switched";
@@ -226,25 +232,20 @@ export class RestreamerClient {
     this.baseUrl = url.replace(/\/$/, "");
   }
 
-  rtmpUrl(streamId: string): string {
-    return `rtmp://${this.rtmpHost}/live/${streamId}`;
+  rtmpUrl(streamId: string, secret?: SecretNames): string {
+    return `rtmp://${this.rtmpHost}/live/${inputName(streamId, secret)}`;
   }
 
-  /** memfs filename: part 1 → "streamId", part 2+ → "streamId_p2" */
-  private memfsName(streamId: string, partNumber: number): string {
-    return partNumber > 1 ? `${streamId}_p${partNumber}` : streamId;
+  /** Not to be told to anyone when it has a secret. */
+  hlsUrl(streamId: string, partNumber = 1, secret?: SecretNames): string {
+    return `${this.baseUrl}/memfs/${outputName(streamId, partNumber, secret)}.m3u8`;
   }
 
-  hlsUrl(streamId: string, partNumber = 1): string {
-    return `${this.baseUrl}/memfs/${this.memfsName(streamId, partNumber)}.m3u8`;
-  }
-
-  async isHlsLive(streamId: string, partNumber = 1): Promise<boolean> {
+  async isHlsLive(streamId: string, partNumber = 1, secret?: SecretNames): Promise<boolean> {
     try {
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 5000);
-      const url = `${this.baseUrl}/memfs/${this.memfsName(streamId, partNumber)}.m3u8`;
-      const res = await fetch(url, {
+      const res = await fetch(this.hlsUrl(streamId, partNumber, secret), {
         method: "HEAD",
         signal: controller.signal,
       });

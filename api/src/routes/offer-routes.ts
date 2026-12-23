@@ -36,7 +36,9 @@ import { scalePageImage } from "../sponsor-logo.js";
 import { SponsorError, type Sponsor, type SponsorSettings } from "../sponsors.js";
 import { STAT_KINDS, type MatchInfo, type StatKind, type StatMode } from "../sponsor-stats.js";
 import { isValidViewerId } from "../viewer-tracking.js";
-import { statsMatchOf } from "./sponsor-routes.js";
+import { isHiddenContext, statsMatchOf } from "./sponsor-routes.js";
+import { NOTHING, type Hidden } from "../viewer-app/privacy.js";
+import { hiddenFrom } from "../viewer-app/sight.js";
 
 const ID = /^[a-f0-9]{12}$/;
 const IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp"];
@@ -124,7 +126,7 @@ export async function publicOffersFor(ctx: SponsorContext, settings: SponsorSett
 }
 
 /** A coupon as its page shows it. */
-function presentCoupon(c: Coupon, sponsor: Sponsor | undefined) {
+function presentCoupon(c: Coupon, sponsor: Sponsor | undefined, hidden: Hidden = NOTHING) {
   const logoUrl = sponsor ? sponsorLogoUrl(sponsor) : undefined;
   return {
     id: c.id,
@@ -140,7 +142,7 @@ function presentCoupon(c: Coupon, sponsor: Sponsor | undefined) {
     ...(c.url && { url: c.url }),
     endsAt: c.endsAt,
     redeem: c.redeem,
-    ...(c.match && { match: { name: c.match.name ?? null, date: c.match.date } }),
+    ...(c.match && { match: { name: hidden.of(c.match) ? null : c.match.name ?? null, date: c.match.date } }),
     fetchedAt: c.fetchedAt,
     ...(c.redeemedAt && { redeemedAt: c.redeemedAt }),
     expired: isExpired(c),
@@ -300,6 +302,7 @@ export default async function offerRoutes(app: FastifyInstance): Promise<void> {
       const ctx = contextOf(body);
       if (surface !== "sponsor-page") {
         if (!ctx.matchId && !ctx.streamId && !ctx.vodId) return reply.code(400).send({ error: "Matchen saknas.", code: "no_match" });
+        if (await isHiddenContext(request, ctx)) return reply.code(404).send({ error: "Matchen finns inte.", code: "unknown_match" });
         if (!appliesTo(sponsor, await ownTeamOf(ctx))) return reply.code(404).send({ error: "Erbjudandet finns inte.", code: "not_found" });
       }
       const place = await placeOf(ctx, surface);
@@ -312,7 +315,7 @@ export default async function offerRoutes(app: FastifyInstance): Promise<void> {
       if (typeof body.have === "string" && COUPON_ID.test(body.have)) {
         const had = await coupons.get(body.have);
         if (had && had.sponsorId === sponsorId && had.endsAt === sponsor.offer.endsAt && !had.redeemedAt && !isExpired(had)) {
-          return reply.send({ coupon: presentCoupon(had, sponsor), reused: true });
+          return reply.send({ coupon: presentCoupon(had, sponsor, await hiddenFrom(request)), reused: true });
         }
       }
 
@@ -342,7 +345,7 @@ export default async function offerRoutes(app: FastifyInstance): Promise<void> {
     const c = COUPON_ID.test(request.params.id) ? await coupons.get(request.params.id) : null;
     if (!c) return reply.code(404).send({ error: "Kupongen finns inte.", code: "not_found" });
     const sponsor = (await sponsors.getSponsor(c.sponsorId)) ?? undefined;
-    return reply.header("Cache-Control", "no-store").send({ coupon: presentCoupon(c, sponsor) });
+    return reply.header("Cache-Control", "no-store").send({ coupon: presentCoupon(c, sponsor, await hiddenFrom(request)) });
   });
 
   app.post<{ Params: { id: string } }>(
@@ -358,7 +361,7 @@ export default async function offerRoutes(app: FastifyInstance): Promise<void> {
           : pageMatchInfo(c.fetchedAt ? clubDate(new Date(c.fetchedAt)) : clubDate());
         sponsorStats.countCoupon(info, { sponsorId: c.sponsorId, surface: c.surface, mode: c.mode, kind: "redeemed" });
         const sponsor = (await sponsors.getSponsor(c.sponsorId)) ?? undefined;
-        return { coupon: presentCoupon(c, sponsor) };
+        return { coupon: presentCoupon(c, sponsor, await hiddenFrom(request)) };
       } catch (err) {
         return fail(reply, err);
       }

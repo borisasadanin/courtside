@@ -27,6 +27,7 @@ import {
   type GuestClip,
   type GuestSpace,
 } from "../guest-spaces.js";
+import { hiddenFrom } from "../viewer-app/sight.js";
 import { zipStream, type ZipEntry } from "../zip.js";
 
 /** Same answer for a wrong code and for the code of a deleted space. */
@@ -129,11 +130,19 @@ async function spaceView(space: GuestSpace) {
   };
 }
 
+/** The guest's space, as requireGuestAuth, unless the match has become a private team's. */
+async function guestSpaceOf(request: FastifyRequest, reply: FastifyReply, opts?: { allowQuery?: boolean }): Promise<GuestSpace | null> {
+  const space = await requireGuestAuth(request, reply, opts);
+  if (!space || !(await hiddenFrom(request)).of(space)) return space;
+  reply.code(401).send({ error: "guest_auth", message: "Logga in med koden igen." });
+  return null;
+}
+
 /** A guest clip that may still be served, with its space. */
-async function liveClip(id: string): Promise<{ space: GuestSpace; clip: GuestClip } | undefined> {
+async function liveClip(request: FastifyRequest, id: string): Promise<{ space: GuestSpace; clip: GuestClip } | undefined> {
   if (!CLIP_ID.test(id)) return undefined;
   const found = await guestSpaces.findClip(id);
-  return found && !isExpired(found.space) ? found : undefined;
+  return found && !isExpired(found.space) && !(await hiddenFrom(request)).of(found.space) ? found : undefined;
 }
 
 export default async function guestRoutes(app: FastifyInstance): Promise<void> {
@@ -145,7 +154,7 @@ export default async function guestRoutes(app: FastifyInstance): Promise<void> {
   }, async (request, reply) => {
     const code = typeof request.body?.code === "string" ? request.body.code : "";
     const space = code ? await guestSpaces.byCode(code) : undefined;
-    if (!space || isExpired(space)) {
+    if (!space || isExpired(space) || (await hiddenFrom(request)).of(space)) {
       return reply.code(401).send({ error: "bad_code", message: BAD_CODE });
     }
     const { token, expiresAt } = createGuestToken(space);
@@ -154,7 +163,7 @@ export default async function guestRoutes(app: FastifyInstance): Promise<void> {
 
   // GET /api/guest/space — the guest's own space: match, clips, when they go.
   app.get("/api/guest/space", async (request, reply) => {
-    const space = await requireGuestAuth(request, reply);
+    const space = await guestSpaceOf(request, reply);
     if (!space) return;
     return reply.header("Cache-Control", "no-store").send(await spaceView(space));
   });
@@ -164,7 +173,7 @@ export default async function guestRoutes(app: FastifyInstance): Promise<void> {
   // plain link the browser downloads itself (so iPhone saves it to Files),
   // and such a link cannot carry an Authorization header.
   app.get<{ Querystring: { token?: string } }>("/api/guest/clips.zip", async (request, reply) => {
-    const space = await requireGuestAuth(request, reply, { allowQuery: true });
+    const space = await guestSpaceOf(request, reply, { allowQuery: true });
     if (!space) return;
     if (space.clips.length === 0) {
       return reply.code(404).send({ error: "no_clips", message: "Det finns inga klipp att ladda ner." });
@@ -207,7 +216,7 @@ export default async function guestRoutes(app: FastifyInstance): Promise<void> {
     "/api/guest/clips/:id/media/:file",
     async (request, reply) => {
       const { id, file } = request.params;
-      const found = await liveClip(id);
+      const found = await liveClip(request, id);
       if (!found) return reply.code(404).send({ error: "clip_not_found" });
 
       const key =
@@ -223,7 +232,7 @@ export default async function guestRoutes(app: FastifyInstance): Promise<void> {
   // GET /api/guest/clips/:id/public — a shared guest clip, no code. The match
   // and the product, nothing of the club's.
   app.get<{ Params: { id: string } }>("/api/guest/clips/:id/public", async (request, reply) => {
-    const found = await liveClip(request.params.id);
+    const found = await liveClip(request, request.params.id);
     if (!found) {
       return reply.code(404).send({ error: "clip_not_found", message: "Klippet hittades inte" });
     }
@@ -245,7 +254,7 @@ export default async function guestRoutes(app: FastifyInstance): Promise<void> {
   // GET /g/:id — the link a guest's share button hands out. Link preview for
   // chat apps, then on to the neutral clip page. No club logo or name.
   app.get<{ Params: { id: string } }>("/g/:id", async (request: FastifyRequest<{ Params: { id: string } }>, reply: FastifyReply) => {
-    const found = await liveClip(request.params.id);
+    const found = await liveClip(request, request.params.id);
     if (!found) {
       return reply.code(404).type("text/html; charset=utf-8").send("<h1>Klippet hittades inte</h1>");
     }

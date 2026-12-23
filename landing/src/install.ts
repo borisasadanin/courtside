@@ -6,7 +6,7 @@
  */
 
 import crypto from "node:crypto";
-import { APP_RUNNER, CONFIG_SERVICE, Osc, OscError, Parameter, RESTREAMER_SERVICE, STORAGE_SERVICE, sleep } from "./osc.js";
+import { App, APP_RUNNER, CONFIG_SERVICE, Osc, OscError, Parameter, RESTREAMER_SERVICE, STORAGE_SERVICE, sleep } from "./osc.js";
 
 export interface Source {
   gitUrl: string;
@@ -14,6 +14,8 @@ export interface Source {
   /** Only while the repository is private.  Never handed to tenants outside the allow-list. */
   token?: string;
   tokenTenants?: string[];
+  /** The viewer app's central, once there is one. */
+  central?: Central;
 }
 
 export interface Request {
@@ -193,7 +195,7 @@ export async function install(
 
     at("config");
     const code = setupCode();
-    await osc.writeParameters(n.store, apiKey, platformParams({
+    await osc.writeParameters(n.store, apiKey, [...centralParams(source.central, req.club, `https://${domain}`), ...platformParams({
       club: req.club,
       displayName: req.displayName,
       tenant: req.tenant,
@@ -202,7 +204,7 @@ export async function install(
       oscToken,
       storageUrl: storageEndpoint,
       storagePassword,
-    }));
+    })]);
 
     at("app");
     undo.push(() => osc.removeApp(n.app));
@@ -223,7 +225,14 @@ export async function install(
     await waitUntil(() => probe(`${siteUrl.replace(/\/$/, "")}/health`), timing.onlineTimeout, timing.poll,
       new InstallError("Courtside byggdes men svarar inte.", "slow"));
 
-    job.siteUrl = (await ownAddress(osc, n.app, domain, undo, timing, probe)) ?? siteUrl;
+    const own = await ownAddress(osc, n.app, domain, undo, timing, probe);
+    job.siteUrl = own ?? siteUrl;
+    if (!own && connects(source.central, req.club)) {
+      // It was told the address it was meant to have
+      await osc.writeParameters(n.store, apiKey, centralParams(source.central, req.club, siteUrl))
+        .then(() => osc.restartApp(app.id))
+        .catch((err) => console.log(JSON.stringify({ msg: "could not correct the address", club: req.club, error: String(err) })));
+    }
     job.setupCode = code;
     lap();
     job.state = "done";
@@ -328,6 +337,56 @@ async function healthy(url: string): Promise<boolean> {
   return res.ok;
 }
 
+/**
+ * The central of the viewer app SportAlong, and the installations that are not
+ * to be connected to it until they have been chosen one by one.
+ */
+export interface Central {
+  url: string;
+  except: string[];
+}
+
+export function centralFromEnv(env: NodeJS.ProcessEnv): Central | undefined {
+  if (!env.SPORTALONG_URL) return undefined;
+  const url = new URL(env.SPORTALONG_URL);
+  if (url.protocol !== "https:") throw new Error("SPORTALONG_URL ska börja med https://");
+  // Älta is in production and is never connected by itself
+  return { url: url.origin, except: ["altabasket", "altaif", ...(env.SPORTALONG_EXCEPT ?? "").split(",").map((s) => s.trim()).filter(Boolean)] };
+}
+
+export function connects(central: Central | undefined, club: string): central is Central {
+  return !!central && !central.except.includes(club);
+}
+
+/** With these the platform puts itself in the central's queue. It shows nothing until it is approved and the club has chosen to. */
+function centralParams(central: Central | undefined, club: string, siteUrl: string): Parameter[] {
+  if (!connects(central, club)) return [];
+  return [{ key: "SPORTALONG_URL", value: central.url }, { key: "SITE_ADDRESS", value: siteUrl.replace(/\/$/, "") }];
+}
+
+/** Where an installation is reached: its own address when it has one, else the platform's. */
+async function addressOf(osc: Osc, club: string, app: App): Promise<string | undefined> {
+  const own = siteDomain(club, osc.environment);
+  if ((await osc.listDomains()).get(app.name)?.includes(own)) return `https://${own}`;
+  return app.url ? (app.url.startsWith("http") ? app.url : `https://${app.url}`) : undefined;
+}
+
+/**
+ * Connects an installation made before there was a central. Never in the way
+ * of what it is part of: without it the platform works as it did.
+ */
+async function connect(osc: Osc, club: string, app: App, central: Central | undefined): Promise<void> {
+  if (!connects(central, club)) return;
+  try {
+    const n = names(club);
+    const [apiKey, siteUrl] = await Promise.all([osc.parameterStoreKey(n.store), addressOf(osc, club, app)]);
+    if (!apiKey || !siteUrl) throw new Error("no parameter store or address");
+    await osc.writeParameters(n.store, apiKey, centralParams(central, club, siteUrl));
+  } catch (err) {
+    console.log(JSON.stringify({ msg: "could not connect to SportAlong", club, error: err instanceof Error ? err.message : String(err) }));
+  }
+}
+
 /** Removes a club's whole installation, recordings included. */
 export async function uninstall(osc: Osc, club: string): Promise<void> {
   const n = names(club);
@@ -381,7 +440,7 @@ function platformParams(p: {
  * view. What only lived in the store is made anew: the API key, an OSC token,
  * and a setup code, with which the owner chooses a new admin code.
  */
-export async function repair(osc: Osc, club: string, tenant: string): Promise<string> {
+export async function repair(osc: Osc, club: string, tenant: string, central?: Central): Promise<string> {
   const n = names(club);
   const app = (await osc.listApps()).find((a) => a.name === n.app);
   if (!app) throw new Error(`Hittar ingen Courtside som heter ${club}.`);
@@ -405,6 +464,7 @@ export async function repair(osc: Osc, club: string, tenant: string): Promise<st
     storageUrl: storage.url,
     storagePassword: storage.password,
   }));
+  await connect(osc, club, app, central);
   await osc.restartApp(app.id);
   await osc.revokeTokens(n.tokenPrefix, tokenName);
   return code;
@@ -459,21 +519,40 @@ export async function upgrade(
   osc: Osc,
   club: string,
   ref: string,
-  live: (url: string) => Promise<boolean> = broadcasting
+  live: (url: string, key?: string) => Promise<boolean> = broadcasting,
+  central?: Central
 ): Promise<void> {
   const app = (await osc.listApps()).find((a) => a.name === names(club).app);
   if (!app) throw new Error(`Hittar ingen Courtside som heter ${club}.`);
   if (app.sourceRef === ref) return;
   if (app.buildStatus === "building") throw new NotNow("Plattformen byggs redan. Vänta tills den är igång och försök igen.");
   const url = app.url && (app.url.startsWith("http") ? app.url : `https://${app.url}`).replace(/\/$/, "");
-  if (url && (await live(url))) throw new NotNow("Det pågår en sändning just nu. Uppdatera när matchen är slut.");
+  if (url && (await live(url, await platformKey(osc, club)))) throw new NotNow("Det pågår en sändning just nu. Uppdatera när matchen är slut.");
+  await connect(osc, club, app, central);
   await osc.setSourceRef(app.id, ref);
 }
 
-/** Whether the installation is broadcasting, by its own /health.  Unknown counts as no. */
-async function broadcasting(url: string): Promise<boolean> {
+/** The platform's own key. With it /health also counts the matches that only the invited may know of. */
+async function platformKey(osc: Osc, club: string): Promise<string | undefined> {
+  const { store } = names(club);
   try {
-    const res = await fetch(`${url}/health`, { signal: AbortSignal.timeout(10_000) });
+    const storeKey = await osc.parameterStoreKey(store);
+    return storeKey && (await osc.readParameter(store, storeKey, "API_KEY"));
+  } catch {
+    console.log(JSON.stringify({ msg: "could not read the platform's key", club }));
+    return undefined;
+  }
+}
+
+/** Whether the installation is broadcasting, by its own /health.  Unknown counts as no. */
+export async function broadcasting(url: string, key?: string): Promise<boolean> {
+  try {
+    const res = await fetch(`${url}/health`, {
+      ...(key && { headers: { "x-api-key": key } }),
+      // The key is for this address only
+      redirect: "error",
+      signal: AbortSignal.timeout(10_000),
+    });
     if (!res.ok) return false;
     const health = (await res.json()) as { activeStreams?: number };
     return (health.activeStreams ?? 0) > 0;

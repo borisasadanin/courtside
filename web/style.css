@@ -2903,6 +2903,10 @@ footer a.sponsor-mark.is-name { color: var(--text); }
   border-bottom: none;
 }
 
+a.admin-row {
+  text-decoration: none;
+}
+
 .admin-row:hover {
   background: var(--surface-hover);
 }

@@ -18,6 +18,7 @@ import { deriveColor, deriveShortName, normalizeName, teamKey } from "./teams.js
 import { clubManifest } from "./club-config.js";
 import { filmKey, filmResult, groupFilms } from "./films.js";
 import type { VodEntry } from "./types.js";
+import { afterTeamChange, type Decided } from "./viewer-app/sharing.js";
 
 export const MATCHES_KEY = "config/matches.json";
 
@@ -30,7 +31,7 @@ export interface TeamRef {
 interface CameraNotice { at: string; by: string; recordingId?: string }
 
 /** A match as stored. */
-export interface MatchRecord {
+export interface MatchRecord extends Decided {
   id: string;
   /** YYYY-MM-DD, in the club's time zone. */
   date: string;
@@ -157,7 +158,7 @@ export function isJersey(value: unknown): value is string {
  * The club's time zone, for what "today" is. Matches are entered as local
  * dates, and a server in UTC would otherwise move a late match to the wrong day.
  */
-const TIME_ZONE = process.env.CLUB_TIMEZONE || "Europe/Stockholm";
+export const TIME_ZONE = process.env.CLUB_TIMEZONE || "Europe/Stockholm";
 
 /** The date (YYYY-MM-DD) in the club's time zone. */
 export function clubDate(at: Date = new Date()): string {
@@ -208,6 +209,8 @@ export class MatchSchedule {
     private readonly teams: Teams,
     /** Streams in memory, by stream id: those still on make their match live. */
     private readonly streams: () => Iterable<[string, LiveStream]> = () => [],
+    /** Asked before a match gets other teams. Throws MatchError to refuse. */
+    private readonly beforeTeamChange?: (id: string, next: Pick<MatchRecord, "ownTeam" | "opponent">) => Promise<void>,
   ) {}
 
   /** Matches between two dates (inclusive, either may be left out), by date and time. */
@@ -309,6 +312,12 @@ export class MatchSchedule {
         else delete next.notLive;
       }
       checkTwoTeams(next.ownTeam, next.opponent);
+      // A yes was given for this match between these two. A no stands.
+      const others = !sameRef(current.ownTeam, next.ownTeam) || !sameRef(current.opponent, next.opponent);
+      if (others) {
+        await this.beforeTeamChange?.(id, next);
+        setDecided(next, afterTeamChange(next, [next.ownTeam.id, next.opponent.id]));
+      }
       return { records: records.map((m) => (m.id === id ? next : m)), result: next };
     });
 
@@ -518,6 +527,32 @@ export class MatchSchedule {
     return found?.id ?? null;
   }
 
+  // --- The viewer app (viewer-app/) ---
+
+  /** Every match's two teams as stored, by the match's id: enough to tell whether it is private. */
+  async teamRefs(): Promise<Map<string, Pick<MatchRecord, "ownTeam" | "opponent">>> {
+    return new Map((await this.load()).map((m) => [m.id, m]));
+  }
+
+  /** Matches with their own decision about the viewer app, by date and time. Reads no recordings. */
+  async withSharing(which: { from?: string; ids?: Set<string> } = {}): Promise<{ match: MatchSummary; decided: Decided }[]> {
+    const records = (await this.load())
+      .filter((m) => (which.from !== undefined && m.date >= which.from) || which.ids?.has(m.id))
+      .sort(byWhen);
+    return Promise.all(records.map(async (r) => ({ match: await this.summarize(r), decided: r })));
+  }
+
+  /** Decide about one match (viewer-app/sharing.ts). */
+  async setSharing(id: string, change: (now: Decided) => Decided): Promise<void> {
+    await this.exclusive(async (records) => {
+      const current = records.find((m) => m.id === id);
+      if (!current) throw new MatchError("Matchen finns inte.", 404);
+      const next = { ...current };
+      setDecided(next, change(current));
+      return { records: records.map((m) => (m.id === id ? next : m)), result: undefined };
+    });
+  }
+
   // --- Internals ---
 
   private async load(): Promise<MatchRecord[]> {
@@ -715,6 +750,18 @@ function checkVenue(value: unknown): string {
 function checkTwoTeams(own: TeamRef, opponent: TeamRef): void {
   const same = own.id && opponent.id ? own.id === opponent.id : teamKey(own.name) === teamKey(opponent.name);
   if (same) throw new MatchError("Välj två olika lag.", 400);
+}
+
+/** Decisions are replaced as a whole, never mixed. */
+function setDecided(record: MatchRecord, { viewerSharing, viewerSharingBy }: Decided): void {
+  delete record.viewerSharing;
+  delete record.viewerSharingBy;
+  if (viewerSharing) record.viewerSharing = viewerSharing;
+  if (viewerSharingBy) record.viewerSharingBy = viewerSharingBy;
+}
+
+function sameRef(a: TeamRef, b: TeamRef): boolean {
+  return a.id && b.id ? a.id === b.id : teamKey(a.name) === teamKey(b.name);
 }
 
 function refOf(name: string, team: Team | null): TeamRef {
